@@ -1,0 +1,21 @@
+{
+  "split": "dev",
+  "total_traces": 16,
+  "classes": {
+    "TRADITIONAL_AUTOMATION": {
+      "count": 16,
+      "subtypes": [
+        "playwright_humanizer",
+        "playwright_stealth",
+        "playwright_stealth_humanizer",
+        "playwright_vanilla",
+        "selenium_humanizer",
+        "selenium_stealth",
+        "selenium_stealth_humanizer",
+        "selenium_vanilla",
+        "undetected_chromedriver",
+        "undetected_chromedriver_humanizer"
+      ]
+    }
+  }
+}

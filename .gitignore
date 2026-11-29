@@ -33,3 +33,6 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Raw real-trace captures (split into data/real/dev/ and data/real/test/)
+data/real/raw/

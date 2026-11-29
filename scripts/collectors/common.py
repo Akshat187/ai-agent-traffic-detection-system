@@ -69,9 +69,18 @@ def fetch_and_save_captured_trace(
 
     api_base = base_url.rstrip("/")
     with httpx.Client(timeout=15.0) as client:
-        resp = client.get(f"{api_base}/api/v1/sessions/{session_id}")
-        if resp.status_code != 200:
-            print(f"[WARN] Could not fetch session {session_id}: HTTP {resp.status_code}")
+        resp = None
+        for attempt in range(5):
+            resp = client.get(f"{api_base}/api/v1/sessions/{session_id}")
+            if resp.status_code == 200:
+                break
+            if resp.status_code == 404 and attempt < 4:
+                time.sleep(0.6)
+                continue
+            break
+        if resp is None or resp.status_code != 200:
+            code = resp.status_code if resp is not None else "NO_RESPONSE"
+            print(f"[WARN] Could not fetch session {session_id}: HTTP {code}")
             return None
         detail = resp.json()
 

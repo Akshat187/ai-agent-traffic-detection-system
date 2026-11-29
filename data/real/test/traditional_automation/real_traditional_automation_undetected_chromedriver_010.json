@@ -1,0 +1,200 @@
+{
+  "session_id": "st_mx1nunna_1ebd0ua",
+  "site_id": "site_meridian_prod",
+  "visitor_id": "vis_mx1nunn8_mqstacx",
+  "task": "travel",
+  "start_time": 1795945954871.0,
+  "end_time": 1795945958944.0,
+  "duration_ms": 4073.0,
+  "active_duration_ms": 2063.0,
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "mouse",
+    "screen_width": 800,
+    "screen_height": 600,
+    "viewport_width": 1902,
+    "viewport_height": 984,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "timezone_offset": -330
+  },
+  "mouse_events": [
+    {
+      "x": 607.0,
+      "y": 492.0,
+      "t": 2575.0,
+      "type": "move"
+    },
+    {
+      "x": 1407.0,
+      "y": 491.0,
+      "t": 2954.0,
+      "type": "move"
+    },
+    {
+      "x": 1454.0,
+      "y": 492.0,
+      "t": 3260.0,
+      "type": "move"
+    },
+    {
+      "x": 948.0,
+      "y": 725.0,
+      "t": 3999.0,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 2579.0,
+      "interval": 0.0,
+      "hold": 0.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": true,
+      "input_type": "programmatic_insert",
+      "length_delta": 8
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 1937.0,
+      "scroll_y": 180.0,
+      "delta_y": 0.0
+    },
+    {
+      "t": 2462.0,
+      "scroll_y": 209.0,
+      "delta_y": 29.0
+    },
+    {
+      "t": 2845.0,
+      "scroll_y": 149.0,
+      "delta_y": -60.0
+    },
+    {
+      "t": 3034.0,
+      "scroll_y": 756.0,
+      "delta_y": 607.0
+    },
+    {
+      "t": 3163.0,
+      "scroll_y": 461.0,
+      "delta_y": -295.0
+    }
+  ],
+  "click_events": [
+    {
+      "x": 0.0,
+      "y": 0.0,
+      "t": 2107.0,
+      "target_category": "input",
+      "is_trusted": false
+    },
+    {
+      "x": 0.0,
+      "y": 0.0,
+      "t": 2337.0,
+      "target_category": "input",
+      "is_trusted": false
+    },
+    {
+      "x": 607.0,
+      "y": 492.0,
+      "t": 2577.0,
+      "target_category": "general",
+      "is_trusted": true
+    },
+    {
+      "x": 607.0,
+      "y": 492.0,
+      "t": 2578.0,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 0.0,
+      "y": 0.0,
+      "t": 2752.0,
+      "target_category": "input",
+      "is_trusted": false
+    },
+    {
+      "x": 1407.0,
+      "y": 491.0,
+      "t": 2957.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 1454.0,
+      "y": 492.0,
+      "t": 3263.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 948.0,
+      "y": 725.0,
+      "t": 4000.0,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "flight_search",
+      "t": 2957.0,
+      "details": {
+        "from": "DEL",
+        "to": "BOM",
+        "cabin": "business",
+        "pax": "2"
+      }
+    },
+    {
+      "action": "flight_selected",
+      "t": 3263.0,
+      "details": {
+        "airline": "SpiceJet",
+        "price": 9912,
+        "route": "DEL -> BOM"
+      }
+    },
+    {
+      "action": "flight_booked",
+      "t": 4001.0,
+      "details": {
+        "ref": "MRD-M84GLF"
+      }
+    }
+  ],
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "undetected_chromedriver",
+  "data_source": "real_bot_undetected_chromedriver",
+  "is_synthetic": false,
+  "collector_metadata": {
+    "runner": "undetected_chromedriver",
+    "engine": "selenium",
+    "stealth": false,
+    "humanizer": false,
+    "uc": true,
+    "headless": true,
+    "task": "travel"
+  },
+  "engine_verdict_at_capture": {
+    "predicted_label": "TRADITIONAL_AUTOMATION",
+    "confidence": 52.0,
+    "risk_score": 50.0,
+    "l1_flags": [
+      "UNTRUSTED_SYNTHETIC_EVENTS",
+      "PROGRAMMATIC_INPUT_INJECTION"
+    ],
+    "l2_ml_pred": "AGENTIC_AI",
+    "model_version": "v1.2.1-actor-inference"
+  }
+}

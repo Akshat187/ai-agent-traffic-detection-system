@@ -450,17 +450,27 @@ class DecisionEngine:
 
         untrusted_ratio = features.get("untrusted_event_ratio", 0.0)
         prog_input_ratio = features.get("programmatic_input_ratio", 0.0)
+        has_scripted_input = (
+            (key_count >= 4 and (key_cv < th["key_cv_automation_max"] or has_robotic_hold))
+            or is_artificial_jitter
+        )
+        # Programmatic DOM / untrusted events are produced by Playwright/Selenium scripts as well
+        # as DOM agents, so only use them to corroborate LLM deliberation when scripted-input
+        # automation signatures are absent and automation rules are below the high threshold.
         has_agent_corroboration = (
             cursor_teleport > th["cursor_teleport_min"]
-            or untrusted_ratio > 0.0
-            or prog_input_ratio > 0.0
             or action_burst > th["action_burst_min"]
+            or (
+                (untrusted_ratio > 0.0 or prog_input_ratio > 0.0)
+                and not has_scripted_input
+                and ml_pred == "AGENTIC_AI"
+            )
         )
         has_llm_deliberation = (
             llm_gap_ratio > th["llm_gap_min"]
             or (action_interval_mean >= 1200 and action_interval_var >= 400 and has_agent_corroboration)
             or (action_burst > th["action_burst_min"] and planning_pause_ratio > 0.15)
-        )
+        ) and not (has_scripted_input and ml_pred != "AGENTIC_AI")
 
         has_agency_signal = (
             has_llm_deliberation or
@@ -469,9 +479,14 @@ class DecisionEngine:
             adaptation_score > 0.35 or
             action_interval_var > 800
         )
+        strong_automation_evidence = (
+            has_scripted_input
+            or (rule_score >= th["rule_automation_high"] and ml_pred == "TRADITIONAL_AUTOMATION")
+        )
         is_agentic_profile = (
             has_agency_signal
             and not is_organic_human_kinematics
+            and not strong_automation_evidence
             and not (is_touch_human and action_burst <= th["action_burst_min"])
             and not (is_keyboard_human and action_burst <= th["action_burst_min"] and untrusted_ratio == 0.0 and prog_input_ratio == 0.0)
             and (
@@ -480,7 +495,7 @@ class DecisionEngine:
                 (adaptation_score > 0.45 and features.get("micro_corrections", 0) <= 2 and nav_segments >= 3) or
                 (features.get("first_action_delay_ms", 0) > 500 and nav_segments >= 4 and straightness > 0.80) or
                 (action_interval_var > 1200 and nav_segments >= 3 and straightness > 0.80) or  # Strong LLM inference-delay signature
-                (len(task_actions) >= 2 and action_interval_var > 800 and planning_pause_ratio > 0.20 and features.get("micro_corrections", 0) <= 2) or  # Workflow / computer-use agent
+                (len(task_actions) >= 2 and action_interval_var > 800 and planning_pause_ratio > 0.20 and features.get("micro_corrections", 0) <= 2 and ml_pred != "TRADITIONAL_AUTOMATION") or  # Workflow / computer-use agent
                 (path_len < 50 and len(task_actions) >= 2 and (planning_pause_ratio > 0.20 or llm_gap_ratio > th["llm_gap_min"])) or  # DOM-driven agent without cursor trajectory
                 (ml_pred == "AGENTIC_AI" and ml_conf >= th["ml_agentic_conf_med"] and rule_score < 60.0) or  # Corroborated ML prediction
                 (ml_pred == "AGENTIC_AI" and ml_conf >= th["ml_agentic_conf_high"] and rule_score < 70.0)     # High-confidence ML agentic trajectory
@@ -495,6 +510,9 @@ class DecisionEngine:
                 or (features.get("micro_corrections", 0) >= 10 and straightness < 0.88 and (key_count < 4 or key_cv >= 0.22))
             )
             and not is_artificial_jitter
+            and not (key_count >= 4 and (key_cv < th["key_cv_automation_max"] or has_robotic_hold))
+            and untrusted_ratio <= 0.15
+            and prog_input_ratio <= 0.25
             and not features.get("webdriver_flag")
             and ml_pred == "HUMAN"
         )

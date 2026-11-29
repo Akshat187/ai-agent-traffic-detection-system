@@ -1,0 +1,157 @@
+{
+  "session_id": "st_mx1nl9t4_c7wfv79",
+  "site_id": "site_meridian_prod",
+  "visitor_id": "vis_mx1nl9sy_bhgmsf8",
+  "task": "forum",
+  "start_time": 1795945517033.0,
+  "end_time": 1795945521335.0,
+  "duration_ms": 4302.0,
+  "active_duration_ms": 939.0,
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "mouse",
+    "screen_width": 1366,
+    "screen_height": 840,
+    "viewport_width": 1366,
+    "viewport_height": 840,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "timezone_offset": -330
+  },
+  "mouse_events": [
+    {
+      "x": 197.0,
+      "y": 403.0,
+      "t": 2076.0,
+      "type": "move"
+    },
+    {
+      "x": 156.0,
+      "y": 659.0,
+      "t": 2224.0,
+      "type": "move"
+    },
+    {
+      "x": 527.0,
+      "y": 357.0,
+      "t": 2556.0,
+      "type": "move"
+    },
+    {
+      "x": 887.0,
+      "y": 440.0,
+      "t": 3009.0,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 2297.0,
+      "interval": 0.0,
+      "hold": 0.0,
+      "is_paste": false,
+      "is_trusted": false,
+      "is_programmatic": true,
+      "input_type": "synthetic_value_set",
+      "length_delta": 6
+    },
+    {
+      "t": 2694.0,
+      "interval": 0.0,
+      "hold": 0.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": true,
+      "input_type": "insertText",
+      "length_delta": 86
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 2181.0,
+      "scroll_y": 240.0,
+      "delta_y": 0.0
+    }
+  ],
+  "click_events": [
+    {
+      "x": 197.0,
+      "y": 403.0,
+      "t": 2081.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 156.0,
+      "y": 659.0,
+      "t": 2226.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 527.0,
+      "y": 357.0,
+      "t": 2564.0,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 887.0,
+      "y": 440.0,
+      "t": 3015.0,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "topic_filter_applied",
+      "t": 2082.0,
+      "details": {
+        "topic": "travel"
+      }
+    },
+    {
+      "action": "thread_voted",
+      "t": 2227.0,
+      "details": {
+        "voted": true
+      }
+    },
+    {
+      "action": "reply_posted",
+      "t": 3016.0,
+      "details": {
+        "topic": "travel",
+        "length": 86
+      }
+    }
+  ],
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "playwright_stealth",
+  "data_source": "real_bot_playwright_stealth",
+  "is_synthetic": false,
+  "collector_metadata": {
+    "runner": "playwright_stealth",
+    "engine": "playwright",
+    "stealth": true,
+    "humanizer": false,
+    "uc": false,
+    "headless": true,
+    "task": "forum"
+  },
+  "engine_verdict_at_capture": {
+    "predicted_label": "TRADITIONAL_AUTOMATION",
+    "confidence": 52.0,
+    "risk_score": 50.0,
+    "l1_flags": [
+      "PROGRAMMATIC_INPUT_INJECTION"
+    ],
+    "l2_ml_pred": "AGENTIC_AI",
+    "model_version": "v1.2.1-actor-inference"
+  }
+}

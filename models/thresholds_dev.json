@@ -1,53 +1,53 @@
 {
   "tuned_on": "dev",
-  "dev_size": 300,
+  "dev_size": 316,
   "baseline_metrics": {
-    "accuracy": 0.98,
-    "macro_f1": 0.9801,
-    "human_errors": 1,
+    "accuracy": 0.9873,
+    "macro_f1": 0.9876,
+    "human_errors": 2,
     "uncertain_count": 0,
     "per_class": {
       "HUMAN": {
         "precision": 1.0,
-        "recall": 0.99,
-        "f1": 0.995
+        "recall": 0.98,
+        "f1": 0.9899
       },
       "TRADITIONAL_AUTOMATION": {
-        "precision": 0.9434,
-        "recall": 1.0,
-        "f1": 0.9709
+        "precision": 0.9746,
+        "recall": 0.9914,
+        "f1": 0.9829
       },
       "AGENTIC_AI": {
-        "precision": 1.0,
-        "recall": 0.95,
-        "f1": 0.9744
+        "precision": 0.99,
+        "recall": 0.99,
+        "f1": 0.99
       }
     },
-    "total": 300
+    "total": 316
   },
   "tuned_metrics": {
-    "accuracy": 0.98,
-    "macro_f1": 0.9801,
-    "human_errors": 1,
+    "accuracy": 0.9873,
+    "macro_f1": 0.9876,
+    "human_errors": 2,
     "uncertain_count": 0,
     "per_class": {
       "HUMAN": {
         "precision": 1.0,
-        "recall": 0.99,
-        "f1": 0.995
+        "recall": 0.98,
+        "f1": 0.9899
       },
       "TRADITIONAL_AUTOMATION": {
-        "precision": 0.9434,
-        "recall": 1.0,
-        "f1": 0.9709
+        "precision": 0.9746,
+        "recall": 0.9914,
+        "f1": 0.9829
       },
       "AGENTIC_AI": {
-        "precision": 1.0,
-        "recall": 0.95,
-        "f1": 0.9744
+        "precision": 0.99,
+        "recall": 0.99,
+        "f1": 0.99
       }
     },
-    "total": 300
+    "total": 316
   },
   "thresholds": {
     "target_decel_human_max": 0.35,

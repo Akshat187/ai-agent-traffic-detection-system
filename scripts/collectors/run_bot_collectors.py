@@ -289,6 +289,7 @@ class _SeleniumBotAdapter(_BaseBotAdapter):
 
     def fill(self, selector: str, text: str) -> None:
         el = self._find(selector)
+        self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", el)
         if self._human_cursor is not None:
             try:
                 self._human_cursor.click_on(el)
@@ -330,7 +331,13 @@ class _SeleniumBotAdapter(_BaseBotAdapter):
 
     def close(self) -> None:
         self._dismiss_alert_if_present()
-        self.driver.quit()
+        try:
+            self.driver.quit()
+        finally:
+            try:
+                self.driver.quit = lambda: None  # type: ignore[method-assign]
+            except Exception:
+                pass
 
 
 def _create_adapter(runner: str, headless: bool, channel: Optional[str]) -> _BaseBotAdapter:
@@ -353,10 +360,14 @@ def _create_adapter(runner: str, headless: bool, channel: Optional[str]) -> _Bas
 def _accept_consent_banner(bot: _BaseBotAdapter) -> None:
     """Meridian honey sites show the consent banner 800ms after load; accept it first so telemetry attaches."""
     if bot.wait_visible("#consent-accept", timeout_s=3.5):
-        bot.pause(0.1, 0.3)
+        # Wait for the consent banner slide-in transition before cursor targeting
+        time.sleep(0.45)
         bot.click("#consent-accept")
         bot.pause(0.25, 0.5)
-    else:
+    granted = bot.eval_js(
+        "Boolean(window.localStorage && localStorage.getItem('meridian_telemetry_consent') === 'granted')"
+    )
+    if not granted:
         bot.eval_js("window.Sentinel && window.Sentinel.grantConsent && window.Sentinel.grantConsent()")
         bot.pause(0.2, 0.3)
 
@@ -371,6 +382,12 @@ def _execute_shopping_task(bot: _BaseBotAdapter) -> None:
     bot.click(f".product-card[data-name='{cfg['product_name']}'] .add-to-cart-btn")
     bot.pause(0.25, 0.5)
     bot.click("#cartToggle")
+    # Wait for the bottom-right #cartToast banner (2.8s auto-hide) to clear before clicking Checkout
+    deadline = time.time() + 3.5
+    while time.time() < deadline:
+        if not bot.eval_js("Boolean(document.querySelector('#cartToast.show'))"):
+            break
+        time.sleep(0.25)
     bot.pause(0.3, 0.6)
     bot.click("#checkoutBtn")
 
@@ -437,7 +454,10 @@ def run_bot_collector_task(
         _TASK_RUNNERS[task](bot)
         bot.pause(0.25, 0.5)
         bot.eval_js("window.Sentinel && window.Sentinel.flush && window.Sentinel.flush(null, false)")
-        time.sleep(0.9)
+        time.sleep(1.0)
+        if not bot.eval_js("Boolean(window.Sentinel && window.Sentinel.getLatestVerdict())"):
+            bot.eval_js("window.Sentinel && window.Sentinel.flush && window.Sentinel.flush(null, false)")
+            time.sleep(1.0)
         session_id = bot.eval_js("window.Sentinel ? window.Sentinel.getSessionId() : null")
     finally:
         bot.close()

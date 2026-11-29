@@ -172,6 +172,8 @@
   let lastKeyDownTime = 0;
   let lastTrustedKeyDownAt = 0;
   let lastTrustedPasteAt = 0;
+  let lastKeyDownPerf = 0;
+  let lastPastePerf = 0;
   let debounceFlushTimer = null;
 
   const knownInputLengths = new WeakMap();
@@ -386,6 +388,8 @@
     }
     lastProgrammaticInputAt.set(target, now);
 
+    const recentRealKey = e.isTrusted && (((now - lastKeyDownPerf) < 120) || ((now - lastPastePerf) < 120));
+    if (recentRealKey) return;
     recordActivity(currentVisit);
     if (currentVisit.keyboardEvents.length < 200) {
       currentVisit.totalKeys = (currentVisit.totalKeys || 0) + 1;
@@ -512,6 +516,7 @@
 
     const interval = lastKeyDownTime > 0 ? Math.round(now - lastKeyDownTime) : 0;
     lastKeyDownTime = now;
+    lastKeyDownPerf = now;
 
     const code = e.code || ('k_' + Math.random().toString(36).slice(2, 6));
     currentVisit.activeKeys.set(code, now);
@@ -558,6 +563,7 @@
     const now = performance.now();
     const isTrusted = Boolean(e.isTrusted);
     if (isTrusted) lastTrustedPasteAt = now;
+    lastPastePerf = now;
     recordActivity(currentVisit);
     if (currentVisit.keyboardEvents.length < 200) {
       currentVisit.totalKeys = (currentVisit.totalKeys || 0) + 1;

@@ -53,6 +53,11 @@ def _load_feedback_samples(clf: BehavioralClassifier) -> List[Tuple[List[float],
     init_db()
     db = SessionLocal()
     feedback_samples: List[Tuple[List[float], str, str]] = []
+    real_dev_sids = (
+        {tr.get("session_id") for tr in load_traces_from_dir(REAL_DEV_DIR)}
+        if REAL_DEV_DIR.exists()
+        else set()
+    )
     try:
         rows = db.query(SessionFeedback).order_by(SessionFeedback.id.desc()).all()
         seen_sessions = set()
@@ -60,6 +65,9 @@ def _load_feedback_samples(clf: BehavioralClassifier) -> List[Tuple[List[float],
             if fb.session_id in seen_sessions or fb.analyst_label == "UNCERTAIN":
                 continue
             seen_sessions.add(fb.session_id)
+            # Exclude collector-tagged sessions that were split outside data/real/dev/ (e.g., held out in test)
+            if (fb.notes or "").startswith("certain_runner_label|") and real_dev_sids and fb.session_id not in real_dev_sids:
+                continue
             sess = db.query(SessionRecord).filter(SessionRecord.session_id == fb.session_id).first()
             if sess and sess.features and sess.features.all_features_json:
                 vec = clf.extract_feature_vector(sess.features.all_features_json)

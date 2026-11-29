@@ -1,0 +1,198 @@
+{
+  "session_id": "st_mx1nkc00_lf3556w",
+  "site_id": "site_meridian_prod",
+  "visitor_id": "vis_mx1nkbzy_as728gi",
+  "task": "travel",
+  "start_time": 1795945473217.0,
+  "end_time": 1795945478434.0,
+  "duration_ms": 5217.0,
+  "active_duration_ms": 1221.0,
+  "browser_signals": {
+    "webdriver": true,
+    "pointer_type": "mouse",
+    "screen_width": 1366,
+    "screen_height": 840,
+    "viewport_width": 1366,
+    "viewport_height": 840,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "timezone_offset": -330
+  },
+  "mouse_events": [
+    {
+      "x": 342.0,
+      "y": 521.0,
+      "t": 3261.0,
+      "type": "move"
+    },
+    {
+      "x": 1142.0,
+      "y": 460.0,
+      "t": 3428.0,
+      "type": "move"
+    },
+    {
+      "x": 1189.0,
+      "y": 197.0,
+      "t": 3774.0,
+      "type": "move"
+    },
+    {
+      "x": 683.0,
+      "y": 653.0,
+      "t": 3924.0,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 2726.0,
+      "interval": 0.0,
+      "hold": 0.0,
+      "is_paste": false,
+      "is_trusted": false,
+      "is_programmatic": true,
+      "input_type": "synthetic_value_set",
+      "length_delta": 3
+    },
+    {
+      "t": 2801.0,
+      "interval": 0.0,
+      "hold": 0.0,
+      "is_paste": false,
+      "is_trusted": false,
+      "is_programmatic": true,
+      "input_type": "synthetic_value_set",
+      "length_delta": 3
+    },
+    {
+      "t": 3263.0,
+      "interval": 0.0,
+      "hold": 0.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": true,
+      "input_type": "programmatic_insert",
+      "length_delta": 8
+    },
+    {
+      "t": 3329.0,
+      "interval": 0.0,
+      "hold": 0.0,
+      "is_paste": false,
+      "is_trusted": false,
+      "is_programmatic": true,
+      "input_type": "synthetic_value_set",
+      "length_delta": 1
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 2706.0,
+      "scroll_y": 180.0,
+      "delta_y": 0.0
+    },
+    {
+      "t": 3527.0,
+      "scroll_y": 756.0,
+      "delta_y": 576.0
+    }
+  ],
+  "click_events": [
+    {
+      "x": 342.0,
+      "y": 521.0,
+      "t": 3262.0,
+      "target_category": "general",
+      "is_trusted": true
+    },
+    {
+      "x": 342.0,
+      "y": 521.0,
+      "t": 3263.0,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 1142.0,
+      "y": 460.0,
+      "t": 3430.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 1189.0,
+      "y": 197.0,
+      "t": 3777.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 683.0,
+      "y": 653.0,
+      "t": 3927.0,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "flight_search",
+      "t": 3430.0,
+      "details": {
+        "from": "DEL",
+        "to": "BOM",
+        "cabin": "business",
+        "pax": "2"
+      }
+    },
+    {
+      "action": "flight_selected",
+      "t": 3778.0,
+      "details": {
+        "airline": "IndiGo",
+        "price": 10392,
+        "route": "DEL -> BOM"
+      }
+    },
+    {
+      "action": "flight_booked",
+      "t": 3927.0,
+      "details": {
+        "ref": "MRD-B8QYF6"
+      }
+    }
+  ],
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "playwright_vanilla",
+  "data_source": "real_bot_playwright_vanilla",
+  "is_synthetic": false,
+  "collector_metadata": {
+    "runner": "playwright_vanilla",
+    "engine": "playwright",
+    "stealth": false,
+    "humanizer": false,
+    "uc": false,
+    "headless": true,
+    "task": "travel"
+  },
+  "engine_verdict_at_capture": {
+    "predicted_label": "TRADITIONAL_AUTOMATION",
+    "confidence": 96.3,
+    "risk_score": 100.0,
+    "l1_flags": [
+      "SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE",
+      "UNTRUSTED_SYNTHETIC_EVENTS",
+      "PROGRAMMATIC_INPUT_INJECTION",
+      "ARTIFICIAL_GAUSSIAN_JITTER_DETECTED",
+      "AUTOMATION_BROWSER_ENV_DETECTED",
+      "NOTE_ENV_SIGNAL_SUPPORTING_ONLY"
+    ],
+    "l2_ml_pred": "TRADITIONAL_AUTOMATION",
+    "model_version": "v1.2.1-actor-inference"
+  }
+}

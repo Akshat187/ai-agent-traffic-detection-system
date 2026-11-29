@@ -1,0 +1,245 @@
+{
+  "session_id": "st_mx1o9puh_sgzpp0x",
+  "site_id": "site_meridian_prod",
+  "visitor_id": "vis_mx1o9pu9_erafels",
+  "task": "shopping",
+  "start_time": 1795946657561.0,
+  "end_time": 1795946666486.0,
+  "duration_ms": 8925.0,
+  "active_duration_ms": 4379.0,
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "mouse",
+    "screen_width": 800,
+    "screen_height": 600,
+    "viewport_width": 1902,
+    "viewport_height": 984,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "timezone_offset": -330
+  },
+  "mouse_events": [
+    {
+      "x": 1474.0,
+      "y": 214.0,
+      "t": 4436.0,
+      "type": "move"
+    },
+    {
+      "x": 1304.0,
+      "y": 30.0,
+      "t": 4738.0,
+      "type": "move"
+    },
+    {
+      "x": 580.0,
+      "y": 558.0,
+      "t": 5547.0,
+      "type": "move"
+    },
+    {
+      "x": 1470.0,
+      "y": 30.0,
+      "t": 6349.0,
+      "type": "move"
+    },
+    {
+      "x": 1686.0,
+      "y": 944.0,
+      "t": 8810.0,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 4927.0,
+      "interval": 0.0,
+      "hold": 21.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4929.0,
+      "interval": 2.0,
+      "hold": 17.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4953.0,
+      "interval": 24.0,
+      "hold": 6.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4959.0,
+      "interval": 6.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4971.0,
+      "interval": 13.0,
+      "hold": 5.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4976.0,
+      "interval": 5.0,
+      "hold": 13.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4990.0,
+      "interval": 14.0,
+      "hold": 5.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4995.0,
+      "interval": 5.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 4538.0,
+      "scroll_y": 220.0,
+      "delta_y": 0.0
+    },
+    {
+      "t": 4601.0,
+      "scroll_y": 0.0,
+      "delta_y": -220.0
+    },
+    {
+      "t": 5245.0,
+      "scroll_y": 342.0,
+      "delta_y": 0.0
+    },
+    {
+      "t": 6147.0,
+      "scroll_y": 0.0,
+      "delta_y": -342.0
+    }
+  ],
+  "click_events": [
+    {
+      "x": 1474.0,
+      "y": 214.0,
+      "t": 4443.0,
+      "target_category": "general",
+      "is_trusted": true
+    },
+    {
+      "x": 1304.0,
+      "y": 30.0,
+      "t": 4743.0,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 580.0,
+      "y": 558.0,
+      "t": 5557.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 1470.0,
+      "y": 30.0,
+      "t": 6354.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 1686.0,
+      "y": 944.0,
+      "t": 8815.0,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "filter_applied",
+      "t": 4443.0,
+      "details": {
+        "filter": "tech"
+      }
+    },
+    {
+      "action": "product_search",
+      "t": 5500.0,
+      "details": {
+        "query_length": 7
+      }
+    },
+    {
+      "action": "add_to_cart",
+      "t": 5618.0,
+      "details": {
+        "product": "Wireless Earbuds Pro",
+        "price": 3999
+      }
+    },
+    {
+      "action": "cart_opened",
+      "t": 6355.0,
+      "details": {
+        "item_count": 1
+      }
+    },
+    {
+      "action": "checkout_complete",
+      "t": 8815.0,
+      "details": {
+        "item_count": 1,
+        "total": 3999
+      }
+    }
+  ],
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "undetected_chromedriver",
+  "data_source": "real_bot_undetected_chromedriver",
+  "is_synthetic": false,
+  "collector_metadata": {
+    "runner": "undetected_chromedriver",
+    "engine": "selenium",
+    "stealth": false,
+    "humanizer": false,
+    "uc": true,
+    "headless": true,
+    "task": "shopping"
+  },
+  "engine_verdict_at_capture": {
+    "predicted_label": "AGENTIC_AI",
+    "confidence": 65.0,
+    "risk_score": 100.0,
+    "l1_flags": [
+      "SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE",
+      "ARTIFICIAL_GAUSSIAN_JITTER_DETECTED"
+    ],
+    "l2_ml_pred": "TRADITIONAL_AUTOMATION",
+    "model_version": "v1.2.1-actor-inference"
+  }
+}

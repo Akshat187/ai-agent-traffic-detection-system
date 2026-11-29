@@ -94,7 +94,9 @@ def load_labeled_dataset_with_subtypes(
             feats = extract_all_features(tr)
             vec = clf.extract_feature_vector(feats)
             group = f"real_dev_{tr.get('visitor_id') or tr.get('session_id')}"
-            samples.append((vec, lbl, group, st))
+            # Upweight real browser dev traces moderately so tree splits learn real DOM/cursor dynamics
+            for _ in range(4):
+                samples.append((vec, lbl, group, st))
 
     return samples
 
