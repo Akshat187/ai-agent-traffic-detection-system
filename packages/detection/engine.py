@@ -20,6 +20,8 @@ Signal Hierarchy:
   Environmental signals (supporting weight: 0.25)
 """
 
+import json
+from pathlib import Path
 from typing import Dict, Any, List, Optional
 from packages.detection.rules import RuleEngine
 from packages.detection.ml_classifier import BehavioralClassifier
@@ -30,6 +32,47 @@ from packages.version import MODEL_VERSION
 
 # Tasks that have Layer-5 workflow rules. Every other task is "not_applicable".
 WORKFLOW_TASKS = ("shopping", "travel", "forum")
+
+# Tunable decision thresholds (tuned strictly on data/dev/, never data/test/).
+DEFAULT_THRESHOLDS: Dict[str, float] = {
+    "target_decel_human_max": 0.35,
+    "linear_straightness_high": 0.95,
+    "linear_straightness_med": 0.92,
+    "key_cv_automation_max": 0.18,
+    "planning_pause_min": 0.30,
+    "llm_gap_min": 0.20,
+    "action_burst_min": 0.30,
+    "cursor_teleport_min": 0.70,
+    "ml_agentic_conf_med": 68.0,
+    "ml_agentic_conf_high": 90.0,
+    "ml_automation_conf": 65.0,
+    "ml_human_override_conf": 75.0,
+    "ml_fallback_conf": 78.0,
+    "rule_automation_high": 55.0,
+    "rule_automation_med": 35.0,
+    "human_max_risk_score": 30.0,
+    "human_max_rule_score": 30.0,
+}
+
+
+def load_thresholds(thresholds_path: Optional[Path] = None) -> Dict[str, float]:
+    """Loads dev-tuned decision thresholds if present, falling back to DEFAULT_THRESHOLDS."""
+    cfg = dict(DEFAULT_THRESHOLDS)
+    path = thresholds_path or (
+        Path(__file__).resolve().parent.parent.parent / "models" / "thresholds_dev.json"
+    )
+    if path.exists():
+        try:
+            with open(path, "r", encoding="utf-8") as fp:
+                loaded = json.load(fp)
+            if isinstance(loaded, dict):
+                src = loaded.get("thresholds", loaded)
+                for k, v in src.items():
+                    if k in cfg and isinstance(v, (int, float)):
+                        cfg[k] = float(v)
+        except Exception:
+            pass
+    return cfg
 
 
 class DecisionEngine:
@@ -42,20 +85,30 @@ class DecisionEngine:
     identification of the underlying software or AI model.
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        thresholds: Optional[Dict[str, float]] = None,
+        thresholds_path: Optional[Path] = None,
+        skip_bootstrap: bool = False,
+    ):
+        self.thresholds = dict(DEFAULT_THRESHOLDS)
+        self.thresholds.update(load_thresholds(thresholds_path))
+        if thresholds:
+            for k, v in thresholds.items():
+                if k in self.thresholds:
+                    self.thresholds[k] = float(v)
         self.rules = RuleEngine()
         self.ml = BehavioralClassifier()
         self.anomaly = AnomalyDetector()
         self.replay = ReplayDetector(similarity_threshold=0.96)
         self.context = ContextValidator()
-        self._bootstrap_ml()
+        if not skip_bootstrap:
+            self._bootstrap_ml()
 
     def _bootstrap_ml(self):
-        """Loads pre-trained behavioral classifier artifact if present, else trains & calibrates from disk/seeds."""
+        """Loads pre-trained behavioral classifier artifact if present, else trains & calibrates from data/dev/ or seeds (NEVER data/test/)."""
         try:
-            import json
             import pickle
-            from pathlib import Path
             from packages.core.features import extract_all_features
 
             model_path = Path(__file__).resolve().parent.parent.parent / "models" / "behavioral_v1.2.joblib"
@@ -76,12 +129,12 @@ class DecisionEngine:
                 except Exception:
                     pass
 
-            benchmark_dir = Path(__file__).resolve().parent.parent.parent / "data" / "benchmarks"
+            dev_dir = Path(__file__).resolve().parent.parent.parent / "data" / "dev"
             X, y = [], []
 
-            if benchmark_dir.exists():
+            if dev_dir.exists():
                 for cls in ["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"]:
-                    cls_dir = benchmark_dir / cls.lower()
+                    cls_dir = dev_dir / cls.lower()
                     if cls_dir.exists():
                         for json_file in cls_dir.glob("*.json"):
                             try:
@@ -245,6 +298,7 @@ class DecisionEngine:
         # ── BEHAVIORAL SIGNALS (primary — full weight) ────────────────────────
 
         # Mouse trajectory
+        th = self.thresholds
         straightness = features.get("straightness_ratio", 0.7)
         key_cv = features.get("key_latency_cv", 0.0)
         key_count = features.get("key_event_count", 0)
@@ -260,7 +314,7 @@ class DecisionEngine:
         is_artificial_jitter = (
             straightness < 0.80
             and features.get("micro_corrections", 0) < 30
-            and target_decel > 0.35
+            and target_decel > th["target_decel_human_max"]
             and (key_count >= 4 and (key_cv < 0.22 or has_robotic_hold))
         )
         if is_artificial_jitter:
@@ -270,11 +324,11 @@ class DecisionEngine:
             risk += 35.0
 
         # Fitts's Law Target Approach Deceleration (human motor control confirmation)
-        if target_decel < 0.35 and straightness < 0.90 and not is_artificial_jitter:
+        if target_decel < th["target_decel_human_max"] and straightness < 0.90 and not is_artificial_jitter:
             counter_signals.append("Fitts's law target deceleration verified (natural neuromuscular motor control)")
             risk -= 20.0
 
-        if straightness > 0.95 and features.get("micro_corrections", 0) <= 2 and path_len > 100:
+        if straightness > th["linear_straightness_high"] and features.get("micro_corrections", 0) <= 2 and path_len > 100:
             contributing_signals.append(
                 f"Abnormally linear mouse trajectory (straightness: {straightness:.2f}) — consistent with scripted automation"
             )
@@ -286,7 +340,7 @@ class DecisionEngine:
             risk -= 25.0
 
         # Keystroke cadence
-        if key_count >= 4 and (key_cv < 0.18 or has_robotic_hold):
+        if key_count >= 4 and (key_cv < th["key_cv_automation_max"] or has_robotic_hold):
             contributing_signals.append(
                 f"Synthetic uniform typing cadence (CV: {key_cv:.3f}, hold: {key_hold:.0f}ms) — characteristic of automation"
             )
@@ -329,7 +383,7 @@ class DecisionEngine:
         # Defer agentic contributing_signals emission until final_verdict is known
         # so human reading/thinking dwell never leaks agentic planning strings.
         pending_agentic_signals = []
-        if planning_pause_ratio > 0.30 or llm_gap_ratio > 0.25:
+        if planning_pause_ratio > th["planning_pause_min"] or llm_gap_ratio > 0.25:
             pending_agentic_signals.append(
                 f"Goal-directed deliberation pauses ({planning_pause_ratio:.0%} of session time, LLM gap ratio: {llm_gap_ratio:.0%}) — agentic planning signature"
             )
@@ -397,15 +451,15 @@ class DecisionEngine:
         untrusted_ratio = features.get("untrusted_event_ratio", 0.0)
         prog_input_ratio = features.get("programmatic_input_ratio", 0.0)
         has_agent_corroboration = (
-            cursor_teleport > 0.70
+            cursor_teleport > th["cursor_teleport_min"]
             or untrusted_ratio > 0.0
             or prog_input_ratio > 0.0
-            or action_burst > 0.30
+            or action_burst > th["action_burst_min"]
         )
         has_llm_deliberation = (
-            llm_gap_ratio > 0.20
+            llm_gap_ratio > th["llm_gap_min"]
             or (action_interval_mean >= 1200 and action_interval_var >= 400 and has_agent_corroboration)
-            or (action_burst > 0.30 and planning_pause_ratio > 0.15)
+            or (action_burst > th["action_burst_min"] and planning_pause_ratio > 0.15)
         )
 
         has_agency_signal = (
@@ -418,18 +472,18 @@ class DecisionEngine:
         is_agentic_profile = (
             has_agency_signal
             and not is_organic_human_kinematics
-            and not (is_touch_human and action_burst <= 0.30)
-            and not (is_keyboard_human and action_burst <= 0.30 and untrusted_ratio == 0.0 and prog_input_ratio == 0.0)
+            and not (is_touch_human and action_burst <= th["action_burst_min"])
+            and not (is_keyboard_human and action_burst <= th["action_burst_min"] and untrusted_ratio == 0.0 and prog_input_ratio == 0.0)
             and (
                 has_llm_deliberation or
-                (planning_pause_ratio > 0.30 and nav_segments >= 3 and straightness > 0.80) or
+                (planning_pause_ratio > th["planning_pause_min"] and nav_segments >= 3 and straightness > 0.80) or
                 (adaptation_score > 0.45 and features.get("micro_corrections", 0) <= 2 and nav_segments >= 3) or
                 (features.get("first_action_delay_ms", 0) > 500 and nav_segments >= 4 and straightness > 0.80) or
                 (action_interval_var > 1200 and nav_segments >= 3 and straightness > 0.80) or  # Strong LLM inference-delay signature
                 (len(task_actions) >= 2 and action_interval_var > 800 and planning_pause_ratio > 0.20 and features.get("micro_corrections", 0) <= 2) or  # Workflow / computer-use agent
-                (path_len < 50 and len(task_actions) >= 2 and (planning_pause_ratio > 0.20 or llm_gap_ratio > 0.20)) or  # DOM-driven agent without cursor trajectory
-                (ml_pred == "AGENTIC_AI" and ml_conf >= 68.0 and rule_score < 60.0) or  # Corroborated ML prediction
-                (ml_pred == "AGENTIC_AI" and ml_conf >= 90.0 and rule_score < 70.0)     # High-confidence ML agentic trajectory
+                (path_len < 50 and len(task_actions) >= 2 and (planning_pause_ratio > 0.20 or llm_gap_ratio > th["llm_gap_min"])) or  # DOM-driven agent without cursor trajectory
+                (ml_pred == "AGENTIC_AI" and ml_conf >= th["ml_agentic_conf_med"] and rule_score < 60.0) or  # Corroborated ML prediction
+                (ml_pred == "AGENTIC_AI" and ml_conf >= th["ml_agentic_conf_high"] and rule_score < 70.0)     # High-confidence ML agentic trajectory
             )
         )
 
@@ -437,7 +491,7 @@ class DecisionEngine:
         # Blocked if genuine LLM deliberation or strong organic human kinematics are present.
         strong_organic_human = (
             (
-                (features.get("micro_corrections", 0) >= 15 and target_decel < 0.35)
+                (features.get("micro_corrections", 0) >= 15 and target_decel < th["target_decel_human_max"])
                 or (features.get("micro_corrections", 0) >= 10 and straightness < 0.88 and (key_count < 4 or key_cv >= 0.22))
             )
             and not is_artificial_jitter
@@ -446,8 +500,8 @@ class DecisionEngine:
         )
         effective_replay = is_replay and (not strong_organic_human or replay_sim >= 0.99)
         rule_automation_trigger = (
-            rule_score >= 55.0
-            or (rule_score >= 35.0 and not (ml_pred == "HUMAN" and ml_conf >= 75.0))
+            rule_score >= th["rule_automation_high"]
+            or (rule_score >= th["rule_automation_med"] and not (ml_pred == "HUMAN" and ml_conf >= th["ml_human_override_conf"]))
         )
         is_automation_profile = (
             (
@@ -456,10 +510,10 @@ class DecisionEngine:
                 untrusted_ratio > 0.30 or
                 prog_input_ratio > 0.50 or
                 rule_automation_trigger or
-                (key_count >= 4 and (key_cv < 0.18 or has_robotic_hold) and not strong_organic_human) or
-                (path_len > 100 and straightness > 0.92 and (key_count < 4 or key_cv < 0.20 or has_robotic_hold or (features.get("micro_corrections", 0) <= 1 and ml_pred != "HUMAN"))) or
+                (key_count >= 4 and (key_cv < th["key_cv_automation_max"] or has_robotic_hold) and not strong_organic_human) or
+                (path_len > 100 and straightness > th["linear_straightness_med"] and (key_count < 4 or key_cv < 0.20 or has_robotic_hold or (features.get("micro_corrections", 0) <= 1 and ml_pred != "HUMAN"))) or
                 (features.get("duration_ms", 1000) < 500 and features.get("total_event_count", 0) >= 5) or
-                (ml_pred == "TRADITIONAL_AUTOMATION" and ml_conf >= 65.0 and not is_keyboard_human and not is_touch_human)
+                (ml_pred == "TRADITIONAL_AUTOMATION" and ml_conf >= th["ml_automation_conf"] and not is_keyboard_human and not is_touch_human)
             ) and not is_agentic_profile and not has_llm_deliberation and not (is_touch_human and rule_score < 50.0 and not is_artificial_jitter)
         )
 
@@ -508,13 +562,13 @@ class DecisionEngine:
                 confidence = 48.0
                 fallback_used = True
 
-        elif risk_score <= 30.0 and rule_score < 30.0 and (ml_pred == "HUMAN" or is_keyboard_human or is_touch_human):
+        elif risk_score <= th["human_max_risk_score"] and rule_score < th["human_max_rule_score"] and (ml_pred == "HUMAN" or is_keyboard_human or is_touch_human):
             final_verdict = "HUMAN"
             c_target = ml_probs.get("HUMAN", calibrated_conf / 100.0) * 100.0 if ml_probs else calibrated_conf
             heuristic_conf = min(98.0, max(68.0, 100.0 - (risk_score * 1.1)))
             confidence = round(min(98.0, max(68.0, (c_target * 0.65) + (heuristic_conf * 0.35))), 1)
 
-        elif ml_conf >= 78.0:
+        elif ml_conf >= th["ml_fallback_conf"]:
             final_verdict = ml_pred
             confidence = round(calibrated_conf, 1)
             if final_verdict in ("TRADITIONAL_AUTOMATION", "AGENTIC_AI"):
@@ -528,8 +582,8 @@ class DecisionEngine:
         # Gate agentic contributing_signals: only emit when AGENTIC_AI or secondary
         # burstiness/teleportation condition is met; otherwise classify as neutral reading dwell.
         has_secondary_burstiness = (
-            action_burst > 0.30
-            or (cursor_teleport > 0.70 and not is_keyboard_human and not is_touch_human)
+            action_burst > th["action_burst_min"]
+            or (cursor_teleport > th["cursor_teleport_min"] and not is_keyboard_human and not is_touch_human)
         )
         if pending_agentic_signals:
             if final_verdict == "AGENTIC_AI" or has_secondary_burstiness:

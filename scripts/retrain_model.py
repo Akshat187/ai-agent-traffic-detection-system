@@ -20,6 +20,13 @@ sys.path.insert(0, str(BASE_DIR))
 from packages.core.features import extract_all_features
 from packages.database.db import SessionLocal, init_db
 from packages.database.models import SessionFeedback, SessionRecord
+from packages.detection.dataset_splits import (
+    DEV_DIR,
+    REAL_DEV_DIR,
+    assert_not_frozen_test,
+    load_traces_from_dir,
+    normalize_class_label,
+)
 from packages.detection.ml_classifier import BehavioralClassifier, compute_ece
 from packages.version import MODEL_VERSION
 from scripts.train_model import (
@@ -94,24 +101,24 @@ def _evaluate_classifier_on_vectors(
     return macro_f1, ece
 
 
-def _evaluate_classifier_on_benchmarks(clf: BehavioralClassifier) -> Tuple[float, float]:
-    """Returns (macro_f1, ece) of a BehavioralClassifier on data/benchmarks/."""
-    benchmark_dir = BASE_DIR / "data" / "benchmarks"
+def _evaluate_classifier_on_dev(clf: BehavioralClassifier) -> Tuple[float, float]:
+    """Returns (macro_f1, ece) of a BehavioralClassifier on the dev split (data/dev + data/real/dev)."""
+    assert_not_frozen_test(DEV_DIR, action="evaluate retrain gate")
     classes = ["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"]
-    y_true, y_pred, probs_list = [], [], []
+    traces = load_traces_from_dir(DEV_DIR)
+    if REAL_DEV_DIR.exists():
+        traces.extend(load_traces_from_dir(REAL_DEV_DIR))
 
-    for cls in classes:
-        cls_dir = benchmark_dir / cls.lower()
-        if not cls_dir.exists():
+    y_true, y_pred, probs_list = [], [], []
+    for trace in traces:
+        cls = normalize_class_label(trace.get("ground_truth_label") or trace.get("label"))
+        if cls not in classes:
             continue
-        for f in sorted(cls_dir.glob("*.json")):
-            with open(f, "r", encoding="utf-8") as fp:
-                trace = json.load(fp)
-            feats = extract_all_features(trace)
-            pred, _, probs = clf.predict(feats)
-            y_true.append(cls)
-            y_pred.append(pred)
-            probs_list.append(probs)
+        feats = extract_all_features(trace)
+        pred, _, probs = clf.predict(feats)
+        y_true.append(cls)
+        y_pred.append(pred)
+        probs_list.append(probs)
 
     if not y_true:
         return 0.0, 1.0
@@ -136,10 +143,11 @@ def retrain_with_regression_gate(
 ) -> Union[bool, Dict[str, Any]]:
     """
     Retrains with upweighted real user/analyst feedback and promotes when
-    verified real validation (or blended real + benchmark) F1 & ECE improve.
+    verified real dev validation (or blended real + dev set) F1 & ECE improve.
+    Never reads or touches the frozen test set (data/test/).
     """
     probe = BehavioralClassifier()
-    base_samples = load_labeled_dataset(BASE_DIR / "data" / "benchmarks")
+    base_samples = load_labeled_dataset()
     ext_samples = load_external_empirical_dataset(probe)
     fb_samples = _load_feedback_samples(probe)
     print(f"Loaded {len(base_samples)} base + {len(ext_samples)} external + {len(fb_samples)} verified feedback samples.")
@@ -168,8 +176,7 @@ def retrain_with_regression_gate(
     if X_val and y_val:
         candidate.calibrate(X_val, y_val)
 
-    # Regression gate: evaluate on real verified validation when >= 15 multi-class samples exist,
-    # otherwise blend real feedback performance (70%) with benchmark holdout (30%).
+    # Regression gate: evaluate strictly on dev split (never frozen data/test/).
     if model_path.exists():
         artifact = _load_artifact(model_path)
         current = artifact["classifier"] if isinstance(artifact, dict) else artifact
@@ -179,24 +186,24 @@ def retrain_with_regression_gate(
     if use_real_val_gate:
         cand_f1, cand_ece = _evaluate_classifier_on_vectors(candidate, X_fb_val, y_fb_val)
         base_f1, base_ece = _evaluate_classifier_on_vectors(current, X_fb_val, y_fb_val) if current else (0.0, 1.0)
-        gate_mode = "real_feedback_holdout"
+        gate_mode = "real_feedback_dev_holdout"
     elif fb_samples:
         cand_real_f1, cand_real_ece = _evaluate_classifier_on_vectors(candidate, X_fb_val, y_fb_val)
-        cand_bm_f1, cand_bm_ece = _evaluate_classifier_on_benchmarks(candidate)
-        cand_f1 = 0.70 * cand_real_f1 + 0.30 * cand_bm_f1
-        cand_ece = 0.70 * cand_real_ece + 0.30 * cand_bm_ece
+        cand_dev_f1, cand_dev_ece = _evaluate_classifier_on_dev(candidate)
+        cand_f1 = 0.70 * cand_real_f1 + 0.30 * cand_dev_f1
+        cand_ece = 0.70 * cand_real_ece + 0.30 * cand_dev_ece
         if current:
             base_real_f1, base_real_ece = _evaluate_classifier_on_vectors(current, X_fb_val, y_fb_val)
-            base_bm_f1, base_bm_ece = _evaluate_classifier_on_benchmarks(current)
-            base_f1 = 0.70 * base_real_f1 + 0.30 * base_bm_f1
-            base_ece = 0.70 * base_real_ece + 0.30 * base_bm_ece
+            base_dev_f1, base_dev_ece = _evaluate_classifier_on_dev(current)
+            base_f1 = 0.70 * base_real_f1 + 0.30 * base_dev_f1
+            base_ece = 0.70 * base_real_ece + 0.30 * base_dev_ece
         else:
             base_f1, base_ece = 0.0, 1.0
-        gate_mode = "blended_real_plus_benchmark"
+        gate_mode = "blended_real_plus_dev"
     else:
-        cand_f1, cand_ece = _evaluate_classifier_on_benchmarks(candidate)
-        base_f1, base_ece = _evaluate_classifier_on_benchmarks(current) if current else (0.0, 1.0)
-        gate_mode = "benchmark_only"
+        cand_f1, cand_ece = _evaluate_classifier_on_dev(candidate)
+        base_f1, base_ece = _evaluate_classifier_on_dev(current) if current else (0.0, 1.0)
+        gate_mode = "dev_only"
 
     print(f"[{gate_mode}] Baseline : F1={base_f1:.4f}, ECE={base_ece:.4f}")
     print(f"[{gate_mode}] Candidate: F1={cand_f1:.4f}, ECE={cand_ece:.4f}")

@@ -15,6 +15,7 @@ Computes:
 Outputs results to stdout and saves structured markdown to BENCHMARK.md.
 """
 
+import argparse
 import json
 import os
 import sys
@@ -26,22 +27,35 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
 from packages.core.features import extract_all_features
+from packages.detection.dataset_splits import (
+    BENCHMARKS_DIR,
+    DEV_DIR,
+    TEST_DIR,
+    extract_subtype,
+    verify_frozen_manifest,
+)
 from packages.detection.engine import DecisionEngine
 from packages.detection.ml_classifier import compute_ece, compute_brier
 
-BENCHMARK_DIR = BASE_DIR / "data" / "benchmarks"
 CLASSES = ["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"]
 
 
-def run_benchmark():
-    print(f"Loading persistent benchmarks from: {BENCHMARK_DIR}")
-    if not BENCHMARK_DIR.exists():
-        print("ERROR: Benchmark directory not found. Run scripts/generate_benchmarks.py first.")
+def run_benchmark(split: str = "dev", report_path: Path = None):
+    split_dirs = {"dev": DEV_DIR, "test": TEST_DIR, "benchmarks": BENCHMARKS_DIR}
+    benchmark_dir = split_dirs.get(split, DEV_DIR)
+
+    if split == "test":
+        status = verify_frozen_manifest(TEST_DIR)
+        print(f"Verified frozen test set integrity BEFORE evaluation ({status['file_count']} files).")
+
+    print(f"Loading [{split.upper()}] traces from: {benchmark_dir}")
+    if not benchmark_dir.exists():
+        print(f"ERROR: Split directory not found: {benchmark_dir}")
         sys.exit(1)
 
     traces = []
     for cls_name in ["human", "traditional_automation", "agentic_ai"]:
-        cls_dir = BENCHMARK_DIR / cls_name
+        cls_dir = benchmark_dir / cls_name
         if not cls_dir.exists():
             continue
         for f in sorted(cls_dir.glob("*.json")):
@@ -49,7 +63,7 @@ def run_benchmark():
                 data = json.load(fp)
                 traces.append(data)
 
-    print(f"Loaded {len(traces)} total benchmark traces.")
+    print(f"Loaded {len(traces)} total [{split}] traces.")
     if len(traces) == 0:
         print("ERROR: No traces loaded.")
         sys.exit(1)
@@ -66,7 +80,7 @@ def run_benchmark():
 
     for trace in traces:
         true_label = trace.get("ground_truth_label") or trace.get("label")
-        subtype = trace.get("data_source", "").replace("benchmark_", "")
+        subtype = extract_subtype(trace)
         task = trace.get("task", "generic")
         session_id = trace.get("session_id", "bm_session")
 
@@ -177,26 +191,34 @@ def run_benchmark():
         sub_acc = sub_correct / sub_total if sub_total > 0 else 0.0
         print(f"  * {subtype:<22}: {sub_acc*100:>6.1f}% ({sub_correct}/{sub_total})")
 
-    # Generate BENCHMARK.md
-    generate_markdown_report(
-        total=total,
-        accuracy=accuracy,
-        macro_f1=macro_f1,
-        ece=ece,
-        brier=brier,
-        lat_mean=lat_mean,
-        lat_p95=lat_p95,
-        per_class=per_class,
-        confusion=confusion,
-        profile_results=profile_results,
-    )
+    if split == "test":
+        verify_frozen_manifest(TEST_DIR)
+        print("Verified frozen test set integrity AFTER evaluation (zero mutations).")
+
+    # Generate markdown report when requested or writing default BENCHMARK.md
+    if report_path is not None:
+        generate_markdown_report(
+            total=total,
+            accuracy=accuracy,
+            macro_f1=macro_f1,
+            ece=ece,
+            brier=brier,
+            lat_mean=lat_mean,
+            lat_p95=lat_p95,
+            per_class=per_class,
+            confusion=confusion,
+            profile_results=profile_results,
+            md_path=report_path,
+            split=split,
+        )
 
 
 def generate_markdown_report(
     total, accuracy, macro_f1, ece, brier, lat_mean, lat_p95,
-    per_class, confusion, profile_results
+    per_class, confusion, profile_results,
+    md_path: Path = BASE_DIR / "BENCHMARK.md",
+    split: str = "dev",
 ):
-    md_path = BASE_DIR / "BENCHMARK.md"
 
     conf_table = "| True \\ Pred | " + " | ".join(CLASSES) + " |\n"
     conf_table += "| :--- | " + " | ".join([":---:"] * len(CLASSES)) + " |\n"
@@ -316,4 +338,19 @@ pytest -v
 
 
 if __name__ == "__main__":
-    run_benchmark()
+    parser = argparse.ArgumentParser(description="Evaluate SentinelTrace on dev or frozen test split.")
+    parser.add_argument(
+        "--split",
+        choices=["dev", "test", "benchmarks"],
+        default="dev",
+        help="Dataset split to evaluate (default: dev; test is read-only frozen holdout).",
+    )
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=BASE_DIR / "BENCHMARK.md",
+        help="Destination markdown report path.",
+    )
+    parser.add_argument("--no-report", action="store_true", help="Print stdout metrics only.")
+    args = parser.parse_args()
+    run_benchmark(split=args.split, report_path=None if args.no_report else args.report)

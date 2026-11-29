@@ -71,6 +71,8 @@ class KeyboardEventSchema(BaseModel):
     is_paste: bool = False
     is_trusted: bool = True
     is_programmatic: bool = False
+    input_type: Optional[str] = Field(default=None, max_length=64)
+    length_delta: Optional[int] = None
 
 
 class ScrollEventSchema(BaseModel):

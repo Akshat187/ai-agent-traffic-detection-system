@@ -4,9 +4,9 @@
  * HTTPS mixed-content and CORS blocks.
  *
  * Implements cooperative single-collector ownership:
- * - If Sentinel SDK is active on the page, the extension yields collection and acts
- *   as a passthrough bridge for the SDK's verdict updates.
- * - Otherwise, the extension claims ownership and captures client kinematics.
+ * - If Sentinel SDK has claimed ownership (consentGranted === true), the extension yields
+ *   collection and acts as a passthrough bridge for the SDK's verdict updates.
+ * - Otherwise (including consent-gated pages before user accepts), the extension captures telemetry.
  */
 
 (function () {
@@ -19,8 +19,35 @@
   if (window.__WEBSENSE_SENTINEL_INJECTED__) return;
   window.__WEBSENSE_SENTINEL_INJECTED__ = true;
 
-  const DEFAULT_ENDPOINT = 'http://127.0.0.1:8000/api/v1/sessions';
+  const DEFAULT_HOST = 'https://sentineltrace-api-production.up.railway.app';
   const EXTENSION_SITE_ID = 'site_chrome_extension';
+  let configuredHost = DEFAULT_HOST;
+
+  function getSessionEndpoint() {
+    return `${configuredHost}/api/v1/sessions`;
+  }
+
+  try {
+    if (chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get(['websenseHost'], (data) => {
+        if (chrome.runtime && chrome.runtime.lastError) return;
+        if (data && data.websenseHost && typeof data.websenseHost === 'string') {
+          const clean = data.websenseHost.trim().replace(/\/+$/, '');
+          if (clean) configuredHost = clean;
+        }
+      });
+    }
+    if (chrome.storage && chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName === 'local' && changes.websenseHost) {
+          const next = changes.websenseHost.newValue;
+          configuredHost = (typeof next === 'string' && next.trim())
+            ? next.trim().replace(/\/+$/, '')
+            : DEFAULT_HOST;
+        }
+      });
+    }
+  } catch (_) {}
 
   // --- Constants & Storage Keys ---
   const VISITOR_KEY = 'ws_visitor_id';
@@ -93,7 +120,10 @@
       startUnixTime: Date.now(),
       firstEventTime: null,
       lastEventTime: null,
-      accumulatedIdleMs: 0,
+      segmentStartTime: null,
+      accumulatedActiveMs: 0,
+      frozenActiveDurationMs: 0,
+      hiddenAt: null,
       totalEventsTransmitted: 0,
       totalMouse: 0,
       totalKeys: 0,
@@ -113,6 +143,7 @@
       isFlushing: false,
       isFinalized: false,
       hasTriggeredFirstFlush: false,
+      lastError: null,
     };
   }
 
@@ -132,7 +163,6 @@
   let isYieldingToSdk = false;
 
   function isTabActive() {
-    // Only check visibilityState so opening the extension popup doesn't cancel telemetry collection
     return document.visibilityState === 'visible';
   }
 
@@ -140,12 +170,18 @@
   let lastMouseMoveTime = 0;
   let lastScrollTime = 0;
   let lastKeyDownTime = 0;
+  let lastTrustedKeyDownAt = 0;
+  let lastTrustedPasteAt = 0;
   let debounceFlushTimer = null;
+
+  const knownInputLengths = new WeakMap();
+  const lastProgrammaticInputAt = new WeakMap();
 
   // --- Check for Native SDK Presence ---
   function checkSdkPresence() {
+    const root = document.documentElement;
     return (
-      document.documentElement.dataset.wsOwner === 'sdk' ||
+      Boolean(root && root.dataset && root.dataset.wsOwner === 'sdk') ||
       window.__WEBSENSE_COLLECTOR_ACTIVE__ === true
     );
   }
@@ -177,7 +213,7 @@
         chrome.runtime.sendMessage({
           type: 'VERDICT_UPDATE',
           verdict: latestVerdict
-        });
+        }, () => { void chrome.runtime.lastError; });
       } catch (_) {}
     } else if (event.data && event.data.type === 'WEBSENSE_SDK_ACTIVATED') {
       yieldToSdk('postMessage WEBSENSE_SDK_ACTIVATED');
@@ -194,35 +230,40 @@
     }
   });
 
-  // Watch for dynamic injection of collector/sentinel scripts
+  // Watch ONLY for actual SDK ownership claim (data-ws-owner="sdk"), NOT script tag insertion
+  // so consent-gated demo pages don't deadlock before the visitor accepts consent.
   try {
-    const observer = new MutationObserver((mutations) => {
+    const rootObserver = new MutationObserver(() => {
       if (isYieldingToSdk) {
-        observer.disconnect();
+        rootObserver.disconnect();
         return;
       }
-      for (const m of mutations) {
-        for (const node of m.addedNodes) {
-          if (node.nodeType === Node.ELEMENT_NODE) {
-            const tag = node.tagName ? node.tagName.toLowerCase() : '';
-            if (tag === 'script') {
-              const src = node.getAttribute('src') || '';
-              if (src.includes('sentinel.js') || src.includes('collector.js')) {
-                yieldToSdk('dynamic script element added');
-                observer.disconnect();
-                return;
-              }
-            }
-          }
-        }
+      if (checkSdkPresence()) {
+        yieldToSdk('data-ws-owner attribute claim');
+        rootObserver.disconnect();
       }
     });
-    observer.observe(document.documentElement || document, { childList: true, subtree: true });
+    if (document.documentElement) {
+      rootObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-ws-owner'] });
+    } else {
+      const waitRoot = new MutationObserver(() => {
+        if (document.documentElement) {
+          waitRoot.disconnect();
+          if (checkSdkPresence()) {
+            yieldToSdk('initial DOM inspection');
+          } else {
+            document.documentElement.dataset.wsOwner = 'extension';
+            rootObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-ws-owner'] });
+          }
+        }
+      });
+      waitRoot.observe(document, { childList: true });
+    }
   } catch (_) {}
 
   if (checkSdkPresence()) {
     yieldToSdk('initial DOM inspection');
-  } else {
+  } else if (document.documentElement) {
     document.documentElement.dataset.wsOwner = 'extension';
   }
 
@@ -231,10 +272,14 @@
     const now = performance.now();
     if (visit.firstEventTime === null) {
       visit.firstEventTime = now;
+    }
+    if (visit.segmentStartTime === null) {
+      visit.segmentStartTime = now;
     } else if (visit.lastEventTime !== null) {
       const gap = now - visit.lastEventTime;
       if (gap > INACTIVITY_GAP_MS) {
-        visit.accumulatedIdleMs += gap;
+        visit.accumulatedActiveMs += Math.max(0, visit.lastEventTime - visit.segmentStartTime);
+        visit.segmentStartTime = now;
       }
     }
     visit.lastEventTime = now;
@@ -244,9 +289,14 @@
   }
 
   function getActiveDurationMs(visit) {
-    if (!visit || visit.firstEventTime === null) return 0;
-    const endT = visit.lastEventTime !== null ? visit.lastEventTime : (visit.frozenLastEventTime || visit.firstEventTime);
-    return Math.max(0, Math.round(endT - visit.firstEventTime - visit.accumulatedIdleMs));
+    if (!visit) return 0;
+    let total = visit.accumulatedActiveMs || 0;
+    if (visit.segmentStartTime !== null && visit.lastEventTime !== null) {
+      total += Math.max(0, visit.lastEventTime - visit.segmentStartTime);
+    } else if (total === 0 && visit.frozenActiveDurationMs > 0) {
+      total = visit.frozenActiveDurationMs;
+    }
+    return Math.max(0, Math.round(total));
   }
 
   function hasMinimumInteraction(visit) {
@@ -285,21 +335,57 @@
     }
   }
 
-  // --- Event Listeners ---
-  let lastPointerType = (('ontouchstart' in window) || (navigator.maxTouchPoints > 0)) ? 'touch' : 'mouse';
-  window.addEventListener('pointerdown', (e) => {
-    if (e && e.pointerType) lastPointerType = e.pointerType;
-  }, { passive: true });
-  window.addEventListener('touchstart', () => {
-    lastPointerType = 'touch';
-  }, { passive: true });
+  function isSensitiveField(target) {
+    if (!target) return false;
+    if (target.type === 'password') return true;
+    if (target.dataset && target.dataset.private === 'true') return true;
+    if (typeof target.getAttribute === 'function' && target.getAttribute('data-private') === 'true') return true;
+    return false;
+  }
 
-  // Capture programmatic DOM fills (e.g. Playwright page.fill / agent input / execCommand) without recording characters
-  document.addEventListener('input', (e) => {
+  function getTargetTextLength(target) {
+    if (!target) return 0;
+    if (typeof target.value === 'string') return target.value.length;
+    if (target.isContentEditable && typeof target.textContent === 'string') return target.textContent.length;
+    return 0;
+  }
+
+  function recordInputMetadataEvent(e) {
     if (isYieldingToSdk || !currentVisit || currentVisit.isFinalized) return;
     const target = e.target;
-    if (target && target.type === 'password') return;
+    if (isSensitiveField(target)) return;
+
     const now = performance.now();
+    const isTrusted = Boolean(e.isTrusted);
+    const inputType = typeof e.inputType === 'string' ? e.inputType.slice(0, 48) : '';
+
+    let lengthDelta = 0;
+    if (e.type === 'beforeinput') {
+      const currLen = getTargetTextLength(target);
+      knownInputLengths.set(target, currLen);
+      lengthDelta = typeof e.data === 'string' ? e.data.length : 0;
+    } else {
+      const prevLen = knownInputLengths.has(target) ? knownInputLengths.get(target) : 0;
+      const currLen = getTargetTextLength(target);
+      lengthDelta = currLen - prevLen;
+      knownInputLengths.set(target, currLen);
+    }
+
+    const recentHumanKey = isTrusted && (now - lastTrustedKeyDownAt <= 150);
+    const recentHumanPaste = isTrusted && (now - lastTrustedPasteAt <= 250);
+    const isMultiCharInsert = Math.abs(lengthDelta) > 1 && !recentHumanKey && !recentHumanPaste;
+    const isProgrammatic = !isTrusted || isMultiCharInsert;
+
+    // Only emit an event for untrusted or programmatic text injection (human typing is tracked by keydown/keyup)
+    if (!isProgrammatic) return;
+
+    // Deduplicate beforeinput + input pair fired within 25ms on the same element
+    const prevLogTime = lastProgrammaticInputAt.get(target);
+    if (e.type === 'input' && typeof prevLogTime === 'number' && (now - prevLogTime) < 25) {
+      return;
+    }
+    lastProgrammaticInputAt.set(target, now);
+
     recordActivity(currentVisit);
     if (currentVisit.keyboardEvents.length < 200) {
       currentVisit.totalKeys = (currentVisit.totalKeys || 0) + 1;
@@ -307,12 +393,36 @@
         t: Math.round(now - currentVisit.startTime),
         interval: 0,
         hold: 0,
-        is_paste: Boolean(e.inputType && e.inputType.includes('Paste')),
-        is_trusted: Boolean(e.isTrusted),
-        is_programmatic: true
+        is_paste: Boolean(inputType && inputType.toLowerCase().includes('paste')),
+        is_trusted: isTrusted,
+        is_programmatic: true,
+        input_type: inputType || (isTrusted ? 'programmatic_insert' : 'synthetic_value_set'),
+        length_delta: lengthDelta
       });
     }
-  }, { passive: true });
+    scheduleFastFlush(400);
+  }
+
+  // --- Event Listeners ---
+  let lastPointerType = (('ontouchstart' in window) || (navigator.maxTouchPoints > 0)) ? 'touch' : 'mouse';
+  window.addEventListener('pointerdown', (e) => {
+    if (e && e.pointerType) lastPointerType = e.pointerType;
+  }, { passive: true, capture: true });
+  window.addEventListener('touchstart', () => {
+    lastPointerType = 'touch';
+  }, { passive: true, capture: true });
+
+  // Capture baseline input length on focus without reading text
+  document.addEventListener('focusin', (e) => {
+    const target = e.target;
+    if (target && !isSensitiveField(target)) {
+      knownInputLengths.set(target, getTargetTextLength(target));
+    }
+  }, { passive: true, capture: true });
+
+  // Capture programmatic DOM fills & AI text injection (timing, inputType, isTrusted, length_delta ONLY — never text)
+  document.addEventListener('beforeinput', recordInputMetadataEvent, { passive: true, capture: true });
+  document.addEventListener('input', recordInputMetadataEvent, { passive: true, capture: true });
 
   window.addEventListener('mousemove', function (e) {
     if (isYieldingToSdk || !currentVisit || currentVisit.isFinalized) return;
@@ -339,9 +449,10 @@
   window.addEventListener('click', function (e) {
     if (isYieldingToSdk || !currentVisit || currentVisit.isFinalized) return;
     recordActivity(currentVisit);
-    const tag = (e.target.tagName || '').toLowerCase();
+    const target = e.target;
+    const tag = (target && target.tagName ? target.tagName : '').toLowerCase();
     let category = 'other';
-    const interactive = e.target.closest('button, a, input, select, textarea, [role="button"]');
+    const interactive = target && target.closest ? target.closest('button, a, input, select, textarea, [role="button"]') : null;
     if (['button', 'input', 'a'].includes(tag) || interactive) {
       category = tag === 'a' || (interactive && interactive.tagName.toLowerCase() === 'a') ? 'link' : 'button';
     }
@@ -369,12 +480,12 @@
       currentVisit.taskActions.push({
         action: act,
         t: Math.round(performance.now() - currentVisit.startTime),
-        details: { tag: elTag, label: label, trusted: e.isTrusted }
+        details: { tag: elTag, label: label, trusted: Boolean(e.isTrusted) }
       });
     }
 
     scheduleFastFlush(400);
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
   window.addEventListener('submit', function (e) {
     if (isYieldingToSdk || !currentVisit || currentVisit.isFinalized) return;
@@ -383,19 +494,22 @@
       currentVisit.taskActions.push({
         action: 'form_submitted',
         t: Math.round(performance.now() - currentVisit.startTime),
-        details: { target: (e.target.id || e.target.name || 'form').slice(0, 40) }
+        details: { target: ((e.target && (e.target.id || e.target.name)) || 'form').slice(0, 40), trusted: Boolean(e.isTrusted) }
       });
     }
     scheduleFastFlush(300);
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
   window.addEventListener('keydown', function (e) {
     if (isYieldingToSdk || !currentVisit || currentVisit.isFinalized) return;
-    if (e.target && (e.target.type === 'password' || e.target.dataset.private === 'true')) return;
+    if (isSensitiveField(e.target)) return;
     if (e.repeat) return;
 
     recordActivity(currentVisit);
     const now = performance.now();
+    const isTrusted = Boolean(e.isTrusted);
+    if (isTrusted) lastTrustedKeyDownAt = now;
+
     const interval = lastKeyDownTime > 0 ? Math.round(now - lastKeyDownTime) : 0;
     lastKeyDownTime = now;
 
@@ -409,17 +523,19 @@
         interval: interval,
         hold: 0,
         is_paste: false,
+        is_trusted: isTrusted,
+        is_programmatic: !isTrusted,
         _code: code
       });
     }
     if (currentVisit.totalKeys >= 3) {
       scheduleFastFlush(500);
     }
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
   window.addEventListener('keyup', function (e) {
     if (isYieldingToSdk || !currentVisit || currentVisit.isFinalized) return;
-    if (e.target && (e.target.type === 'password' || e.target.dataset.private === 'true')) return;
+    if (isSensitiveField(e.target)) return;
 
     const code = e.code;
     if (code && currentVisit.activeKeys.has(code)) {
@@ -434,12 +550,14 @@
         }
       }
     }
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
   window.addEventListener('paste', function (e) {
     if (isYieldingToSdk || !currentVisit || currentVisit.isFinalized) return;
-    if (e.target && (e.target.type === 'password' || e.target.dataset.private === 'true')) return;
+    if (isSensitiveField(e.target)) return;
     const now = performance.now();
+    const isTrusted = Boolean(e.isTrusted);
+    if (isTrusted) lastTrustedPasteAt = now;
     recordActivity(currentVisit);
     if (currentVisit.keyboardEvents.length < 200) {
       currentVisit.totalKeys = (currentVisit.totalKeys || 0) + 1;
@@ -447,11 +565,13 @@
         t: Math.round(now - currentVisit.startTime),
         interval: 0,
         hold: 0,
-        is_paste: true
+        is_paste: true,
+        is_trusted: isTrusted,
+        is_programmatic: !isTrusted
       });
     }
     scheduleFastFlush(300);
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
   window.addEventListener('scroll', function () {
     if (isYieldingToSdk || !currentVisit || currentVisit.isFinalized) return;
@@ -477,12 +597,17 @@
     isCollecting = isTabActive();
     if (isCollecting) {
       if (currentVisit && currentVisit.hiddenAt !== null && currentVisit.hiddenAt !== undefined) {
-        currentVisit.accumulatedIdleMs += performance.now() - currentVisit.hiddenAt;
         currentVisit.hiddenAt = null;
       }
     } else {
       if (currentVisit) {
-        currentVisit.frozenLastEventTime = currentVisit.lastEventTime || performance.now();
+        if (currentVisit.segmentStartTime !== null && currentVisit.lastEventTime !== null) {
+          currentVisit.accumulatedActiveMs += Math.max(0, currentVisit.lastEventTime - currentVisit.segmentStartTime);
+        }
+        const activeDurationMs = Math.max(0, Math.round(currentVisit.accumulatedActiveMs || 0));
+        currentVisit.frozenActiveDurationMs = activeDurationMs;
+        currentVisit.segmentStartTime = null;
+        currentVisit.lastEventTime = null;
         currentVisit.hiddenAt = performance.now();
       }
       if (currentVisit && !isYieldingToSdk) {
@@ -500,14 +625,19 @@
       if (document.referrer) referrerPath = new URL(document.referrer).pathname;
     } catch (_) {}
 
-    const cleanKeyboard = events.keyboard.map((k) => ({
-      t: k.t,
-      interval: k.interval,
-      hold: k.hold,
-      is_paste: k.is_paste,
-      is_trusted: k.is_trusted !== undefined ? Boolean(k.is_trusted) : true,
-      is_programmatic: Boolean(k.is_programmatic)
-    }));
+    const cleanKeyboard = events.keyboard.map((k) => {
+      const item = {
+        t: k.t,
+        interval: k.interval,
+        hold: k.hold,
+        is_paste: k.is_paste,
+        is_trusted: k.is_trusted !== undefined ? Boolean(k.is_trusted) : true,
+        is_programmatic: Boolean(k.is_programmatic)
+      };
+      if (k.input_type) item.input_type = k.input_type;
+      if (typeof k.length_delta === 'number') item.length_delta = k.length_delta;
+      return item;
+    });
 
     const durationMs = Math.round(performance.now() - visit.startTime);
 
@@ -529,7 +659,7 @@
         referrer_path: referrerPath,
         visibility_state: document.visibilityState,
         transmission_seq: seq,
-        sdk_version: 'extension-2.1',
+        sdk_version: 'extension-2.2',
         collector: 'ext'
       },
       start_time: visit.startUnixTime,
@@ -563,29 +693,29 @@
       if (!isYieldingToSdk && checkSdkPresence()) {
         yieldToSdk('flush presence check');
       }
-      if (onDone) onDone(latestVerdict);
+      if (onDone) onDone(latestVerdict, visit ? visit.lastError : null);
       return;
     }
 
     if (isFinal) {
       if (visit.totalEventsTransmitted === 0 && (!hasPendingEvents(visit) || !hasMinimumInteraction(visit))) {
-        if (onDone) onDone(latestVerdict);
+        if (onDone) onDone(latestVerdict, visit.lastError);
         return;
       }
     } else {
       if (visit.totalEventsTransmitted === 0 && !hasMinimumInteraction(visit)) {
-        if (onDone) onDone(latestVerdict);
+        if (onDone) onDone(latestVerdict, visit.lastError);
         return;
       }
       if (visit.totalEventsTransmitted > 0 && !hasPendingEvents(visit) && !visit.inFlight) {
-        if (onDone) onDone(latestVerdict);
+        if (onDone) onDone(latestVerdict, visit.lastError);
         return;
       }
     }
 
     if (!visit.inFlight) {
       if (!hasPendingEvents(visit) && !isFinal) {
-        if (onDone) onDone(latestVerdict);
+        if (onDone) onDone(latestVerdict, visit.lastError);
         return;
       }
 
@@ -594,14 +724,14 @@
       const deltaKeyboard = visit.keyboardEvents.splice(0, visit.keyboardEvents.length);
       const deltaScroll = visit.scrollEvents.splice(0, visit.scrollEvents.length);
       const deltaClicks = visit.clickEvents.splice(0, visit.clickEvents.length);
-      const deltaTasks = visit.taskActions.splice(0, visit.taskActions.length);
+      const deltaActions = visit.taskActions.splice(0, visit.taskActions.length);
 
       const payload = assembleExtensionPayload(visit, seq, isFinal, {
         mouse: deltaMouse,
         keyboard: deltaKeyboard,
         scroll: deltaScroll,
         clicks: deltaClicks,
-        actions: deltaTasks
+        actions: deltaActions
       });
 
       visit.inFlight = {
@@ -614,26 +744,28 @@
 
     const inFlight = visit.inFlight;
     visit.isFlushing = true;
-    let lastError = null;
+    let settled = false;
     const flushWatchdog = setTimeout(() => {
-      if (visit.isFlushing) {
-        visit.isFlushing = false;
-        visit.lastError = 'Request timed out (10s)';
-      }
+      if (settled) return;
+      settled = true;
+      visit.isFlushing = false;
+      visit.lastError = 'Request timed out (10s)';
+      if (onDone) onDone(latestVerdict, visit.lastError);
     }, 10000);
 
     try {
       chrome.runtime.sendMessage(
         {
           type: 'INGEST_TELEMETRY',
-          endpoint: DEFAULT_ENDPOINT,
+          endpoint: getSessionEndpoint(),
           payload: inFlight.payload
         },
         (res) => {
+          if (settled) return;
+          settled = true;
           clearTimeout(flushWatchdog);
           visit.isFlushing = false;
 
-          // Check runtime.lastError to prevent "Unchecked runtime.lastError" in DevTools
           if (chrome.runtime.lastError) {
             const errMsg = chrome.runtime.lastError.message || '';
             visit.lastError = errMsg || 'Extension connection reset (reload tab)';
@@ -642,7 +774,7 @@
             } else {
               console.warn('[WebSense Extension] Telemetry runtime error:', errMsg);
             }
-            if (onDone) onDone(latestVerdict);
+            if (onDone) onDone(latestVerdict, visit.lastError);
             return;
           }
 
@@ -655,43 +787,54 @@
             if (res.verdict) {
               latestVerdict = res.verdict;
             }
-            if (onDone) onDone(latestVerdict);
+            if (onDone) onDone(latestVerdict, null);
           } else if (res && res.status >= 400 && res.status < 500 && res.status !== 429) {
-            visit.lastError = `Server rejected (${res.status})`;
+            visit.lastError = res.error || `Server rejected (${res.status})`;
             console.warn('[WebSense Extension] Chunk seq ' + inFlight.seq + ' rejected (' + res.status + '); dropping.');
             visit.transmissionSeq++;
             visit.inFlight = null;
-            if (onDone) onDone(latestVerdict);
+            if (onDone) onDone(latestVerdict, visit.lastError);
           } else {
             visit.lastError = (res && res.error) ? `Backend unreachable: ${res.error}` : 'Backend unreachable';
             console.warn('[WebSense Extension] Telemetry send failed; will retry chunk seq ' + inFlight.seq, res ? res.error : '');
-            if (onDone) onDone(latestVerdict);
+            if (onDone) onDone(latestVerdict, visit.lastError);
           }
         }
       );
     } catch (e) {
+      if (settled) return;
+      settled = true;
       clearTimeout(flushWatchdog);
       visit.isFlushing = false;
       visit.lastError = (e && e.message) || 'Extension send error';
-      if (onDone) onDone(latestVerdict);
+      if (onDone) onDone(latestVerdict, visit.lastError);
     }
   }
 
   // --- SPA Navigation & Route Changes ---
+  function getRouteKey() {
+    return location.pathname + (location.hash && location.hash.startsWith('#/') ? location.hash : '');
+  }
+
   function handlePageVisitTransition() {
     const oldVisit = currentVisit;
     if (oldVisit) {
       oldVisit.isFinalized = true;
       flushTelemetry(oldVisit, true);
     }
+    latestVerdict = null;
+    try {
+      chrome.runtime.sendMessage({ type: 'CLEAR_TAB_VERDICT' }, () => { void chrome.runtime.lastError; });
+    } catch (_) {}
     const prevId = oldVisit ? oldVisit.sessionId : null;
     currentVisit = createExtensionVisit(prevId);
   }
 
-  let lastPathname = location.pathname;
+  let lastRouteKey = getRouteKey();
   function checkPathChange() {
-    if (location.pathname !== lastPathname) {
-      lastPathname = location.pathname;
+    const nextRouteKey = getRouteKey();
+    if (nextRouteKey !== lastRouteKey) {
+      lastRouteKey = nextRouteKey;
       handlePageVisitTransition();
     }
   }
@@ -713,6 +856,7 @@
   }
 
   window.addEventListener('popstate', checkPathChange);
+  window.addEventListener('hashchange', checkPathChange);
   window.addEventListener('pageshow', function (e) {
     if (e.persisted) {
       handlePageVisitTransition();
@@ -726,11 +870,17 @@
     }
   }, 5000);
 
-  // Unload flush: prefer sendBeacon on same-scheme http pages so port teardown doesn't drop final chunk
+  // Unload flush: prefer sendBeacon only when endpoint is same-origin; otherwise flush via SW
   window.addEventListener('pagehide', () => {
     if (currentVisit && !currentVisit.isFinalized && !isYieldingToSdk) {
+      const endpoint = getSessionEndpoint();
+      let isSameOrigin = false;
+      try {
+        isSameOrigin = new URL(endpoint, location.href).origin === location.origin;
+      } catch (_) {}
+
       if (
-        location.protocol === 'http:' &&
+        isSameOrigin &&
         navigator.sendBeacon &&
         hasPendingEvents(currentVisit)
       ) {
@@ -743,7 +893,7 @@
             actions: currentVisit.taskActions.splice(0, currentVisit.taskActions.length),
           });
           const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-          if (navigator.sendBeacon(DEFAULT_ENDPOINT, blob)) {
+          if (navigator.sendBeacon(endpoint, blob)) {
             currentVisit.isFinalized = true;
             return;
           }
@@ -789,12 +939,12 @@
 
     if (msg.type === 'TRIGGER_FLUSH') {
       if (currentVisit && !isYieldingToSdk) {
-        flushTelemetry(currentVisit, false, (v) => {
-          sendResponse({ success: true, verdict: v });
+        flushTelemetry(currentVisit, false, (v, err) => {
+          sendResponse({ success: !err, verdict: v, error: err || null });
         });
         return true;
       }
-      sendResponse({ success: false, verdict: latestVerdict });
+      sendResponse({ success: false, verdict: latestVerdict, error: null });
       return false;
     }
 

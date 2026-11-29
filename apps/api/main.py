@@ -8,7 +8,7 @@ import logging
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, __version__ as fastapi_version
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, PlainTextResponse
@@ -223,14 +223,55 @@ def get_collector_legacy():
 # Health Check Endpoints
 @app.get("/healthz", tags=["Health"])
 def health_check():
-    """Liveness health check."""
-    return {"status": "healthy", "service": "WebSense API", "version": settings.APP_VERSION}
+    """Liveness health check with runtime framework metadata."""
+    return {
+        "status": "healthy",
+        "service": "WebSense API",
+        "version": settings.APP_VERSION,
+        "framework": f"FastAPI v{fastapi_version}",
+        "fastapi_version": fastapi_version,
+        "model_version": settings.MODEL_VERSION,
+    }
 
 
 @app.get("/readyz", tags=["Health"])
 def readiness_check():
-    """Readiness probe."""
-    return {"status": "ready", "database": "connected"}
+    """Readiness probe reporting live DB, ML model, and replay cache state."""
+    from apps.api.dependencies import detection_engine
+
+    db_status = "disconnected"
+    db_backend = "Unknown"
+    db = db_module.SessionLocal()
+    try:
+        db.execute(text("SELECT 1"))
+        db_status = "connected"
+        dialect = db.get_bind().dialect.name if db.get_bind() is not None else "unknown"
+        db_backend = "PostgreSQL" if "postgres" in dialect else ("SQLite" if "sqlite" in dialect else dialect.title())
+    except Exception:
+        db_status = "error"
+    finally:
+        db.close()
+
+    ml_trained = bool(getattr(detection_engine.ml, "is_trained", False))
+    ml_name = (
+        detection_engine.ml.metrics.get("model_name")
+        if isinstance(getattr(detection_engine.ml, "metrics", None), dict)
+        else None
+    ) or "RandomForest"
+    replay_count = len(getattr(detection_engine.replay, "session_cache", []) or [])
+    replay_capacity = int(getattr(detection_engine.replay, "max_history_size", 25))
+
+    return {
+        "status": "ready" if db_status == "connected" else "degraded",
+        "database": db_status,
+        "database_backend": db_backend,
+        "model_version": settings.MODEL_VERSION,
+        "model_name": ml_name,
+        "model_trained": ml_trained,
+        "replay_cache_count": replay_count,
+        "replay_cache_capacity": replay_capacity,
+        "collector_throttle_ms": 25,
+    }
 
 
 # Web Page Routes
@@ -274,6 +315,12 @@ def render_visitor_forum(request: Request):
 def render_visitor_community(request: Request):
     """Alias for Community Forum behavioral collection site."""
     return templates.TemplateResponse(request=request, name="visitor_forum.html", context={"request": request})
+
+
+@app.get("/visitor/study", response_class=HTMLResponse, tags=["Web"])
+def render_visitor_study(request: Request):
+    """Renders the consented real-human interaction recording study portal."""
+    return templates.TemplateResponse(request=request, name="visitor_study.html", context={"request": request})
 
 
 @app.get("/standalone_demo", response_class=HTMLResponse, tags=["Web"])

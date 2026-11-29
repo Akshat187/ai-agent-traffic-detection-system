@@ -1,7 +1,9 @@
 /**
  * WebSense Sentinel Popup Logic
- * Live telemetry polling and instant verdict display
+ * Live telemetry polling, persisted verdict recovery, and API error display
  */
+
+const DEFAULT_HOST = 'https://sentineltrace-api-production.up.railway.app';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -16,6 +18,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const evtKeys = document.getElementById('evt-keys');
   const evtClicks = document.getElementById('evt-clicks');
   const activeTime = document.getElementById('active-time');
+  const errorBanner = document.getElementById('error-banner');
 
   // Settings Panel & Host Configuration
   const btnSettingsToggle = document.getElementById('btn-settings-toggle');
@@ -25,11 +28,30 @@ document.addEventListener('DOMContentLoaded', async () => {
   const endpointMsg = document.getElementById('endpoint-msg');
   const btnDashboard = document.getElementById('btn-dashboard');
 
+  function showErrorBanner(msg) {
+    if (!errorBanner) return;
+    if (!msg) {
+      errorBanner.style.display = 'none';
+      errorBanner.textContent = '';
+      return;
+    }
+    errorBanner.textContent = `⚠ ${msg}`;
+    errorBanner.style.display = 'block';
+  }
+
+  function applyHost(rawHost) {
+    const cleanHost = (rawHost || DEFAULT_HOST).trim().replace(/\/+$/, '') || DEFAULT_HOST;
+    if (endpointInput) endpointInput.value = cleanHost;
+    if (btnDashboard) btnDashboard.href = `${cleanHost}/dashboard`;
+    return cleanHost;
+  }
+
+  applyHost(DEFAULT_HOST);
   if (chrome.storage && chrome.storage.local) {
     chrome.storage.local.get(['websenseHost'], (data) => {
-      const host = (data && data.websenseHost) || 'http://127.0.0.1:8000';
-      if (endpointInput) endpointInput.value = host;
-      if (btnDashboard) btnDashboard.href = `${host.replace(/\/+$/, '')}/dashboard`;
+      if (chrome.runtime.lastError) return;
+      const host = (data && data.websenseHost) ? data.websenseHost : DEFAULT_HOST;
+      applyHost(host);
     });
   }
 
@@ -42,16 +64,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (btnEndpointSave && endpointInput) {
     btnEndpointSave.addEventListener('click', () => {
-      let rawHost = endpointInput.value.trim() || 'http://127.0.0.1:8000';
-      rawHost = rawHost.replace(/\/+$/, '');
+      const cleanHost = applyHost(endpointInput.value);
       if (chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ websenseHost: rawHost }, () => {
-          if (btnDashboard) btnDashboard.href = `${rawHost}/dashboard`;
+        chrome.storage.local.set({ websenseHost: cleanHost }, () => {
+          if (chrome.runtime.lastError) {
+            showErrorBanner(`Failed to save host: ${chrome.runtime.lastError.message}`);
+            return;
+          }
           if (endpointMsg) {
             endpointMsg.style.display = 'block';
             setTimeout(() => { endpointMsg.style.display = 'none'; }, 2000);
           }
-          // Immediate poll after host change
+          showErrorBanner(null);
           pollStatus();
         });
       }
@@ -141,6 +165,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!checkedSessions.has(currentSessionId)) {
       checkedSessions.add(currentSessionId);
       chrome.runtime.sendMessage({ type: 'CHECK_FEEDBACK', sessionId: currentSessionId }, (res) => {
+        if (chrome.runtime.lastError) return;
         if (res && res.success && res.data && res.data.verified && res.data.feedback) {
           verifiedCache.set(currentSessionId, res.data.feedback);
           updateFeedbackStrip();
@@ -162,12 +187,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         payload: { analyst_label: analystLabel, is_correct: isCorrect, notes: 'Chrome extension popup verification' }
       },
       (res) => {
+        if (chrome.runtime.lastError) {
+          showErrorBanner(`Feedback failed: ${chrome.runtime.lastError.message}`);
+          return;
+        }
         if (res && res.success && res.data) {
+          showErrorBanner(null);
           verifiedCache.set(currentSessionId, res.data);
           const msg = isCorrect
             ? `✓ Confirmed as ${analystLabel}`
             : `✓ Corrected to ${analystLabel}`;
           showFeedbackStatus(msg, !isCorrect);
+        } else {
+          showErrorBanner((res && res.error) || `Feedback request failed (${res ? res.status : 'network error'})`);
         }
       }
     );
@@ -202,28 +234,41 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  function applyCachedFallback(errMsg) {
+    chrome.runtime.sendMessage({ type: 'GET_CACHED_VERDICT', tabId: tab.id }, (bgRes) => {
+      if (chrome.runtime.lastError) {
+        showErrorBanner(`Extension error: ${chrome.runtime.lastError.message}`);
+        return;
+      }
+      if (bgRes && bgRes.verdict) {
+        renderVerdict(bgRes.verdict);
+        if (bgRes.verdict.session_id && sessionVal) {
+          sessionVal.textContent = bgRes.verdict.session_id.slice(0, 16) + '...';
+        }
+      } else {
+        if (verdictBadge && verdictBadge.textContent === 'ANALYZING...') {
+          verdictBadge.textContent = 'STANDBY';
+          verdictBadge.className = 'verdict-badge';
+        }
+        if (confidenceText) {
+          if (errMsg && errMsg.includes('Receiving end does not exist')) {
+            confidenceText.textContent = 'Reload page (F5) to activate inspector';
+          } else {
+            confidenceText.textContent = 'Interact with page to stream';
+          }
+        }
+      }
+      if (bgRes && bgRes.error) {
+        showErrorBanner(bgRes.error);
+      }
+    });
+  }
+
   function pollStatus() {
     chrome.tabs.sendMessage(tab.id, { type: 'GET_PAGE_STATUS' }, (res) => {
-      if (chrome.runtime.lastError || !res) {
-        // Fallback: check if service worker has cached verdict for this tab
-        chrome.runtime.sendMessage({ type: 'GET_CACHED_VERDICT', tabId: tab.id }, (bgRes) => {
-          if (bgRes && bgRes.verdict) {
-            renderVerdict(bgRes.verdict);
-          } else {
-            if (verdictBadge && verdictBadge.textContent === 'ANALYZING...') {
-              verdictBadge.textContent = 'STANDBY';
-              verdictBadge.className = 'verdict-badge';
-            }
-            if (confidenceText) {
-              const errMsg = chrome.runtime.lastError ? chrome.runtime.lastError.message : '';
-              if (errMsg && errMsg.includes('Receiving end does not exist')) {
-                confidenceText.textContent = 'Reload page (F5) to activate inspector';
-              } else {
-                confidenceText.textContent = 'Interact with page to stream';
-              }
-            }
-          }
-        });
+      const tabErrMsg = chrome.runtime.lastError ? chrome.runtime.lastError.message : '';
+      if (tabErrMsg || !res) {
+        applyCachedFallback(tabErrMsg);
         return;
       }
 
@@ -241,6 +286,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         activeTime.textContent = (res.activeDurationMs / 1000).toFixed(1) + 's';
       }
 
+      if (res.lastError) {
+        showErrorBanner(res.lastError);
+      } else {
+        showErrorBanner(null);
+      }
+
       if (res.verdict) {
         renderVerdict(res.verdict);
       } else if (res.lastError) {
@@ -248,26 +299,41 @@ document.addEventListener('DOMContentLoaded', async () => {
         verdictBadge.className = 'verdict-badge TRADITIONAL_AUTOMATION';
         confidenceText.textContent = res.lastError;
       } else {
-        const totalEvts = res.events
-          ? (res.events.mouseTotal ?? res.events.mouse ?? 0) +
-            (res.events.clicksTotal ?? res.events.clicks ?? 0) +
-            (res.events.keysTotal ?? res.events.keys ?? 0)
-          : 0;
-        if (totalEvts >= 4) {
-          verdictBadge.textContent = 'EVALUATING';
-          verdictBadge.className = 'verdict-badge';
-          confidenceText.textContent = 'Evaluating behavioral kinematics...';
-          // Trigger immediate flush to get the verdict right now!
-          chrome.tabs.sendMessage(tab.id, { type: 'TRIGGER_FLUSH' }, (flushRes) => {
-            if (flushRes && flushRes.verdict) {
-              renderVerdict(flushRes.verdict);
-            }
-          });
-        } else {
-          verdictBadge.textContent = 'STREAMING';
-          verdictBadge.className = 'verdict-badge';
-          confidenceText.textContent = 'Collecting kinematics (move mouse or click)...';
-        }
+        // Recover verdict from chrome.storage.session even if content script was reloaded or SW slept
+        chrome.runtime.sendMessage({ type: 'GET_CACHED_VERDICT', tabId: tab.id }, (bgRes) => {
+          if (!chrome.runtime.lastError && bgRes && bgRes.verdict) {
+            renderVerdict(bgRes.verdict);
+            if (bgRes.error) showErrorBanner(bgRes.error);
+            return;
+          }
+
+          const totalEvts = res.events
+            ? (res.events.mouseTotal ?? res.events.mouse ?? 0) +
+              (res.events.clicksTotal ?? res.events.clicks ?? 0) +
+              (res.events.keysTotal ?? res.events.keys ?? 0)
+            : 0;
+          if (totalEvts >= 4) {
+            verdictBadge.textContent = 'EVALUATING';
+            verdictBadge.className = 'verdict-badge';
+            confidenceText.textContent = 'Evaluating behavioral kinematics...';
+            chrome.tabs.sendMessage(tab.id, { type: 'TRIGGER_FLUSH' }, (flushRes) => {
+              if (chrome.runtime.lastError) {
+                showErrorBanner(chrome.runtime.lastError.message);
+                return;
+              }
+              if (flushRes && flushRes.verdict) {
+                renderVerdict(flushRes.verdict);
+              }
+              if (flushRes && flushRes.error) {
+                showErrorBanner(flushRes.error);
+              }
+            });
+          } else {
+            verdictBadge.textContent = 'STREAMING';
+            verdictBadge.className = 'verdict-badge';
+            confidenceText.textContent = 'Collecting kinematics (move mouse or click)...';
+          }
+        });
       }
     });
   }

@@ -19,6 +19,8 @@ class Settings(BaseModel):
     # Model & Schema Versioning (single source: packages/version.py)
     MODEL_VERSION: str = MODEL_VERSION
     FEATURE_SCHEMA_VERSION: str = FEATURE_SCHEMA_VERSION
+    MODEL_PATH: str = os.getenv("MODEL_PATH", "")
+    THRESHOLDS_PATH: str = os.getenv("THRESHOLDS_PATH", "")
 
     # Classification thresholds
     CONFIDENCE_THRESHOLD: float = 60.0   # Below this → UNCERTAIN

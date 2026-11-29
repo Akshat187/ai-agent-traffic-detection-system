@@ -121,6 +121,18 @@
       transition: background 0.15s;
     }
     .btn-dashboard:hover { background: #4338ca; }
+    .error-banner {
+      display: none;
+      background: rgba(239,68,68,0.14);
+      border: 1px solid rgba(239,68,68,0.4);
+      color: #fca5a5;
+      font-size: 11px;
+      line-height: 1.35;
+      padding: 8px 10px;
+      border-radius: 6px;
+      margin-bottom: 10px;
+      word-break: break-word;
+    }
     .fb-strip {
       background: rgba(255,255,255,0.03);
       border: 1px solid rgba(255,255,255,0.08);
@@ -195,7 +207,9 @@
     <span>Active: <strong id="active-time" style="color:#34d399;">0.0s</strong></span>
   </div>
 
-  <a href="http://localhost:8000/dashboard" id="btn-dashboard" target="_blank" class="btn-dashboard">Open WebSense Dashboard ↗</a>
+  <div id="error-banner" class="error-banner" role="alert"></div>
+
+  <a href="https://sentineltrace-api-production.up.railway.app/dashboard" id="btn-dashboard" target="_blank" class="btn-dashboard">Open WebSense Dashboard ↗</a>
 
   <div style="margin-top: 10px; text-align: center;">
     <button id="btn-settings-toggle" style="background: none; border: none; color: #64748b; font-size: 11px; cursor: pointer; text-decoration: underline; padding: 2px 4px;">
@@ -206,7 +220,7 @@
   <div id="settings-panel" style="display: none; margin-top: 8px; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 6px; border: 1px solid rgba(255,255,255,0.08);">
     <label style="display: block; font-size: 10px; color: #94a3b8; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.05em;">API Host</label>
     <div style="display: flex; gap: 6px;">
-      <input type="text" id="endpoint-input" placeholder="http://localhost:8000" style="flex: 1; background: #1e293b; border: 1px solid rgba(255,255,255,0.15); color: #f8fafc; padding: 5px 8px; font-size: 11px; border-radius: 4px; outline: none;" />
+      <input type="text" id="endpoint-input" placeholder="https://sentineltrace-api-production.up.railway.app" style="flex: 1; background: #1e293b; border: 1px solid rgba(255,255,255,0.15); color: #f8fafc; padding: 5px 8px; font-size: 11px; border-radius: 4px; outline: none;" />
       <button id="btn-endpoint-save" style="background: #4f46e5; border: none; color: #fff; padding: 5px 10px; font-size: 11px; font-weight: 600; border-radius: 4px; cursor: pointer;">Save</button>
     </div>
     <div id="endpoint-msg" style="font-size: 10px; color: #34d399; margin-top: 4px; display: none;">Saved!</div>

@@ -501,11 +501,18 @@ def extract_all_features(session_data: Dict[str, Any]) -> Dict[str, Any]:
     hardware_threads = int(browser.get("hardware_concurrency", 4) or 4)
 
     # Trust & programmatic input signals (detects synthetic DOM .click() / page.fill() / Input.insertText)
-    trust_checks = [c.get("is_trusted") for c in click_evs if "is_trusted" in c] + [
-        k.get("is_trusted") for k in kb_evs if "is_trusted" in k
-    ]
+    trust_checks = (
+        [c.get("is_trusted") for c in click_evs if "is_trusted" in c]
+        + [k.get("is_trusted") for k in kb_evs if "is_trusted" in k]
+        + [
+            a.get("details", {}).get("trusted")
+            for a in task_acts
+            if isinstance(a.get("details"), dict) and "trusted" in a.get("details", {})
+        ]
+    )
     untrusted_count = sum(1 for t in trust_checks if t is False)
     untrusted_event_ratio = round(untrusted_count / len(trust_checks), 4) if trust_checks else 0.0
+    is_trusted_session = 0.0 if untrusted_count > 0 else 1.0
 
     prog_count = sum(1 for k in kb_evs if k.get("is_programmatic") is True)
     programmatic_input_ratio = round(prog_count / len(kb_evs), 4) if kb_evs else 0.0
@@ -521,6 +528,8 @@ def extract_all_features(session_data: Dict[str, Any]) -> Dict[str, Any]:
         "touch_support": 1.0 if touch else 0.0,
         "pointer_type": pointer_type,
         "hardware_concurrency": float(hardware_threads),
+        "is_trusted": is_trusted_session,
+        "untrusted_event_count": untrusted_count,
         "untrusted_event_ratio": untrusted_event_ratio,
         "programmatic_input_ratio": programmatic_input_ratio,
         # Expose both durations for dashboard display and diagnostics

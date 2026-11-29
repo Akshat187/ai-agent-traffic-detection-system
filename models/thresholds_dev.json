@@ -1,0 +1,71 @@
+{
+  "tuned_on": "dev",
+  "dev_size": 300,
+  "baseline_metrics": {
+    "accuracy": 0.98,
+    "macro_f1": 0.9801,
+    "human_errors": 1,
+    "uncertain_count": 0,
+    "per_class": {
+      "HUMAN": {
+        "precision": 1.0,
+        "recall": 0.99,
+        "f1": 0.995
+      },
+      "TRADITIONAL_AUTOMATION": {
+        "precision": 0.9434,
+        "recall": 1.0,
+        "f1": 0.9709
+      },
+      "AGENTIC_AI": {
+        "precision": 1.0,
+        "recall": 0.95,
+        "f1": 0.9744
+      }
+    },
+    "total": 300
+  },
+  "tuned_metrics": {
+    "accuracy": 0.98,
+    "macro_f1": 0.9801,
+    "human_errors": 1,
+    "uncertain_count": 0,
+    "per_class": {
+      "HUMAN": {
+        "precision": 1.0,
+        "recall": 0.99,
+        "f1": 0.995
+      },
+      "TRADITIONAL_AUTOMATION": {
+        "precision": 0.9434,
+        "recall": 1.0,
+        "f1": 0.9709
+      },
+      "AGENTIC_AI": {
+        "precision": 1.0,
+        "recall": 0.95,
+        "f1": 0.9744
+      }
+    },
+    "total": 300
+  },
+  "thresholds": {
+    "target_decel_human_max": 0.35,
+    "linear_straightness_high": 0.95,
+    "linear_straightness_med": 0.92,
+    "key_cv_automation_max": 0.18,
+    "planning_pause_min": 0.3,
+    "llm_gap_min": 0.2,
+    "action_burst_min": 0.3,
+    "cursor_teleport_min": 0.7,
+    "ml_agentic_conf_med": 68.0,
+    "ml_agentic_conf_high": 90.0,
+    "ml_automation_conf": 65.0,
+    "ml_human_override_conf": 75.0,
+    "ml_fallback_conf": 78.0,
+    "rule_automation_high": 55.0,
+    "rule_automation_med": 35.0,
+    "human_max_risk_score": 30.0,
+    "human_max_rule_score": 30.0
+  }
+}

@@ -1,51 +1,107 @@
 /**
  * WebSense Sentinel Background Service Worker (Manifest V3)
  * Handles cross-origin telemetry transmission (bypassing page-level CORS and HTTPS mixed-content blocks)
- * and manages badge states per tab with in-memory verdict caching.
+ * and persists tab verdicts/errors in chrome.storage.session across MV3 service-worker sleep.
  */
 
+const DEFAULT_HOST = 'https://sentineltrace-api-production.up.railway.app';
+const FETCH_TIMEOUT_MS = 9500;
+
 const tabVerdicts = new Map();
+const tabErrors = new Map();
+
+function isLoopbackUrl(url) {
+  return typeof url === 'string' && (url.includes('localhost:8000') || url.includes('127.0.0.1:8000'));
+}
+
+function getLoopbackFallbackUrl(url) {
+  return url.includes('127.0.0.1:8000')
+    ? url.replace('127.0.0.1:8000', 'localhost:8000')
+    : url.replace('localhost:8000', '127.0.0.1:8000');
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller ? controller.signal : undefined,
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function getConfiguredHost() {
+  try {
+    const storage = await chrome.storage.local.get(['websenseHost']);
+    if (storage && storage.websenseHost && typeof storage.websenseHost === 'string') {
+      return storage.websenseHost.trim().replace(/\/+$/, '') || DEFAULT_HOST;
+    }
+  } catch (_) {}
+  return DEFAULT_HOST;
+}
 
 async function persistTabVerdict(tabId, verdict) {
   if (!tabId || !verdict) return;
   tabVerdicts.set(tabId, verdict);
+  tabErrors.delete(tabId);
   try {
     if (chrome.storage && chrome.storage.session) {
       await chrome.storage.session.set({ [`verdict_${tabId}`]: verdict });
+      await chrome.storage.session.remove([`error_${tabId}`]);
     }
   } catch (_) {}
 }
 
-async function getPersistedTabVerdict(tabId) {
-  if (!tabId) return null;
-  if (tabVerdicts.has(tabId)) return tabVerdicts.get(tabId);
+async function persistTabError(tabId, errorMsg) {
+  if (!tabId || !errorMsg) return;
+  tabErrors.set(tabId, errorMsg);
   try {
     if (chrome.storage && chrome.storage.session) {
-      const key = `verdict_${tabId}`;
-      const res = await chrome.storage.session.get([key]);
-      if (res && res[key]) {
-        tabVerdicts.set(tabId, res[key]);
-        return res[key];
+      await chrome.storage.session.set({ [`error_${tabId}`]: errorMsg });
+    }
+  } catch (_) {}
+}
+
+async function getPersistedTabState(tabId) {
+  if (!tabId) return { verdict: null, error: null };
+  let verdict = tabVerdicts.has(tabId) ? tabVerdicts.get(tabId) : null;
+  let error = tabErrors.has(tabId) ? tabErrors.get(tabId) : null;
+  try {
+    if (chrome.storage && chrome.storage.session) {
+      const vKey = `verdict_${tabId}`;
+      const eKey = `error_${tabId}`;
+      const res = await chrome.storage.session.get([vKey, eKey]);
+      if (!verdict && res && res[vKey]) {
+        verdict = res[vKey];
+        tabVerdicts.set(tabId, verdict);
+      }
+      if (!error && res && res[eKey]) {
+        error = res[eKey];
+        tabErrors.set(tabId, error);
       }
     }
   } catch (_) {}
-  return null;
+  return { verdict, error };
 }
 
 async function clearPersistedTabVerdict(tabId) {
   if (!tabId) return;
   tabVerdicts.delete(tabId);
+  tabErrors.delete(tabId);
   try {
     if (chrome.storage && chrome.storage.session) {
-      await chrome.storage.session.remove([`verdict_${tabId}`]);
+      await chrome.storage.session.remove([`verdict_${tabId}`, `error_${tabId}`]);
     }
   } catch (_) {}
 }
 
-function updateBadge(tabId, verdict) {
+async function updateBadge(tabId, verdict) {
   if (!tabId || !verdict || !verdict.predicted_label) return;
 
-  persistTabVerdict(tabId, verdict);
+  await persistTabVerdict(tabId, verdict);
 
   let badgeText = 'HUM';
   let badgeColor = '#10b981'; // green
@@ -76,7 +132,7 @@ function updateBadge(tabId, verdict) {
   } catch (_) {}
 }
 
-// Reset badge on tab navigation
+// Reset badge on full tab navigation
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading') {
     clearPersistedTabVerdict(tabId);
@@ -86,7 +142,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
 });
 
-// Clean up badge when tab is closed
+// Clean up badge and session storage when tab is closed
 chrome.tabs.onRemoved.addListener((tabId) => {
   clearPersistedTabVerdict(tabId);
 });
@@ -110,107 +166,110 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'GET_CACHED_VERDICT') {
     const targetTabId = message.tabId || tabId;
-    getPersistedTabVerdict(targetTabId).then((verdict) => {
-      sendResponse({ verdict: verdict || null });
+    getPersistedTabState(targetTabId).then(({ verdict, error }) => {
+      sendResponse({ verdict: verdict || null, error: error || null });
+    });
+    return true;
+  }
+
+  if (message.type === 'CLEAR_TAB_VERDICT') {
+    const targetTabId = message.tabId || tabId;
+    clearPersistedTabVerdict(targetTabId).then(() => {
+      try {
+        if (targetTabId) chrome.action.setBadgeText({ tabId: targetTabId, text: '' });
+      } catch (_) {}
+      sendResponse({ cleared: true });
     });
     return true;
   }
 
   if (message.type === 'VERDICT_UPDATE') {
-    if (tabId && message.verdict) {
-      updateBadge(tabId, message.verdict);
-    }
-    sendResponse({ received: true });
-    return false;
+    (async () => {
+      if (tabId && message.verdict) {
+        await updateBadge(tabId, message.verdict);
+      }
+      sendResponse({ received: true });
+    })();
+    return true;
   }
 
   if (message.type === 'INGEST_TELEMETRY') {
     // Self-contained async execution that GUARANTEES sendResponse is always called
     (async () => {
       try {
-        let configuredHost = null;
-        try {
-          const storage = await chrome.storage.local.get(['websenseHost']);
-          if (storage && storage.websenseHost) {
-            configuredHost = storage.websenseHost.replace(/\/+$/, '');
-          }
-        } catch (_) {}
-
+        const baseHost = await getConfiguredHost();
         let endpoint = message.endpoint;
-        if (!endpoint || endpoint.includes('localhost:8000') || endpoint.includes('127.0.0.1:8000')) {
-          endpoint = configuredHost ? `${configuredHost}/api/v1/sessions` : 'http://127.0.0.1:8000/api/v1/sessions';
+        if (!endpoint || isLoopbackUrl(endpoint)) {
+          endpoint = `${baseHost}/api/v1/sessions`;
         }
 
         const payloadStr = JSON.stringify(message.payload);
-
         let resp = null;
         let fetchErr = null;
 
-        // Try primary endpoint
         const reqHeaders = {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer ws_live_chrome_ext_default_key',
           'X-Sentinel-Site-ID': 'site_chrome_extension'
         };
+
         try {
-          resp = await fetch(endpoint, {
+          resp = await fetchWithTimeout(endpoint, {
             method: 'POST',
             headers: reqHeaders,
             body: payloadStr
           });
         } catch (e1) {
           fetchErr = e1;
-          // Automatic loopback fallback between 127.0.0.1 and localhost
-          try {
-            const fallbackUrl = endpoint.includes('127.0.0.1:8000')
-              ? endpoint.replace('127.0.0.1:8000', 'localhost:8000')
-              : endpoint.replace('localhost:8000', '127.0.0.1:8000');
-            resp = await fetch(fallbackUrl, {
-              method: 'POST',
-              headers: reqHeaders,
-              body: payloadStr
-            });
-            fetchErr = null;
-          } catch (e2) {
-            fetchErr = e2;
+          if (isLoopbackUrl(endpoint)) {
+            try {
+              resp = await fetchWithTimeout(getLoopbackFallbackUrl(endpoint), {
+                method: 'POST',
+                headers: reqHeaders,
+                body: payloadStr
+              });
+              fetchErr = null;
+            } catch (e2) {
+              fetchErr = e2;
+            }
           }
         }
 
         if (resp && resp.ok) {
           const data = await resp.json();
           if (tabId && data) {
-            updateBadge(tabId, data);
+            await updateBadge(tabId, data);
           }
           sendResponse({ success: true, verdict: data });
         } else if (resp) {
           const errText = await resp.text();
+          const msg = `API ${resp.status}: ${errText.slice(0, 140) || resp.statusText || 'Request failed'}`;
           console.warn('[WebSense SW] Server returned error ' + resp.status + ':', errText);
-          sendResponse({ success: false, status: resp.status, error: errText });
+          if (tabId) await persistTabError(tabId, msg);
+          sendResponse({ success: false, status: resp.status, error: msg });
         } else {
+          const msg = (fetchErr && fetchErr.name === 'AbortError')
+            ? 'Backend request timed out'
+            : ((fetchErr && fetchErr.message) || 'Network connection failed');
           console.warn('[WebSense SW] Fetch failed to reach server:', fetchErr);
-          sendResponse({ success: false, error: (fetchErr && fetchErr.message) || 'Network connection failed' });
+          if (tabId) await persistTabError(tabId, msg);
+          sendResponse({ success: false, error: msg });
         }
       } catch (fatalErr) {
+        const msg = fatalErr.message || 'Internal extension error';
         console.error('[WebSense SW] Fatal exception in ingest handler:', fatalErr);
-        sendResponse({ success: false, error: fatalErr.message || 'Internal extension error' });
+        if (tabId) await persistTabError(tabId, msg);
+        sendResponse({ success: false, error: msg });
       }
     })();
 
-    return true; // Keep message channel open for asynchronous reply
+    return true;
   }
 
   if (message.type === 'SUBMIT_FEEDBACK' || message.type === 'CHECK_FEEDBACK') {
     (async () => {
       try {
-        let configuredHost = null;
-        try {
-          const storage = await chrome.storage.local.get(['websenseHost']);
-          if (storage && storage.websenseHost) {
-            configuredHost = storage.websenseHost.replace(/\/+$/, '');
-          }
-        } catch (_) {}
-
-        const baseHost = configuredHost || 'http://127.0.0.1:8000';
+        const baseHost = await getConfiguredHost();
         const path = `/api/v1/sessions/${encodeURIComponent(message.sessionId)}/feedback`;
         const primaryUrl = `${baseHost}${path}`;
         const headers = {
@@ -225,22 +284,31 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         let resp = null;
         try {
-          resp = await fetch(primaryUrl, opts);
-        } catch (_) {
-          const fallbackUrl = primaryUrl.includes('127.0.0.1:8000')
-            ? primaryUrl.replace('127.0.0.1:8000', 'localhost:8000')
-            : primaryUrl.replace('localhost:8000', '127.0.0.1:8000');
-          resp = await fetch(fallbackUrl, opts);
+          resp = await fetchWithTimeout(primaryUrl, opts);
+        } catch (err) {
+          if (isLoopbackUrl(primaryUrl)) {
+            resp = await fetchWithTimeout(getLoopbackFallbackUrl(primaryUrl), opts);
+          } else {
+            throw err;
+          }
         }
 
         if (resp && resp.ok) {
           const data = await resp.json();
           sendResponse({ success: true, data });
         } else {
-          sendResponse({ success: false, status: resp ? resp.status : 0 });
+          const errText = resp ? await resp.text().catch(() => '') : '';
+          sendResponse({
+            success: false,
+            status: resp ? resp.status : 0,
+            error: resp ? `API ${resp.status}${errText ? ': ' + errText.slice(0, 120) : ''}` : 'Feedback request failed'
+          });
         }
       } catch (err) {
-        sendResponse({ success: false, error: (err && err.message) || 'Feedback error' });
+        const msg = (err && err.name === 'AbortError')
+          ? 'Feedback request timed out'
+          : ((err && err.message) || 'Feedback error');
+        sendResponse({ success: false, error: msg });
       }
     })();
     return true;

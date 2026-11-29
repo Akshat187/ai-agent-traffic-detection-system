@@ -17,6 +17,7 @@ human subtypes:
     * dom_agent, hybrid_agent, trajectory_agent
 """
 
+import argparse
 import json
 import sys
 import random
@@ -25,9 +26,10 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
+from packages.detection.dataset_splits import DEV_DIR, assert_not_frozen_test
 from packages.generators.seed_data import generate_synthetic_session
 
-DATA_DIR = BASE_DIR / "data" / "benchmarks"
+DATA_DIR = DEV_DIR
 
 
 def _apply_hard_negative_profile(session: dict, subtype: str, rng: random.Random) -> dict:
@@ -54,13 +56,14 @@ def _apply_hard_negative_profile(session: dict, subtype: str, rng: random.Random
     return session
 
 
-def generate_benchmark_dataset():
-    print(f"Creating persistent benchmark dataset in: {DATA_DIR}")
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+def generate_benchmark_dataset(output_dir: Path = DATA_DIR, total_per_class: int = 100, seed: int = 202609):
+    assert_not_frozen_test(output_dir, action="overwrite")
+    print(f"Creating persistent dev benchmark dataset in: {output_dir}")
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     classes = {
         "HUMAN": {
-            "dir": DATA_DIR / "human",
+            "dir": output_dir / "human",
             "subtypes": [
                 "organic_mouse",
                 "keyboard_focused",
@@ -70,26 +73,26 @@ def generate_benchmark_dataset():
                 "copy_paste_filler",
                 "slow_network_lag",
             ],
-            "count": 200,
+            "count": total_per_class,
         },
         "TRADITIONAL_AUTOMATION": {
-            "dir": DATA_DIR / "traditional_automation",
+            "dir": output_dir / "traditional_automation",
             "subtypes": ["deterministic", "randomized", "evasive", "headless_dom"],
-            "count": 200,
+            "count": total_per_class,
         },
         "AGENTIC_AI": {
-            "dir": DATA_DIR / "agentic_ai",
+            "dir": output_dir / "agentic_ai",
             "subtypes": ["dom_agent", "hybrid_agent", "trajectory_agent"],
-            "count": 200,
+            "count": total_per_class,
         },
     }
 
     tasks = ["shopping", "travel", "forum"]
-    rng = random.Random(1337)
+    rng = random.Random(seed)
     manifest = {
-        "dataset_name": "SentinelTrace Behavioral Ground Truth Benchmark",
+        "dataset_name": "SentinelTrace Behavioral Ground Truth Dev Set",
         "version": "1.3.0",
-        "total_traces": 600,
+        "total_traces": total_per_class * 3,
         "classes": {},
     }
 
@@ -115,21 +118,22 @@ def generate_benchmark_dataset():
                 else subtype
             )
             task = tasks[i % len(tasks)]
-            seed = rng.randint(1000, 999999)
+            item_seed = rng.randint(1000, 999999)
 
             session = generate_synthetic_session(
                 label=cls_name,
                 task=task,
                 index=i + 1,
-                seed=seed,
+                seed=item_seed,
                 subtype=base_subtype,
             )
             if cls_name == "HUMAN":
                 session = _apply_hard_negative_profile(session, subtype, rng)
 
             session["is_synthetic"] = False
+            session["subtype"] = subtype
             session["data_source"] = f"benchmark_{subtype}"
-            session["session_id"] = f"bm_{cls_name.lower()}_{subtype}_{task}_{i+1:03d}"
+            session["session_id"] = f"dev_{cls_name.lower()}_{subtype}_{task}_{i+1:03d}"
 
             if subtype == "dom_agent":
                 session["active_duration_ms"] = session.get("duration_ms", 6000.0)
@@ -142,13 +146,18 @@ def generate_benchmark_dataset():
             manifest["classes"][cls_name]["files"].append(filename)
             total_created += 1
 
-    metadata_path = DATA_DIR / "metadata.json"
+    metadata_path = output_dir / "metadata.json"
     with open(metadata_path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
 
-    print(f"Successfully generated {total_created} benchmark sessions across 3 classes.")
+    print(f"Successfully generated {total_created} dev benchmark sessions across 3 classes.")
     print(f"Metadata written to {metadata_path}")
 
 
 if __name__ == "__main__":
-    generate_benchmark_dataset()
+    parser = argparse.ArgumentParser(description="Generate SentinelTrace dev benchmark dataset (never touches frozen data/test/).")
+    parser.add_argument("--output-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--per-class", type=int, default=100)
+    parser.add_argument("--seed", type=int, default=202609)
+    args = parser.parse_args()
+    generate_benchmark_dataset(output_dir=args.output_dir, total_per_class=args.per_class, seed=args.seed)

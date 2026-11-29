@@ -292,6 +292,7 @@ def list_sessions(
     site_id: Optional[str] = Query(None),
     source: Optional[str] = Query(None),
     journey_id: Optional[str] = Query(None, description="Only page visits of this tab journey"),
+    visitor_id: Optional[str] = Query(None, description="Filter by visitor_id"),
     db: Session = Depends(get_db)
 ):
     """Lists recent page visits (one row per visit) with optional filters."""
@@ -303,6 +304,8 @@ def list_sessions(
     query = apply_source_filter(query, source)
     if journey_id:
         query = query.filter(SessionRecord.journey_id == journey_id)
+    if visitor_id:
+        query = query.filter(SessionRecord.visitor_id == visitor_id)
 
     sessions = query.offset(offset).limit(limit).all()
     logger.info(
@@ -463,6 +466,57 @@ def submit_session_feedback(
         notes=feedback.notes or "",
         created_at=feedback.created_at.isoformat() if feedback.created_at else "",
     )
+
+
+from pydantic import BaseModel
+
+
+class StudyConsentRequest(BaseModel):
+    consent_granted: bool
+    consent_timestamp: Optional[str] = None
+    notes: str = ""
+
+
+@router.post("/{session_id}/study-consent")
+def record_human_study_consent(
+    session_id: str,
+    payload: StudyConsentRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Tags a real browser session recorded on the honey suite as a consented HUMAN trace.
+    Refuses if consent_granted is False or if the session is marked synthetic.
+    """
+    if not payload.consent_granted:
+        raise HTTPException(status_code=422, detail="Explicit consent_granted=true is required.")
+
+    session = db.query(SessionRecord).filter(SessionRecord.session_id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session.is_synthetic:
+        raise HTTPException(status_code=422, detail="Synthetic sessions cannot be tagged as consented human traces.")
+
+    session.ground_truth_label = "HUMAN"
+    session.data_source = "real_human_consent"
+
+    feedback = SessionFeedback(
+        session_id=session_id,
+        predicted_label=session.predicted_label or "UNCERTAIN",
+        analyst_label="HUMAN",
+        is_correct=(session.predicted_label == "HUMAN"),
+        notes=f"consented_human_study|ts={payload.consent_timestamp or ''}|{payload.notes}"[:1000],
+    )
+    db.add(feedback)
+    db.commit()
+    db.refresh(feedback)
+
+    return {
+        "session_id": session_id,
+        "ground_truth_label": session.ground_truth_label,
+        "data_source": session.data_source,
+        "consent_recorded": True,
+        "feedback_id": feedback.id,
+    }
 
 
 @router.get("/{session_id}/feedback")

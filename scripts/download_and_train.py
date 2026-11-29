@@ -325,18 +325,18 @@ def assemble_complete_dataset(
         y.append("AGENTIC_AI")
         all_sessions.append(s)
 
-    # 3. Add existing persistent benchmark traces (data/benchmarks/)
-    benchmark_dir = BASE_DIR / "data" / "benchmarks"
-    if benchmark_dir.exists():
+    # 3. Add optional dev traces only (NEVER touch frozen data/test/ or data/benchmarks/)
+    dev_dir = BASE_DIR / "data" / "dev"
+    if dev_dir.exists():
         for cls in ["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"]:
-            cls_dir = benchmark_dir / cls.lower()
+            cls_dir = dev_dir / cls.lower()
             if cls_dir.exists():
                 for json_file in cls_dir.glob("*.json"):
                     try:
                         with open(json_file, "r", encoding="utf-8") as f:
                             s = json.load(f)
-                        f = extract_all_features(s)
-                        X.append(classifier.extract_feature_vector(f))
+                        f_dict = extract_all_features(s)
+                        X.append(classifier.extract_feature_vector(f_dict))
                         y.append(cls)
                         all_sessions.append(s)
                     except Exception:

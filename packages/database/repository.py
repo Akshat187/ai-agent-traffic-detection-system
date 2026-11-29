@@ -39,8 +39,11 @@ logger = logging.getLogger("websense.ingest")
 
 VALID_TASKS = ("general", "shopping", "travel", "forum", "custom")
 
-# Privacy: the ONLY keyboard fields that may ever be persisted.
-_KB_ALLOWED = {"t", "interval", "hold", "is_paste"}
+# Privacy: the ONLY keyboard metadata fields that may ever be persisted (never characters/text).
+_KB_ALLOWED = {
+    "t", "interval", "hold", "is_paste",
+    "is_trusted", "is_programmatic", "input_type", "length_delta",
+}
 _EVENT_KEYS = ("mouse_events", "keyboard_events", "scroll_events", "click_events", "task_actions")
 
 
@@ -324,7 +327,7 @@ def _insert_ignore(db: DBSession, model, values: Dict[str, Any]) -> bool:
 def _payload_events(payload: IngestSessionRequest) -> Dict[str, List[Dict[str, Any]]]:
     events = {
         "mouse_events": [e.model_dump() for e in payload.mouse_events],
-        "keyboard_events": _sanitize_keyboard([e.model_dump() for e in payload.keyboard_events]),
+        "keyboard_events": _sanitize_keyboard([e.model_dump(exclude_unset=True) for e in payload.keyboard_events]),
         "scroll_events": [e.model_dump() for e in payload.scroll_events],
         "click_events": [e.model_dump() for e in payload.click_events],
         "task_actions": [e.model_dump() for e in payload.task_actions],

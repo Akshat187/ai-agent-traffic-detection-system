@@ -214,6 +214,25 @@
   let lastMouseMoveTime = 0;
   let lastScrollTime = 0;
   let lastKeyDownTime = 0;
+  let lastTrustedKeyDownAt = 0;
+  let lastTrustedPasteAt = 0;
+  const knownInputLengths = new WeakMap();
+  const lastProgrammaticInputAt = new WeakMap();
+
+  function isSensitiveField(target) {
+    if (!target) return false;
+    if (target.type === 'password') return true;
+    if (target.dataset && target.dataset.private === 'true') return true;
+    if (typeof target.getAttribute === 'function' && target.getAttribute('data-private') === 'true') return true;
+    return false;
+  }
+
+  function getTargetTextLength(target) {
+    if (!target) return 0;
+    if (typeof target.value === 'string') return target.value.length;
+    if (target.isContentEditable && typeof target.textContent === 'string') return target.textContent.length;
+    return 0;
+  }
 
   function recordActivity(visit) {
     if (!visit) return;
@@ -336,19 +355,80 @@
           y: Math.round(e.clientY),
           t: Math.round(now - currentVisit.startTime),
           target_category: category,
+          is_trusted: Boolean(e.isTrusted),
         });
         currentVisit.totalEventsCount++;
         currentVisit.hasSignificantSignal = true;
       }
-    }, { passive: true });
+    }, { passive: true, capture: true });
+
+    document.addEventListener('focusin', function (e) {
+      if (!consentGranted || !currentVisit || currentVisit.isFinalized) return;
+      if (e.target && !isSensitiveField(e.target)) {
+        knownInputLengths.set(e.target, getTargetTextLength(e.target));
+      }
+    }, { passive: true, capture: true });
+
+    // Programmatic DOM input detection (timing, inputType, isTrusted, length_delta ONLY — never text)
+    function recordInputMetadata(e) {
+      if (!consentGranted || !currentVisit || currentVisit.isFinalized) return;
+      const target = e.target;
+      if (isSensitiveField(target)) return;
+
+      const now = performance.now();
+      const isTrusted = Boolean(e.isTrusted);
+      const inputType = typeof e.inputType === 'string' ? e.inputType.slice(0, 48) : '';
+
+      let lengthDelta = 0;
+      if (e.type === 'beforeinput') {
+        knownInputLengths.set(target, getTargetTextLength(target));
+        lengthDelta = typeof e.data === 'string' ? e.data.length : 0;
+      } else {
+        const prevLen = knownInputLengths.has(target) ? knownInputLengths.get(target) : 0;
+        const currLen = getTargetTextLength(target);
+        lengthDelta = currLen - prevLen;
+        knownInputLengths.set(target, currLen);
+      }
+
+      const recentHumanKey = isTrusted && (now - lastTrustedKeyDownAt <= 150);
+      const recentHumanPaste = isTrusted && (now - lastTrustedPasteAt <= 250);
+      const isMultiCharInsert = Math.abs(lengthDelta) > 1 && !recentHumanKey && !recentHumanPaste;
+      const isProgrammatic = !isTrusted || isMultiCharInsert;
+      if (!isProgrammatic) return;
+
+      const prevLogTime = lastProgrammaticInputAt.get(target);
+      if (e.type === 'input' && typeof prevLogTime === 'number' && (now - prevLogTime) < 25) return;
+      lastProgrammaticInputAt.set(target, now);
+
+      recordActivity(currentVisit);
+      if (currentVisit.pendingKeyboard.length < MAX_KEYBOARD_DELTA) {
+        currentVisit.pendingKeyboard.push({
+          t: Math.round(now - currentVisit.startTime),
+          interval: 0,
+          hold: 0,
+          is_paste: Boolean(inputType && inputType.toLowerCase().includes('paste')),
+          is_trusted: isTrusted,
+          is_programmatic: true,
+          input_type: inputType || (isTrusted ? 'programmatic_insert' : 'synthetic_value_set'),
+          length_delta: lengthDelta,
+        });
+        currentVisit.totalEventsCount++;
+        currentVisit.hasSignificantSignal = true;
+      }
+    }
+
+    document.addEventListener('beforeinput', recordInputMetadata, { passive: true, capture: true });
+    document.addEventListener('input', recordInputMetadata, { passive: true, capture: true });
 
     // Keyboard dynamics (Timing ONLY — NO key names or characters stored)
     window.addEventListener('keydown', function (e) {
       if (!consentGranted || !currentVisit || currentVisit.isFinalized) return;
-      if (e.target && (e.target.type === 'password' || e.target.getAttribute('data-private') === 'true')) return;
+      if (isSensitiveField(e.target)) return;
       if (e.repeat) return; // Discard auto-repeat events
 
       const now = performance.now();
+      const isTrusted = Boolean(e.isTrusted);
+      if (isTrusted) lastTrustedKeyDownAt = now;
       recordActivity(currentVisit);
       const elapsed = Math.round(now - currentVisit.startTime);
       const interval = lastKeyDownTime > 0 ? Math.round(now - lastKeyDownTime) : 0;
@@ -363,16 +443,18 @@
           interval: interval,
           hold: 0,
           is_paste: false,
+          is_trusted: isTrusted,
+          is_programmatic: !isTrusted,
           _code: code,
         });
         currentVisit.totalEventsCount++;
         currentVisit.hasSignificantSignal = true;
       }
-    }, { passive: true });
+    }, { passive: true, capture: true });
 
     window.addEventListener('keyup', function (e) {
       if (!consentGranted || !currentVisit || currentVisit.isFinalized) return;
-      if (e.target && e.target.type === 'password') return;
+      if (isSensitiveField(e.target)) return;
 
       const now = performance.now();
       const code = e.code;
@@ -388,22 +470,26 @@
           }
         }
       }
-    }, { passive: true });
+    }, { passive: true, capture: true });
 
     // Paste event flag (content stripped)
     window.addEventListener('paste', function (e) {
       if (!consentGranted || !currentVisit || currentVisit.isFinalized) return;
-      if (e.target && e.target.type === 'password') return;
+      if (isSensitiveField(e.target)) return;
       const now = performance.now();
+      const isTrusted = Boolean(e.isTrusted);
+      if (isTrusted) lastTrustedPasteAt = now;
       recordActivity(currentVisit);
       currentVisit.pendingKeyboard.push({
         t: Math.round(now - currentVisit.startTime),
         interval: 0,
         hold: 0,
         is_paste: true,
+        is_trusted: isTrusted,
+        is_programmatic: !isTrusted,
       });
       currentVisit.totalEventsCount++;
-    }, { passive: true });
+    }, { passive: true, capture: true });
 
     // Scroll dynamics
     window.addEventListener('scroll', function () {
@@ -435,14 +521,19 @@
     const now = performance.now();
     const durationMs = Math.max(0, Math.round(now - visit.startTime));
 
-    // Strip private internal metadata (_code) from keyboard events
+    // Strip private internal metadata (_code) from keyboard events while preserving trust/injection flags
     const cleanKeyboard = events.keyboard.map(function (k) {
-      return {
+      const item = {
         t: k.t,
         interval: k.interval,
         hold: k.hold,
         is_paste: k.is_paste,
+        is_trusted: k.is_trusted !== undefined ? Boolean(k.is_trusted) : true,
+        is_programmatic: Boolean(k.is_programmatic),
       };
+      if (k.input_type) item.input_type = k.input_type;
+      if (typeof k.length_delta === 'number') item.length_delta = k.length_delta;
+      return item;
     });
 
     return {
@@ -733,9 +824,9 @@
       }
     },
 
-    flush: function (overrideTask) {
+    flush: function (overrideTask, isFinal) {
       if (overrideTask) Sentinel.setTask(overrideTask);
-      return flushTelemetry(currentVisit, false);
+      return flushTelemetry(currentVisit, Boolean(isFinal));
     },
 
     init: function () {

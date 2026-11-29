@@ -19,9 +19,30 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
 from packages.core.features import extract_all_features
+from packages.detection.dataset_splits import (
+    REAL_DEV_DIR,
+    assert_not_frozen_test,
+    extract_subtype,
+    load_traces_from_dir,
+    normalize_class_label,
+)
 from packages.detection.ml_classifier import BehavioralClassifier
 from packages.generators.seed_data import generate_synthetic_session
 from packages.version import MODEL_VERSION
+
+ALL_SUBTYPES = {
+    "HUMAN": [
+        "organic_mouse",
+        "keyboard_focused",
+        "prompt_typing",
+        "fast_power_user",
+        "mobile_touch",
+        "copy_paste_filler",
+        "slow_network_lag",
+    ],
+    "TRADITIONAL_AUTOMATION": ["deterministic", "randomized", "evasive", "headless_dom"],
+    "AGENTIC_AI": ["trajectory_agent", "dom_agent", "hybrid_agent"],
+}
 
 
 def _save_artifact(artifact: Any, output_path: Path) -> None:
@@ -34,23 +55,25 @@ def _save_artifact(artifact: Any, output_path: Path) -> None:
             pickle.dump(artifact, fp)
 
 
-def load_labeled_dataset(benchmark_dir: Path = None) -> List[Tuple[List[float], str, str]]:
+def load_labeled_dataset_with_subtypes(
+    exclude_subtypes: Tuple[str, ...] = (),
+    include_real_dev: bool = True,
+) -> List[Tuple[List[float], str, str, str]]:
     """
-    Loads training samples from disjoint procedural seeds (NOT data/benchmarks/,
-    which is reserved as a strict zero-leakage holdout test set).
+    Loads training samples from disjoint procedural seeds + optional real dev traces
+    (NEVER data/test/ or data/real/test/).
+    Returns list of (feature_vector, class_label, visitor_group, subtype).
     """
     clf = BehavioralClassifier()
-    samples: List[Tuple[List[float], str, str]] = []
+    samples: List[Tuple[List[float], str, str, str]] = []
+    excluded = set(exclude_subtypes)
 
     rng = random.Random(202601)
-    subtypes = {
-        "HUMAN": ["organic_mouse", "keyboard_focused", "prompt_typing"],
-        "TRADITIONAL_AUTOMATION": ["deterministic", "randomized", "evasive", "headless_dom"],
-        "AGENTIC_AI": ["trajectory_agent", "dom_agent", "hybrid_agent"],
-    }
-    for cls, st_list in subtypes.items():
+    for cls, st_list in ALL_SUBTYPES.items():
         for task in ["shopping", "travel", "forum"]:
             for st in st_list:
+                if st in excluded:
+                    continue
                 for i in range(12):
                     s = generate_synthetic_session(
                         cls, task, index=i, subtype=st, seed=rng.randint(1000000, 9999999)
@@ -58,9 +81,35 @@ def load_labeled_dataset(benchmark_dir: Path = None) -> List[Tuple[List[float], 
                     feats = extract_all_features(s)
                     vec = clf.extract_feature_vector(feats)
                     visitor_group = f"train_synth_{cls}_{st}_{i}"
-                    samples.append((vec, cls, visitor_group))
+                    samples.append((vec, cls, visitor_group, st))
+
+    if include_real_dev and REAL_DEV_DIR.exists():
+        for tr in load_traces_from_dir(REAL_DEV_DIR):
+            st = extract_subtype(tr)
+            if st in excluded:
+                continue
+            lbl = normalize_class_label(tr.get("ground_truth_label") or tr.get("label"))
+            if lbl not in ("HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"):
+                continue
+            feats = extract_all_features(tr)
+            vec = clf.extract_feature_vector(feats)
+            group = f"real_dev_{tr.get('visitor_id') or tr.get('session_id')}"
+            samples.append((vec, lbl, group, st))
 
     return samples
+
+
+def load_labeled_dataset(benchmark_dir: Path = None) -> List[Tuple[List[float], str, str]]:
+    """
+    Loads training samples from disjoint procedural seeds (NEVER data/test/,
+    which is reserved as a strict frozen holdout test set).
+    """
+    if benchmark_dir is not None:
+        assert_not_frozen_test(Path(benchmark_dir), action="train on")
+    return [
+        (vec, cls, group)
+        for vec, cls, group, _ in load_labeled_dataset_with_subtypes()
+    ]
 
 
 def visitor_grouped_split(
@@ -121,7 +170,7 @@ def load_external_empirical_dataset(clf: BehavioralClassifier) -> List[Tuple[Lis
 
 def train_and_persist(output_path: Path) -> Dict[str, Any]:
     probe = BehavioralClassifier()
-    samples = load_labeled_dataset(BASE_DIR / "data" / "benchmarks")
+    samples = load_labeled_dataset()
     ext_samples = load_external_empirical_dataset(probe)
     if ext_samples:
         print(f"Merged {len(ext_samples)} real empirical samples from data/external/.")

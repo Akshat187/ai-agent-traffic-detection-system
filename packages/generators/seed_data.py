@@ -354,6 +354,28 @@ def generate_synthetic_session(
                 {"action": actions_vocab[4], "t": int(duration * 0.88), "details": {}},
             ]
             data_source = "synthetic_human"
+            if human_subtype == "mobile_touch":
+                mouse_events = []
+                browser_signals["touch_support"] = True
+                browser_signals["pointer_type"] = "touch"
+                browser_signals["webdriver"] = False
+                browser_signals["screen_width"] = 390
+                browser_signals["screen_height"] = 844
+                data_source = "synthetic_mobile_touch"
+            elif human_subtype == "copy_paste_filler":
+                for kb in keyboard_events[:2]:
+                    kb["is_paste"] = True
+                data_source = "synthetic_copy_paste_filler"
+            elif human_subtype == "fast_power_user":
+                for ev in mouse_events:
+                    ev["t"] = max(1, int(ev["t"] * 0.65))
+                duration = max(800, int(duration * 0.65))
+                data_source = "synthetic_fast_power_user"
+            elif human_subtype == "slow_network_lag":
+                for i, act in enumerate(task_actions):
+                    act["t"] = act.get("t", 1000) + i * rng.randint(1500, 3500)
+                duration = duration + 4500
+                data_source = "synthetic_slow_network_lag"
 
     # ——— BOT ——————————————————————————————————————————————————————————————————
     elif target_label == "TRADITIONAL_AUTOMATION":
@@ -585,6 +607,11 @@ def generate_synthetic_session(
             ]
             data_source = "synthetic_simulated_agent"
 
+    resolved_subtype = (
+        human_subtype if target_label == "HUMAN"
+        else (bot_subtype if target_label == "TRADITIONAL_AUTOMATION" else agent_subtype)
+    )
+
     base_ts = 1724900000000 + (index * 60000)
     return {
         "session_id":          session_id,
@@ -594,6 +621,7 @@ def generate_synthetic_session(
         "end_time":            base_ts + duration,
         "duration_ms":         float(duration),
         "ground_truth_label":  target_label,
+        "subtype":             resolved_subtype,
         "is_synthetic":        True,
         "data_source":         data_source,
         "browser_signals":     browser_signals,

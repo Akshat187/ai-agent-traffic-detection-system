@@ -53,6 +53,12 @@ def setup_test_database(test_db_path):
     # Patch the global engine & SessionLocal in db_module
     orig_engine = db_module.engine
     orig_sessionlocal = db_module.SessionLocal
+    orig_model_path = settings.MODEL_PATH
+    fd_model, temp_model_path = tempfile.mkstemp(prefix="websense_test_model_", suffix=".joblib")
+    os.close(fd_model)
+    if os.path.exists(temp_model_path):
+        os.remove(temp_model_path)
+    settings.MODEL_PATH = temp_model_path
 
     db_module.engine = engine
     db_module.SessionLocal = TestingSessionLocal
@@ -97,6 +103,12 @@ def setup_test_database(test_db_path):
     app.dependency_overrides.pop(db_module.get_db, None)
     db_module.engine = orig_engine
     db_module.SessionLocal = orig_sessionlocal
+    settings.MODEL_PATH = orig_model_path
+    try:
+        if os.path.exists(temp_model_path):
+            os.remove(temp_model_path)
+    except Exception:
+        pass
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,212 @@
+{
+  "evaluation_split": "dev",
+  "subtypes_tested": [
+    "hybrid_agent",
+    "evasive",
+    "mobile_touch"
+  ],
+  "results": [
+    {
+      "subtype": "hybrid_agent",
+      "true_class": "AGENTIC_AI",
+      "heldout_count": 33,
+      "train_size": 453,
+      "val_size": 141,
+      "layer2_ml": {
+        "accuracy": 0.8485,
+        "correct": 28,
+        "total": 33,
+        "mean_confidence": 94.82,
+        "pred_distribution": {
+          "AGENTIC_AI": 28,
+          "HUMAN": 5
+        }
+      },
+      "full_engine": {
+        "accuracy": 0.8485,
+        "correct": 28,
+        "total": 33,
+        "mean_confidence": 87.89,
+        "mean_risk_score": 51.52,
+        "pred_distribution": {
+          "AGENTIC_AI": 28,
+          "TRADITIONAL_AUTOMATION": 5
+        }
+      },
+      "seen_subtypes_dev": {
+        "count": 267,
+        "layer2_ml_accuracy": 1.0,
+        "full_engine_accuracy": 1.0
+      },
+      "sample_engine_errors": [
+        {
+          "session_id": "bm_agentic_ai_hybrid_agent_travel_011",
+          "ml_pred": "HUMAN",
+          "ml_conf": 72.28,
+          "engine_pred": "TRADITIONAL_AUTOMATION",
+          "risk_score": 52.5,
+          "l1_flags": [
+            "ABNORMAL_LINEAR_MOUSE_PATH",
+            "AUTOMATION_BROWSER_ENV_DETECTED",
+            "NOTE_ENV_SIGNAL_SUPPORTING_ONLY"
+          ]
+        },
+        {
+          "session_id": "bm_agentic_ai_hybrid_agent_travel_020",
+          "ml_pred": "HUMAN",
+          "ml_conf": 72.28,
+          "engine_pred": "TRADITIONAL_AUTOMATION",
+          "risk_score": 50.0,
+          "l1_flags": [
+            "ABNORMAL_LINEAR_MOUSE_PATH"
+          ]
+        },
+        {
+          "session_id": "bm_agentic_ai_hybrid_agent_travel_071",
+          "ml_pred": "HUMAN",
+          "ml_conf": 72.28,
+          "engine_pred": "TRADITIONAL_AUTOMATION",
+          "risk_score": 52.5,
+          "l1_flags": [
+            "ABNORMAL_LINEAR_MOUSE_PATH",
+            "AUTOMATION_BROWSER_ENV_DETECTED",
+            "NOTE_ENV_SIGNAL_SUPPORTING_ONLY"
+          ]
+        },
+        {
+          "session_id": "bm_agentic_ai_hybrid_agent_travel_098",
+          "ml_pred": "HUMAN",
+          "ml_conf": 72.28,
+          "engine_pred": "TRADITIONAL_AUTOMATION",
+          "risk_score": 52.5,
+          "l1_flags": [
+            "ABNORMAL_LINEAR_MOUSE_PATH",
+            "AUTOMATION_BROWSER_ENV_DETECTED",
+            "NOTE_ENV_SIGNAL_SUPPORTING_ONLY"
+          ]
+        },
+        {
+          "session_id": "bm_agentic_ai_hybrid_agent_travel_179",
+          "ml_pred": "HUMAN",
+          "ml_conf": 72.28,
+          "engine_pred": "TRADITIONAL_AUTOMATION",
+          "risk_score": 52.5,
+          "l1_flags": [
+            "ABNORMAL_LINEAR_MOUSE_PATH",
+            "AUTOMATION_BROWSER_ENV_DETECTED",
+            "NOTE_ENV_SIGNAL_SUPPORTING_ONLY"
+          ]
+        }
+      ]
+    },
+    {
+      "subtype": "evasive",
+      "true_class": "TRADITIONAL_AUTOMATION",
+      "heldout_count": 25,
+      "train_size": 453,
+      "val_size": 141,
+      "layer2_ml": {
+        "accuracy": 0.0,
+        "correct": 0,
+        "total": 25,
+        "mean_confidence": 100.0,
+        "pred_distribution": {
+          "HUMAN": 25
+        }
+      },
+      "full_engine": {
+        "accuracy": 0.8,
+        "correct": 20,
+        "total": 25,
+        "mean_confidence": 61.28,
+        "mean_risk_score": 58.5,
+        "pred_distribution": {
+          "HUMAN": 5,
+          "TRADITIONAL_AUTOMATION": 20
+        }
+      },
+      "seen_subtypes_dev": {
+        "count": 275,
+        "layer2_ml_accuracy": 0.9927,
+        "full_engine_accuracy": 0.9964
+      },
+      "sample_engine_errors": [
+        {
+          "session_id": "bm_traditional_automation_evasive_travel_011",
+          "ml_pred": "HUMAN",
+          "ml_conf": 100.0,
+          "engine_pred": "HUMAN",
+          "risk_score": 18.8,
+          "l1_flags": [
+            "SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE"
+          ]
+        },
+        {
+          "session_id": "bm_traditional_automation_evasive_shopping_043",
+          "ml_pred": "HUMAN",
+          "ml_conf": 100.0,
+          "engine_pred": "HUMAN",
+          "risk_score": 0.0,
+          "l1_flags": []
+        },
+        {
+          "session_id": "bm_traditional_automation_evasive_shopping_067",
+          "ml_pred": "HUMAN",
+          "ml_conf": 100.0,
+          "engine_pred": "HUMAN",
+          "risk_score": 0.0,
+          "l1_flags": []
+        },
+        {
+          "session_id": "bm_traditional_automation_evasive_forum_135",
+          "ml_pred": "HUMAN",
+          "ml_conf": 100.0,
+          "engine_pred": "HUMAN",
+          "risk_score": 0.0,
+          "l1_flags": []
+        },
+        {
+          "session_id": "bm_traditional_automation_evasive_shopping_187",
+          "ml_pred": "HUMAN",
+          "ml_conf": 100.0,
+          "engine_pred": "HUMAN",
+          "risk_score": 0.0,
+          "l1_flags": []
+        }
+      ]
+    },
+    {
+      "subtype": "mobile_touch",
+      "true_class": "HUMAN",
+      "heldout_count": 14,
+      "train_size": 453,
+      "val_size": 141,
+      "layer2_ml": {
+        "accuracy": 0.1429,
+        "correct": 2,
+        "total": 14,
+        "mean_confidence": 75.9,
+        "pred_distribution": {
+          "AGENTIC_AI": 12,
+          "HUMAN": 2
+        }
+      },
+      "full_engine": {
+        "accuracy": 1.0,
+        "correct": 14,
+        "total": 14,
+        "mean_confidence": 69.9,
+        "mean_risk_score": 0.0,
+        "pred_distribution": {
+          "HUMAN": 14
+        }
+      },
+      "seen_subtypes_dev": {
+        "count": 286,
+        "layer2_ml_accuracy": 0.9895,
+        "full_engine_accuracy": 0.9895
+      },
+      "sample_engine_errors": []
+    }
+  ]
+}
