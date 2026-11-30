@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/dashboard.css">
+  <link rel="stylesheet" href="/static/dashboard.css?v=20261130d">
 </head>
 <body class="min-h-screen flex bg-[#101827] text-slate-100 antialiased selection:bg-blue-500 selection:text-white relative">
 
@@ -26,7 +26,7 @@
   <!-- LEFT SIDEBAR NAVIGATION -->
   <!-- =================================================================== -->
   <aside id="soc-sidebar" class="soc-sidebar fixed lg:sticky top-0 left-0 z-50 h-screen w-60 shrink-0 flex flex-col justify-between -translate-x-full lg:translate-x-0 transition-transform duration-200">
-    <div class="p-4 space-y-6 overflow-y-auto">
+    <div class="p-3.5 space-y-4 overflow-y-auto">
       <!-- Brand -->
       <div class="flex items-center justify-between px-1">
         <div class="flex items-center gap-2.5">
@@ -44,7 +44,7 @@
       </div>
 
       <!-- Navigation Groups -->
-      <nav class="space-y-5" aria-label="Main Navigation">
+      <nav class="space-y-3.5" aria-label="Main Navigation">
         <!-- OVERVIEW -->
         <div class="space-y-1">
           <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Overview</div>
@@ -137,14 +137,14 @@
 
     <!-- Top Utility Bar -->
     <header class="soc-topbar sticky top-0 z-30">
-      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 min-h-[3.5rem] py-2 flex flex-wrap items-center justify-between gap-2.5">
         <!-- Left: Mobile Menu + Global Search -->
-        <div class="flex items-center gap-3 flex-1 min-w-0">
+        <div class="flex items-center gap-2.5 min-w-0">
           <button type="button" onclick="toggleMobileSidebar(true)" class="lg:hidden p-1.5 rounded-lg bg-[#1A2536] border border-slate-700/60 text-slate-300 hover:text-white">
             <i data-lucide="menu" class="w-4 h-4"></i>
           </button>
 
-          <div class="relative max-w-xs w-full hidden sm:block">
+          <div class="relative w-44 xl:w-60 hidden sm:block">
             <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
             <input id="topbar-session-search" type="text" placeholder="Search sessions (ses_...)" class="w-full bg-[#111a2b] border border-slate-700/50 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
           </div>
@@ -1658,6 +1658,6 @@
   </script>
 
   <!-- Dashboard JavaScript -->
-  <script src="/static/dashboard.js"></script>
+  <script src="/static/dashboard.js?v=20261130d"></script>
 </body>
 </html>

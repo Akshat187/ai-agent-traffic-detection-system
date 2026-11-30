@@ -284,7 +284,12 @@ def root():
 @app.get("/dashboard", response_class=HTMLResponse, tags=["Web"])
 def render_dashboard(request: Request):
     """Renders the WebSense Behavioral Intelligence Dashboard."""
-    return templates.TemplateResponse(request=request, name="dashboard.html", context={"request": request})
+    return templates.TemplateResponse(
+        request=request,
+        name="dashboard.html",
+        context={"request": request},
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
 
 
 @app.get("/visitor", response_class=HTMLResponse, tags=["Web"])
