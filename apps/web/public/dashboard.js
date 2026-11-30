@@ -87,6 +87,9 @@ document.addEventListener("DOMContentLoaded", function () {
   const filterSelect = document.getElementById("session-filter-class");
   if (filterSelect) filterSelect.addEventListener("change", applySessionFilters);
 
+  const sortSelect = document.getElementById("session-sort-select");
+  if (sortSelect) sortSelect.addEventListener("change", applySessionFilters);
+
   const searchInput = document.getElementById("session-search-input");
   if (searchInput) searchInput.addEventListener("input", applySessionFilters);
 
@@ -332,27 +335,27 @@ function renderSitesTable(sites) {
     const mode = String(site.enforcement_mode || "monitor");
     const threshold = site.risk_threshold ?? 80;
     const modeBadgeClass =
-      mode === "block" ? "bg-rose-50 text-rose-700 border-rose-200" :
+      mode === "block" ? "bg-rose-50 text-rose-400 border-rose-200" :
       mode === "challenge" ? "bg-amber-50 text-amber-700 border-amber-200" :
-      "bg-slate-100 text-slate-700 border-slate-200";
+      "bg-white/[0.06] text-slate-300 border-white/10";
 
     return `
       <tr>
-        <td class="py-3 px-3.5 font-semibold text-slate-900">${escapeHTML(String(site.name || site.site_id))}</td>
+        <td class="py-3 px-3.5 font-semibold text-white">${escapeHTML(String(site.name || site.site_id))}</td>
         <td class="py-3 px-3.5 font-mono text-[11px] text-indigo-700">${escapeHTML(String(site.site_id))}</td>
-        <td class="py-3 px-3.5 font-mono text-[11px] text-slate-600 max-w-[220px] truncate" title="${escapeHTML(String(site.allowed_origins || "*"))}">${escapeHTML(String(site.allowed_origins || "*"))}</td>
+        <td class="py-3 px-3.5 font-mono text-[11px] text-slate-400 max-w-[220px] truncate" title="${escapeHTML(String(site.allowed_origins || "*"))}">${escapeHTML(String(site.allowed_origins || "*"))}</td>
         <td class="py-3 px-3.5">
           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${modeBadgeClass}">${escapeHTML(mode.toUpperCase())}</span>
           <span class="text-[11px] font-mono text-slate-500 ml-1">&ge;${escapeHTML(String(threshold))}</span>
         </td>
-        <td class="py-3 px-3.5 font-mono font-semibold text-slate-800">${escapeHTML(String(site.total_sessions ?? 0))}</td>
+        <td class="py-3 px-3.5 font-mono font-semibold text-slate-200">${escapeHTML(String(site.total_sessions ?? 0))}</td>
         <td class="py-3 px-3.5 text-right whitespace-nowrap space-x-1.5">
           <button type="button" onclick="selectSiteForInstall('${escapeHTML(String(site.site_id))}')"
                   class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-semibold transition">
             Install Snippet
           </button>
           <button type="button" onclick="filterDashboardBySite('${escapeHTML(String(site.site_id))}')"
-                  class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition">
+                  class="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 border border-white/10 text-[11px] font-semibold transition">
             Filter
           </button>
         </td>
@@ -495,6 +498,18 @@ async function fetchOverviewStats() {
     document.getElementById("dist-bot-val").textContent = `${(data.automation_pct ?? data.bot_pct).toFixed(0)}%`;
     document.getElementById("dist-agent-val").textContent = `${(data.agentic_pct ?? data.ai_agent_pct).toFixed(0)}%`;
 
+    const donutTotal = document.getElementById("donut-total-count");
+    if (donutTotal) donutTotal.textContent = data.total_sessions || 0;
+    const hPct = Math.max(0, data.human_pct || 0);
+    const bPct = Math.max(0, data.automation_pct ?? data.bot_pct ?? 0);
+    const aPct = Math.max(0, data.agentic_pct ?? data.ai_agent_pct ?? 0);
+    const ph = document.getElementById("prop-bar-human");
+    const pb = document.getElementById("prop-bar-bot");
+    const pa = document.getElementById("prop-bar-agent");
+    if (ph) ph.style.width = `${hPct.toFixed(1)}%`;
+    if (pb) pb.style.width = `${bPct.toFixed(1)}%`;
+    if (pa) pa.style.width = `${aPct.toFixed(1)}%`;
+
     if (distributionChart) {
       distributionChart.data.datasets[0].data = [
         data.human_count,
@@ -510,6 +525,11 @@ async function fetchOverviewStats() {
       timelineChart.data.datasets[0].data = data.detection_timeline.map(b => b.human || 0);
       timelineChart.data.datasets[1].data = data.detection_timeline.map(b => b.automation || 0);
       timelineChart.data.datasets[2].data = data.detection_timeline.map(b => b.agentic || 0);
+      const peakEl = document.getElementById("trend-peak-val");
+      if (peakEl) {
+        const maxBucket = Math.max(...data.detection_timeline.map(b => (b.human || 0) + (b.automation || 0) + (b.agentic || 0)), 0);
+        peakEl.textContent = `${maxBucket}/bucket`;
+      }
       timelineChart.update();
     }
 
@@ -541,7 +561,7 @@ function formatTabPageCell(s) {
     ? `<span class="ml-1 px-1.5 py-0.5 rounded text-[9px] bg-amber-50 text-amber-700 border border-amber-200 font-bold">#${s.transmission_seq}</span>`
     : '';
   return `
-    <div class="font-medium text-slate-800 truncate max-w-[140px]" title="${escapeHTML(title)}">${escapeHTML(title)}</div>
+    <div class="font-medium text-slate-200 truncate max-w-[140px]" title="${escapeHTML(title)}">${escapeHTML(title)}</div>
     ${path ? `<div class="text-[10px] text-slate-500 font-mono truncate max-w-[140px]">${escapeHTML(path)}</div>` : ''}
     ${tabShort ? `<div class="text-[10px] text-indigo-500 font-mono">tab:${escapeHTML(tabShort)}${seqBadge}</div>` : ''}
   `;
@@ -561,7 +581,7 @@ function renderVerifyCell(s) {
   if (s.feedback_is_correct === true) {
     return `
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">✓ Correct</span>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-300 border border-emerald-200">✓ Correct</span>
         <button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>
       </div>
     `;
@@ -570,7 +590,7 @@ function renderVerifyCell(s) {
   if (s.feedback_is_correct === false && s.feedback_label) {
     return `
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">✗ Actually: ${shortActorLabel(s.feedback_label)}</span>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-400 border border-rose-200">✗ Actually: ${shortActorLabel(s.feedback_label)}</span>
         <button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>
       </div>
     `;
@@ -580,12 +600,12 @@ function renderVerifyCell(s) {
     <div class="inline-flex items-center gap-1 whitespace-nowrap">
       <button onclick="submitVerification('${sid}', '${pred}', true)"
               title="Mark prediction as correct"
-              class="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold transition">
+              class="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-300 border border-emerald-200 text-[11px] font-bold transition">
         ✓
       </button>
       <button onclick="openCorrectionPicker(this, '${sid}', '${pred}', false)"
               title="Mark prediction as wrong and pick correct class"
-              class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition">
+              class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-400 border border-rose-200 text-[11px] font-bold transition">
         ✗
       </button>
     </div>
@@ -597,8 +617,8 @@ function openCorrectionPicker(btn, sessionId, predictedLabel, includeAll) {
   if (!cell) return;
 
   const options = [
-    { value: "HUMAN", label: "Human", cls: "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200" },
-    { value: "TRADITIONAL_AUTOMATION", label: "Bot", cls: "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200" },
+    { value: "HUMAN", label: "Human", cls: "bg-emerald-50 hover:bg-emerald-100 text-emerald-300 border-emerald-200" },
+    { value: "TRADITIONAL_AUTOMATION", label: "Bot", cls: "bg-rose-50 hover:bg-rose-100 text-rose-400 border-rose-200" },
     { value: "AGENTIC_AI", label: "AI Agent", cls: "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200" },
   ].filter(o => includeAll || o.value !== predictedLabel);
 
@@ -611,7 +631,7 @@ function openCorrectionPicker(btn, sessionId, predictedLabel, includeAll) {
         </button>
       `).join("")}
       <button onclick="fetchOverviewStats(); fetchSessions();"
-              class="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-slate-700">✕</button>
+              class="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-slate-300">✕</button>
     </div>
   `;
 }
@@ -639,35 +659,32 @@ async function submitVerification(sessionId, trueLabel, isCorrect) {
 
 function renderRecentOverviewTable(sessions) {
   const tbody = document.getElementById("overview-recent-tbody");
+  const emptyBanner = document.getElementById("overview-empty-state");
   if (!tbody) return;
 
   if (sessions.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="11" class="py-8 text-center text-slate-400">No sessions recorded yet for this site. Interact with the Honey Sites or embedded pages!</td></tr>`;
+    if (emptyBanner) emptyBanner.classList.remove("hidden");
+    tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">Waiting for behavioral telemetry...</td></tr>`;
     return;
   }
+  if (emptyBanner) emptyBanner.classList.add("hidden");
 
   tbody.innerHTML = sessions.slice(0, 7).map(s => {
     const badgeClass = getBadgeClass(s.predicted_label);
-    const riskColor = s.risk_score > 60 ? 'text-rose-600 font-bold' : s.risk_score > 30 ? 'text-amber-600 font-bold' : 'text-emerald-600 font-bold';
-    const isSynthetic = isDemoSession(s);
-    const srcTag = isSynthetic
-      ? `<span class="px-2 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-500 font-bold border border-slate-200">DEMO</span>`
-      : `<span class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">LIVE SDK</span>`;
+    const riskColor = s.risk_score >= 70 ? 'text-red-400 font-bold' : s.risk_score >= 35 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-semibold';
+    const siteDisplay = s.site_id ? s.site_id.replace(/^site_/, '').substring(0, 18) : "default";
+    const labelShort = s.predicted_label === 'TRADITIONAL_AUTOMATION' ? 'Automation' : s.predicted_label === 'AGENTIC_AI' ? 'AI Agent' : s.predicted_label === 'HUMAN' ? 'Human' : s.predicted_label;
 
     return `
-      <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-        <td class="py-3 px-3.5 font-mono font-bold text-indigo-600 cursor-pointer hover:underline" onclick="inspectSession('${s.session_id}')">${s.session_id.substring(0, 16)}... ${srcTag}</td>
-        <td class="py-3 px-3.5">${formatTabPageCell(s)}</td>
-        <td class="py-3 px-3.5 font-mono text-[11px] text-slate-600 whitespace-nowrap">${s.created_at ? formatActivityTimestamp(s.created_at) : '—'}</td>
-        <td class="py-3 px-3.5 capitalize font-medium text-slate-800">${s.task}</td>
-        <td class="py-3 px-3.5"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${badgeClass}">${s.predicted_label}</span></td>
-        <td class="py-3 px-3.5">${renderVerifyCell(s)}</td>
-        <td class="py-3 px-3.5 font-mono text-slate-700">${s.confidence.toFixed(1)}%</td>
-        <td class="py-3 px-3.5 font-mono ${riskColor}">${s.risk_score.toFixed(0)}/100</td>
-        <td class="py-3 px-3.5 font-mono text-xs">${s.webdriver_flag ? '<span class="text-rose-600 font-bold">TRUE</span>' : '<span class="text-slate-400">false</span>'}</td>
-        <td class="py-3 px-3.5 text-slate-600 truncate max-w-xs">${escapeHTML(s.explanation_snippet || '')}</td>
-        <td class="py-3 px-3.5 text-right">
-          <button onclick="inspectSession('${s.session_id}')" class="px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 border border-slate-200 text-slate-700 hover:text-indigo-600 rounded-xl text-xs font-semibold transition shadow-sm">Inspect</button>
+      <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" onclick="inspectSession('${s.session_id}')">
+        <td class="py-3 px-4 font-mono font-semibold text-blue-400">${s.session_id.substring(0, 14)}</td>
+        <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${labelShort}</span></td>
+        <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
+        <td class="py-3 px-4 font-mono text-slate-300">${s.confidence.toFixed(0)}%</td>
+        <td class="py-3 px-4 text-slate-300 font-medium">${escapeHTML(siteDisplay)}</td>
+        <td class="py-3 px-4 font-mono text-[11px] text-slate-400 whitespace-nowrap">${s.created_at ? formatActivityTimestamp(s.created_at) : '—'}</td>
+        <td class="py-3 px-4 text-right">
+          <button type="button" onclick="event.stopPropagation(); inspectSession('${s.session_id}')" class="text-xs text-blue-400 hover:text-blue-300 font-semibold transition">View investigation →</button>
         </td>
       </tr>
     `;
@@ -718,13 +735,11 @@ function syncSourceOptionsFromSessions(sessions) {
 
 function applySessionFilters() {
   const filterClass = document.getElementById("session-filter-class")?.value || "ALL";
+  const sortBy = document.getElementById("session-sort-select")?.value || "recent";
   const search = document.getElementById("session-search-input")?.value.toLowerCase().trim() || "";
 
-  const filtered = allSessions.filter(s => {
+  let filtered = allSessions.filter(s => {
     if (filterClass !== "ALL" && s.predicted_label !== filterClass) return false;
-
-    // Site / Source are primarily applied server-side, but keep client guards
-    // so local searches stay consistent if the user changes filters mid-render.
     if (selectedSite !== "ALL" && s.site_id !== selectedSite) return false;
     if (selectedSource === "LIVE" && isDemoSession(s)) return false;
     if (selectedSource === "DEMO" && !isDemoSession(s)) return false;
@@ -739,56 +754,36 @@ function applySessionFilters() {
     return true;
   });
 
+  if (sortBy === "risk_desc") {
+    filtered = [...filtered].sort((a, b) => (b.risk_score || 0) - (a.risk_score || 0));
+  }
+
   const tbody = document.getElementById("sessions-table-tbody");
   if (!tbody) return;
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="13" class="py-8 text-center text-slate-400">No matching sessions found.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-400">No matching sessions found.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = filtered.map(s => {
-    // Client-side integrity assertion: badge vs explanation must agree.
     assertVerdictConsistency(s);
     const badgeClass = getBadgeClass(s.predicted_label);
-    const gtBadge = s.ground_truth_label
-      ? `<span class="px-2 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-700 border border-slate-200 font-mono font-semibold">${s.ground_truth_label}</span>`
-      : `<span class="px-2 py-0.5 rounded-full text-[10px] bg-amber-50 text-amber-700 border border-amber-200 font-semibold" title="Real visitor — no ground-truth label available">LIVE &middot; UNVERIFIED</span>`;
-    const riskColor = s.risk_score > 60 ? 'text-rose-600 font-bold' : s.risk_score > 30 ? 'text-amber-600 font-bold' : 'text-emerald-600 font-bold';
-    const isSynthetic = isDemoSession(s);
-    const srcTag = isSynthetic
-      ? `<span class="px-2 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-500 font-bold border border-slate-200">DEMO</span>`
-      : `<span class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">LIVE SDK</span>`;
-
-    const siteDisplay = s.site_id ? s.site_id.substring(0, 14) : "default";
-    const sourceLabel = s.data_source || (isSynthetic ? "synthetic_demo" : "realtime_sdk");
-
-    // Duration display: prefer active_duration_ms; show raw tab time in tooltip if it diverges
-    const activeSec = s.active_duration_ms != null ? s.active_duration_ms / 1000 : s.duration_ms / 1000;
-    const rawSec    = s.duration_ms / 1000;
-    const showTabLine = s.active_duration_ms != null && rawSec > activeSec * 1.2 && rawSec > 30;
-    const tabLabel = showTabLine
-      ? `<br><span class="text-slate-400 text-[10px]" title="Raw tab lifetime">Tab: ${rawSec >= 3600 ? (rawSec/3600).toFixed(1)+'h' : rawSec >= 60 ? (rawSec/60).toFixed(1)+'m' : rawSec.toFixed(0)+'s'}</span>`
-      : '';
-    const durationCell = `<span class="font-mono text-slate-700">Active: ${activeSec >= 60 ? (activeSec/60).toFixed(1)+'m' : activeSec.toFixed(1)+'s'}</span>${tabLabel}`;
-
+    const riskColor = s.risk_score >= 70 ? 'text-red-400 font-bold' : s.risk_score >= 35 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-semibold';
+    const siteDisplay = s.site_id ? s.site_id.replace(/^site_/, '').substring(0, 18) : "default";
+    const labelShort = s.predicted_label === 'TRADITIONAL_AUTOMATION' ? 'Automation' : s.predicted_label === 'AGENTIC_AI' ? 'AI Agent' : s.predicted_label === 'HUMAN' ? 'Human' : s.predicted_label;
 
     return `
-      <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-        <td class="py-3 px-3.5 font-mono font-bold text-indigo-600 cursor-pointer hover:underline" onclick="inspectSession('${s.session_id}')">${s.session_id}</td>
-        <td class="py-3 px-3.5">${formatTabPageCell(s)}</td>
-        <td class="py-3 px-3.5 font-mono text-[11px] text-slate-600 whitespace-nowrap">${s.created_at ? formatActivityTimestamp(s.created_at) : '—'}</td>
-        <td class="py-3 px-3.5 font-mono text-[11px] text-slate-600"><span class="font-semibold text-slate-800" title="${escapeHTML(s.site_id || '')}">${escapeHTML(siteDisplay)}</span><br>${srcTag}<br><span class="text-[10px] text-slate-400">${escapeHTML(sourceLabel)}</span></td>
-        <td class="py-3 px-3.5 capitalize font-medium text-slate-800">${s.task}</td>
-        <td class="py-3 px-3.5">${durationCell}</td>
-        <td class="py-3 px-3.5">${gtBadge}</td>
-        <td class="py-3 px-3.5"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${badgeClass}">${s.predicted_label}</span></td>
-        <td class="py-3 px-3.5">${renderVerifyCell(s)}</td>
-        <td class="py-3 px-3.5 font-mono text-slate-700">${s.confidence.toFixed(1)}%</td>
-        <td class="py-3 px-3.5 font-mono ${riskColor}">${s.risk_score.toFixed(0)}/100</td>
-        <td class="py-3 px-3.5 text-slate-600 truncate max-w-xs">${escapeHTML(s.explanation_snippet || '')}</td>
-        <td class="py-3 px-3.5 text-right">
-          <button onclick="inspectSession('${s.session_id}')" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded-xl text-xs font-semibold transition shadow-sm">Explore</button>
+      <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" onclick="inspectSession('${s.session_id}')">
+        <td class="py-3 px-4 font-mono font-semibold text-blue-400">${s.session_id.substring(0, 16)}</td>
+        <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${labelShort}</span></td>
+        <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
+        <td class="py-3 px-4 font-mono text-slate-300">${s.confidence.toFixed(0)}%</td>
+        <td class="py-3 px-4 text-slate-300 font-medium">${escapeHTML(siteDisplay)}</td>
+        <td class="py-3 px-4 font-mono text-[11px] text-slate-400 whitespace-nowrap">${s.created_at ? formatActivityTimestamp(s.created_at) : '—'}</td>
+        <td class="py-3 px-4" onclick="event.stopPropagation()">${renderVerifyCell(s)}</td>
+        <td class="py-3 px-4 text-right">
+          <button type="button" onclick="event.stopPropagation(); inspectSession('${s.session_id}')" class="text-xs text-blue-400 hover:text-blue-300 font-semibold transition">View investigation →</button>
         </td>
       </tr>
     `;
@@ -804,6 +799,7 @@ const VALID_TAB_IDS = new Set([
   "tab-experiments",
   "tab-adversarial",
   "tab-health",
+  "tab-settings",
   "tab-sites",
 ]);
 
@@ -961,7 +957,7 @@ function resetExplorerView() {
     const el = document.getElementById(id);
     if (el) {
       el.textContent = "—";
-      el.className = "font-bold text-slate-500 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200";
+      el.className = "font-bold text-slate-500 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10";
     }
   });
 
@@ -1070,35 +1066,48 @@ window.addEventListener("popstate", function (event) {
 
 // Chart Initializations
 function initCharts() {
-  // 1. Timeline Chart
+  const isLight = document.documentElement.classList.contains("light");
+  const gridColor = isLight ? "rgba(15, 23, 42, 0.07)" : "rgba(148, 163, 184, 0.08)";
+  const tickColor = isLight ? "#475569" : "#94A3B8";
+  const legendColor = isLight ? "#334155" : "#CBD5E1";
+
+  // 1. Timeline Chart (Stacked Gradient Area Viz)
   const ctxTimeline = document.getElementById("chart-timeline");
   if (ctxTimeline) {
+    const c2d = ctxTimeline.getContext("2d");
+    const makeGrad = (topColor, botColor) => {
+      const g = c2d.createLinearGradient(0, 0, 0, 240);
+      g.addColorStop(0, topColor);
+      g.addColorStop(1, botColor);
+      return g;
+    };
     timelineChart = new Chart(ctxTimeline, {
       type: "line",
       data: {
         labels: ["T-5", "T-4", "T-3", "T-2", "T-1", "Now"],
         datasets: [
-          { label: "Human", data: [4, 6, 8, 5, 9, 12], borderColor: "#059669", backgroundColor: "rgba(5, 150, 105, 0.1)", tension: 0.3, fill: false, borderWidth: 2.5 },
-          { label: "Traditional Automation", data: [2, 3, 5, 2, 4, 3], borderColor: "#dc2626", backgroundColor: "rgba(220, 38, 38, 0.1)", tension: 0.3, fill: false, borderWidth: 2.5 },
-          { label: "Agentic AI", data: [1, 2, 4, 3, 5, 7], borderColor: "#d97706", backgroundColor: "rgba(217, 119, 6, 0.1)", tension: 0.3, fill: false, borderWidth: 2.5 }
+          { label: "Human", data: [4, 6, 8, 5, 9, 12], borderColor: "#10B981", backgroundColor: makeGrad("rgba(16, 185, 129, 0.34)", "rgba(16, 185, 129, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
+          { label: "Scripted Automation", data: [2, 3, 5, 2, 4, 3], borderColor: "#EF4444", backgroundColor: makeGrad("rgba(239, 68, 68, 0.30)", "rgba(239, 68, 68, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
+          { label: "AI Agents", data: [1, 2, 4, 3, 5, 7], borderColor: "#F59E0B", backgroundColor: makeGrad("rgba(245, 158, 11, 0.30)", "rgba(245, 158, 11, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 }
         ]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
         plugins: { 
           legend: { 
             labels: { 
-              color: "#475569", 
-              font: { family: "'Plus Jakarta Sans', sans-serif", size: 12, weight: 600 },
+              color: legendColor, 
+              font: { family: "'Inter', sans-serif", size: 12, weight: 500 },
               usePointStyle: true,
               pointStyle: 'circle'
             } 
           } 
         },
         scales: {
-          x: { grid: { color: "#f1f5f9" }, ticks: { color: "#64748b", font: { family: "'JetBrains Mono', monospace", size: 11 } } },
-          y: { grid: { color: "#f1f5f9" }, ticks: { color: "#64748b", font: { family: "'JetBrains Mono', monospace", size: 11 }, stepSize: 1 } }
+          x: { grid: { color: gridColor }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 11 } } },
+          y: { stacked: true, grid: { color: gridColor }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 11 }, stepSize: 1 } }
         }
       }
     });
@@ -1113,16 +1122,16 @@ function initCharts() {
         labels: ["Human", "Automation", "Agentic AI", "Uncertain"],
         datasets: [{
           data: [45, 30, 20, 5],
-          backgroundColor: ["#10b981", "#ef4444", "#f59e0b", "#94a3b8"],
+          backgroundColor: ["#10B981", "#EF4444", "#F59E0B", "#64748B"],
           borderWidth: 3,
-          borderColor: "#ffffff"
+          borderColor: isLight ? "#ffffff" : "#1A2536"
         }]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         plugins: { legend: { display: false } },
-        cutout: "72%"
+        cutout: "74%"
       }
     });
   }
@@ -1137,7 +1146,7 @@ function initCharts() {
         datasets: [{
           label: "Latency (ms)",
           data: [120, 150, 110, 240, 130, 180, 95, 140],
-          backgroundColor: "#6366f1",
+          backgroundColor: "#3B82F6",
           borderRadius: 6
         }]
       },
@@ -1146,8 +1155,8 @@ function initCharts() {
         maintainAspectRatio: false,
         plugins: { legend: { display: false } },
         scales: {
-          x: { grid: { display: false }, ticks: { color: "#64748b", font: { family: "'JetBrains Mono', monospace", size: 10 } } },
-          y: { grid: { color: "#f1f5f9" }, ticks: { color: "#64748b", font: { family: "'JetBrains Mono', monospace", size: 10 } } }
+          x: { grid: { display: false }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 10 } } },
+          y: { grid: { color: gridColor }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 10 } } }
         }
       }
     });
@@ -1317,26 +1326,26 @@ async function loadSessionDetails(sessionId) {
     // 5 Layer summary
     const v = detail.verdict;
     document.getElementById("l1-badge").textContent = `Score: ${v.l1_rule_score}`;
-    document.getElementById("l1-badge").className = v.l1_rule_score > 50 ? "font-bold text-rose-700 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200" : "font-bold text-emerald-700 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200";
+    document.getElementById("l1-badge").className = v.l1_rule_score > 50 ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30";
     
     document.getElementById("l2-badge").textContent = `Pred: ${v.l2_ml_pred}`;
-    document.getElementById("l2-badge").className = v.l2_ml_pred === "HUMAN" ? "font-bold text-emerald-700 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200" : "font-bold text-indigo-700 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200";
+    document.getElementById("l2-badge").className = v.l2_ml_pred === "HUMAN" ? "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30" : "font-bold text-indigo-700 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200";
 
     document.getElementById("l3-badge").textContent = v.l3_is_anomaly ? "OUTLIER" : `Normal (${v.l3_anomaly_score > 0 ? '+' : ''}${v.l3_anomaly_score})`;
-    document.getElementById("l3-badge").className = v.l3_is_anomaly ? "font-bold text-rose-700 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200" : "font-bold text-slate-700 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200";
+    document.getElementById("l3-badge").className = v.l3_is_anomaly ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-slate-300 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10";
 
     document.getElementById("l4-badge").textContent = v.l4_is_replay ? `REPLAY (${(v.l4_replay_similarity * 100).toFixed(0)}%)` : "No Replay";
-    document.getElementById("l4-badge").className = v.l4_is_replay ? "font-bold text-rose-700 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200" : "font-bold text-emerald-700 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200";
+    document.getElementById("l4-badge").className = v.l4_is_replay ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30";
 
     document.getElementById("l5-badge").textContent = v.l5_context_valid ? "Valid ✓" : "Violation ⚠️";
-    document.getElementById("l5-badge").className = v.l5_context_valid ? "font-bold text-emerald-700 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200" : "font-bold text-rose-700 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200";
+    document.getElementById("l5-badge").className = v.l5_context_valid ? "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30" : "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30";
 
     // Explainability
     document.getElementById("explorer-explanation-text").textContent = v.human_explanation;
     const sigList = document.getElementById("explorer-signals-list");
     if (sigList) {
-      const pos = (v.contributing_signals || []).map(s => `<div class="text-rose-700 font-semibold">+ ${escapeHTML(s)}</div>`).join("");
-      const neg = (v.counter_signals || []).map(s => `<div class="text-emerald-700 font-semibold">- ${escapeHTML(s)}</div>`).join("");
+      const pos = (v.contributing_signals || []).map(s => `<div class="text-rose-400 font-semibold">+ ${escapeHTML(s)}</div>`).join("");
+      const neg = (v.counter_signals || []).map(s => `<div class="text-emerald-300 font-semibold">- ${escapeHTML(s)}</div>`).join("");
       sigList.innerHTML = pos + neg || '<div class="text-slate-500">No strong anomalies flagged.</div>';
     }
 
@@ -1538,7 +1547,7 @@ async function handleSeedDemo() {
     
     // Quick notification banner/toast
     const notice = document.createElement("div");
-    notice.className = "fixed bottom-5 right-5 bg-white border border-emerald-300 text-emerald-900 px-5 py-3.5 rounded-2xl shadow-xl z-50 flex items-center gap-3 animate-fade-in font-medium";
+    notice.className = "fixed bottom-5 right-5 bg-[#0d0e14]/95 backdrop-blur-xl border border-emerald-400/35 text-emerald-200 px-5 py-3.5 rounded-2xl shadow-xl z-50 flex items-center gap-3 animate-fade-in font-medium";
     notice.innerHTML = `<span class="text-emerald-600 font-bold text-lg">✓</span><span>Generated <strong>${data.count || 90}</strong> ground-truth sessions across all archetypes and tasks!</span>`;
     document.body.appendChild(notice);
     setTimeout(() => notice.remove(), 4000);
@@ -1620,10 +1629,10 @@ function renderExperimentData(data) {
       return `
         <div class="space-y-1.5">
           <div class="flex justify-between text-xs">
-            <span class="font-mono text-slate-700 font-semibold">${escapeHTML(f.feature)}</span>
+            <span class="font-mono text-slate-300 font-semibold">${escapeHTML(f.feature)}</span>
             <span class="text-indigo-600 font-mono font-bold">${pct}%</span>
           </div>
-          <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+          <div class="w-full h-2.5 bg-white/10 rounded-full overflow-hidden">
             <div class="h-full bg-gradient-to-r from-indigo-500 to-purple-600 rounded-full transition-all duration-500" style="width: ${barWidth}%"></div>
           </div>
         </div>
@@ -1719,19 +1728,19 @@ async function runAdversarialSimulation(attackType) {
     }`;
 
     document.getElementById("adv-l1").textContent = data.l1_result;
-    document.getElementById("adv-l1").className = data.l1_result.includes("TRIGGER") ? "font-bold text-rose-700 mt-1" : "font-bold text-slate-400 mt-1";
+    document.getElementById("adv-l1").className = data.l1_result.includes("TRIGGER") ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
 
     document.getElementById("adv-l2").textContent = data.l2_result;
-    document.getElementById("adv-l2").className = data.l2_result.includes("BOT") || data.l2_result.includes("TRADITIONAL_AUTOMATION") || data.l2_result.includes("AGENT") ? "font-bold text-rose-700 mt-1" : "font-bold text-slate-400 mt-1";
+    document.getElementById("adv-l2").className = data.l2_result.includes("BOT") || data.l2_result.includes("TRADITIONAL_AUTOMATION") || data.l2_result.includes("AGENT") ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
 
     document.getElementById("adv-l3").textContent = data.l3_result;
-    document.getElementById("adv-l3").className = data.l3_result.includes("OUTLIER") ? "font-bold text-rose-700 mt-1" : "font-bold text-slate-400 mt-1";
+    document.getElementById("adv-l3").className = data.l3_result.includes("OUTLIER") ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
 
     document.getElementById("adv-l4").textContent = data.l4_result;
-    document.getElementById("adv-l4").className = data.l4_result.includes("REPLAY") ? "font-bold text-rose-700 mt-1" : "font-bold text-slate-400 mt-1";
+    document.getElementById("adv-l4").className = data.l4_result.includes("REPLAY") ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
 
     document.getElementById("adv-l5").textContent = data.l5_result;
-    document.getElementById("adv-l5").className = data.l5_result.includes("VIOLATION") ? "font-bold text-rose-700 mt-1" : "font-bold text-slate-400 mt-1";
+    document.getElementById("adv-l5").className = data.l5_result.includes("VIOLATION") ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
 
     document.getElementById("adv-explanation").textContent = data.explanation;
   } catch (err) {
@@ -1828,7 +1837,7 @@ async function loadExplorerFeedbackState(sessionId, predictedLabel) {
           ? `✓ Confirmed as ${data.feedback.analyst_label}`
           : `✓ Corrected to ${data.feedback.analyst_label}`;
         statusEl.className = data.feedback.is_correct
-          ? "text-[10px] font-bold text-emerald-700 px-2"
+          ? "text-[10px] font-bold text-emerald-300 px-2"
           : "text-[10px] font-bold text-indigo-700 px-2";
         statusEl.classList.remove("hidden");
       }

@@ -1,1075 +1,1663 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SentinelTrace — Behavioral Intelligence Platform</title>
+  <title>SentinelTrace — Behavioral Intelligence &amp; Security Operations</title>
   
-  <!-- CSS & Fonts -->
+  <!-- CSS, Fonts & Icons -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/dashboard.css">
 </head>
-<body class="min-h-screen flex flex-col bg-slate-50 text-slate-900 antialiased selection:bg-indigo-500 selection:text-white">
+<body class="min-h-screen flex bg-[#101827] text-slate-100 antialiased selection:bg-blue-500 selection:text-white relative">
 
-  <!-- Top App Header (Stripe / Linear Glassmorphism) -->
-  <header class="header-glass sticky top-0 z-50">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      
-      <!-- Brand & Status -->
-      <div class="flex items-center gap-3 min-w-0">
-        <div class="flex items-center gap-3 shrink-0">
-          <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-700 to-purple-800 flex items-center justify-center text-white font-extrabold text-sm shadow-md shadow-indigo-500/20">
-            WS
+  <!-- Subtle Interactive Neural Constellation Background -->
+  <canvas id="soc-constellation-canvas" class="fixed inset-0 w-full h-full pointer-events-none z-0 opacity-45" aria-hidden="true"></canvas>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="sidebar-backdrop" onclick="toggleMobileSidebar(false)" class="fixed inset-0 bg-black/60 z-40 hidden lg:hidden"></div>
+
+  <!-- =================================================================== -->
+  <!-- LEFT SIDEBAR NAVIGATION -->
+  <!-- =================================================================== -->
+  <aside id="soc-sidebar" class="soc-sidebar fixed lg:sticky top-0 left-0 z-50 h-screen w-60 shrink-0 flex flex-col justify-between -translate-x-full lg:translate-x-0 transition-transform duration-200">
+    <div class="p-4 space-y-6 overflow-y-auto">
+      <!-- Brand -->
+      <div class="flex items-center justify-between px-1">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400">
+            <i data-lucide="shield-check" class="w-4 h-4"></i>
           </div>
           <div>
-            <div class="flex items-center gap-2">
-              <span class="text-base font-extrabold text-slate-900 tracking-tight">WebSense</span>
-              <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold">v1.2.0</span>
-            </div>
-            <p class="text-[11px] text-slate-500 hidden xl:block font-medium">Behavioral Intelligence &amp; AI Agent Defense</p>
+            <div class="text-xs font-extrabold tracking-wider text-white uppercase">SentinelTrace</div>
+            <div class="text-[10px] text-slate-400 font-medium">Behavioral Intelligence</div>
           </div>
         </div>
-
-        <div class="h-5 w-px bg-slate-200 hidden xl:block"></div>
-
-        <!-- Live Status Pill -->
-        <div class="hidden xl:flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-xs shrink-0">
-          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          <span class="text-emerald-800 font-semibold text-[11px]">Engine Active</span>
-        </div>
+        <button type="button" onclick="toggleMobileSidebar(false)" class="lg:hidden text-slate-400 hover:text-white p-1">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
       </div>
 
-      <!-- Quick Actions & Links -->
-      <div class="flex items-center flex-wrap justify-end gap-2">
-        <!-- Global filters (compact paired control) -->
-        <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
-          <label class="flex items-center gap-1 pl-1.5">
-            <span class="text-slate-500 font-medium">Site</span>
-            <select id="global-site-select" class="bg-white border-0 rounded-lg px-2 py-1 text-xs text-slate-800 font-semibold focus:ring-1 focus:ring-indigo-500 max-w-[9.5rem]">
-              <option value="ALL">All Sites</option>
-              <option value="site_meridian_prod">Meridian Honey-Suite</option>
-            </select>
-          </label>
-          <span class="w-px h-4 bg-slate-300"></span>
-          <label class="flex items-center gap-1 pr-0.5">
-            <span class="text-slate-500 font-medium">Source</span>
-            <select id="global-source-select" class="bg-white border-0 rounded-lg px-2 py-1 text-xs text-slate-800 font-semibold focus:ring-1 focus:ring-indigo-500 max-w-[8.5rem]">
-              <option value="ALL">All Sources</option>
-              <option value="LIVE">Live SDK</option>
-              <option value="DEMO">Demo / Synthetic</option>
-              <option value="realtime_sdk">realtime_sdk</option>
-              <option value="chrome_extension">chrome_extension</option>
-              <option value="synthetic_demo">synthetic_demo</option>
-            </select>
-          </label>
-        </div>
-
-        <!-- Register Site / Install Snippet Shortcut -->
-        <button id="header-register-site-btn"
-                type="button"
-                onclick="openSitesTab()"
-                title="Register a website and copy its hosted sentinel.js embed snippet"
-                class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98] shrink-0">
-          <span aria-hidden="true">+</span>
-          <span>Register Site</span>
-        </button>
-
-        <!-- Offline Demo Seeding Button -->
-        <button id="seed-demo-btn" 
-                title="Seeds synthetic training sessions for offline evaluation (marked DEMO)"
-                class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98] shrink-0">
-          <span aria-hidden="true">⚡</span>
-          <span class="hidden sm:inline">Sample Data</span>
-        </button>
-
-        <!-- Honey Sites Dropdown / Links -->
-        <div class="relative group shrink-0">
-          <button class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold shadow-sm transition">
-            <span>Honey Sites</span>
-            <span class="text-[10px] text-slate-400">▼</span>
+      <!-- Navigation Groups -->
+      <nav class="space-y-5" aria-label="Main Navigation">
+        <!-- OVERVIEW -->
+        <div class="space-y-1">
+          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Overview</div>
+          <button class="sidebar-nav-item nav-tab active" data-target="tab-overview">
+            <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0"></i>
+            <span>Overview Dashboard</span>
           </button>
-          <div class="absolute right-0 mt-1 w-52 bg-white border border-slate-200 rounded-2xl shadow-xl py-1.5 hidden group-hover:block z-50 animate-fade-in">
-            <a href="/visitor/shop" target="_blank" class="flex items-center gap-2 px-4 py-2.5 text-xs text-slate-700 hover:bg-slate-50 hover:text-indigo-600 font-medium">
-              <span>🛍️</span><span>E-Commerce Shop (20 Items)</span>
-            </a>
-            <a href="/visitor/travel" target="_blank" class="flex items-center gap-2 px-4 py-2.5 text-xs text-slate-700 hover:bg-slate-50 hover:text-indigo-600 font-medium">
-              <span>✈️</span><span>Travel Booking</span>
-            </a>
-            <a href="/visitor/forum" target="_blank" class="flex items-center gap-2 px-4 py-2.5 text-xs text-slate-700 hover:bg-slate-50 hover:text-indigo-600 font-medium">
-              <span>💬</span><span>Community Forum</span>
-            </a>
-            <div class="border-t border-slate-100 my-1"></div>
-            <a href="/standalone_demo" target="_blank" class="flex items-center gap-2 px-4 py-2 text-xs text-indigo-600 font-semibold hover:bg-indigo-50">
-              <span>🚀</span><span>External Embed Demo</span>
-            </a>
-            <a href="/visitor" target="_blank" class="flex items-center gap-2 px-4 py-2 text-xs text-slate-500 hover:text-slate-800">
-              <span>🚪</span><span>Portal Home</span>
-            </a>
-          </div>
-        </div>
-
-        <a href="/docs" target="_blank" class="text-xs text-slate-500 hover:text-slate-800 font-mono font-medium hidden md:block px-2 py-1 rounded-lg hover:bg-slate-100 shrink-0">API Docs ↗</a>
-      </div>
-
-    </div>
-
-    <!-- Segmented Navigation Pills -->
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex space-x-2 border-t border-slate-100 overflow-x-auto py-2">
-      <button class="nav-tab-pill nav-tab active" data-target="tab-overview">
-        <span>📊</span><span>Overview</span>
-      </button>
-      <button class="nav-tab-pill nav-tab" data-target="tab-sessions">
-        <span>📋</span><span>Live Sessions</span>
-      </button>
-      <button class="nav-tab-pill nav-tab" data-target="tab-explorer">
-        <span>🔍</span><span>Session Explorer &amp; 2D Replay</span>
-      </button>
-      <button class="nav-tab-pill nav-tab" data-target="tab-experiments">
-        <span>🧪</span><span>Experiment Lab</span>
-      </button>
-      <button class="nav-tab-pill nav-tab" data-target="tab-adversarial">
-        <span>🛡️</span><span>Adversarial Simulator</span>
-      </button>
-      <button class="nav-tab-pill nav-tab" data-target="tab-health">
-        <span>⚙️</span><span>System Health</span>
-      </button>
-      <button class="nav-tab-pill nav-tab" data-target="tab-sites">
-        <span>🌐</span><span>Sites &amp; Embed</span>
-      </button>
-    </div>
-  </header>
-
-  <!-- Main Container -->
-  <main class="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full space-y-6">
-
-    <!-- ================================================================= -->
-    <!-- TAB 1: OVERVIEW -->
-    <!-- ================================================================= -->
-    <section id="tab-overview" class="tab-content space-y-6">
-      
-      <!-- Metric Cards Grid -->
-      <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        
-        <div class="saas-card metric-card-top p-5">
-          <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Analyzed</div>
-          <div class="text-3xl font-extrabold text-slate-900 mt-1 font-mono tracking-tight" id="stat-total">0</div>
-          <div class="text-[11px] text-slate-500 mt-2 flex items-center gap-1.5 font-medium">
-            <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
-            <span>Real-time session stream</span>
-          </div>
-        </div>
-
-        <div class="saas-card metric-card-top metric-card-human p-5">
-          <div class="text-xs font-bold text-emerald-700 flex items-center justify-between">
-            <span>Human Visitors</span>
-            <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">ORGANIC</span>
-          </div>
-          <div class="text-3xl font-extrabold text-emerald-600 mt-1 font-mono tracking-tight" id="stat-human">0 (0%)</div>
-          <div class="text-[11px] text-slate-500 mt-2 flex items-center gap-1.5 font-medium">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            <span>Normal motor dynamics</span>
-          </div>
-        </div>
-
-        <div class="saas-card metric-card-top metric-card-bot p-5">
-          <div class="text-xs font-bold text-rose-700 flex items-center justify-between">
-            <span>Traditional Automation</span>
-            <span class="text-[10px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold">SCRIPTED</span>
-          </div>
-          <div class="text-3xl font-extrabold text-rose-600 mt-1 font-mono tracking-tight" id="stat-bot">0 (0%)</div>
-          <div class="text-[11px] text-slate-500 mt-2 flex items-center gap-1.5 font-medium">
-            <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-            <span>Deterministic zero-jitter</span>
-          </div>
-        </div>
-
-        <div class="saas-card metric-card-top metric-card-agent p-5">
-          <div class="text-xs font-bold text-amber-700 flex items-center justify-between">
-            <span>Agentic AI</span>
-            <span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-bold">AGENTIC</span>
-          </div>
-          <div class="text-3xl font-extrabold text-amber-600 mt-1 font-mono tracking-tight" id="stat-agent">0 (0%)</div>
-          <div class="text-[11px] text-slate-500 mt-2 flex items-center gap-1.5 font-medium">
-            <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-            <span>Planning-pause cadence</span>
-          </div>
-        </div>
-
-        <div class="saas-card metric-card-top p-5 col-span-2 lg:col-span-1">
-          <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">Mean Confidence</div>
-          <div class="text-3xl font-extrabold text-indigo-600 mt-1 font-mono tracking-tight" id="stat-conf">--%</div>
-          <div class="text-[11px] text-slate-500 mt-2 font-medium" id="stat-risk">Avg Risk: -- / 100</div>
-          <div class="text-[11px] text-emerald-700 mt-1 font-semibold font-mono" id="stat-live-accuracy">Verified Accuracy: -- (0)</div>
-        </div>
-
-      </div>
-
-      <!-- Charts Row -->
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <!-- Detection Timeline Chart -->
-        <div class="lg:col-span-2 saas-card p-6">
-          <div class="flex items-center justify-between mb-4">
-            <div>
-              <h3 class="text-sm font-bold text-slate-900">Actor Classification Trend</h3>
-              <p class="text-xs text-slate-500">Volume distribution: Human vs Traditional Automation vs Agentic AI</p>
-            </div>
-            <span class="text-xs font-mono font-semibold px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg border border-slate-200">Live Window</span>
-          </div>
-          <div class="h-64">
-            <canvas id="chart-timeline"></canvas>
-          </div>
-        </div>
-
-        <!-- Class Distribution Doughnut Chart -->
-        <div class="saas-card p-6 flex flex-col">
-          <div class="mb-4">
-            <h3 class="text-sm font-bold text-slate-900">Traffic Composition</h3>
-            <p class="text-xs text-slate-500">Proportions across current dataset</p>
-          </div>
-          <div class="h-52 my-auto">
-            <canvas id="chart-distribution"></canvas>
-          </div>
-          <div class="mt-4 pt-4 border-t border-slate-100 grid grid-cols-3 gap-2 text-center text-xs">
-            <div><span class="text-emerald-700 font-bold" id="dist-human-val">0%</span><br><span class="text-slate-500 text-[10px]">Human</span></div>
-            <div><span class="text-rose-700 font-bold" id="dist-bot-val">0%</span><br><span class="text-slate-500 text-[10px]">Automation</span></div>
-            <div><span class="text-amber-700 font-bold" id="dist-agent-val">0%</span><br><span class="text-slate-500 text-[10px]">Agentic AI</span></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Live Recent Sessions Preview Table -->
-      <div class="saas-card p-6 space-y-4">
-        <div class="flex items-center justify-between">
-          <div>
-            <h3 class="text-sm font-bold text-slate-900">Recent Ingested Sessions</h3>
-            <p class="text-xs text-slate-500">Real-time incoming telemetry evaluated by the 5-Layer detection engine</p>
-          </div>
-          <button onclick="document.querySelector('[data-target=\'tab-sessions\']').click()" class="text-xs text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-1">
-            <span>View All Sessions</span><span>→</span>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-sessions">
+            <i data-lucide="activity" class="w-4 h-4 shrink-0"></i>
+            <span>Live Monitor</span>
+          </button>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-explorer">
+            <i data-lucide="search" class="w-4 h-4 shrink-0"></i>
+            <span>Session Explorer</span>
           </button>
         </div>
 
-        <div class="overflow-x-auto rounded-xl border border-slate-200">
-          <table class="w-full text-left text-xs saas-table">
-            <thead class="bg-slate-50 text-slate-600 font-mono uppercase text-[10px] border-b border-slate-200">
-              <tr>
-                <th class="py-3 px-3.5">Session ID</th>
-                <th class="py-3 px-3.5">Tab / Page</th>
-                <th class="py-3 px-3.5">Ingested At</th>
-                <th class="py-3 px-3.5">Task</th>
-                <th class="py-3 px-3.5">Verdict</th>
-                <th class="py-3 px-3.5">Verify</th>
-                <th class="py-3 px-3.5">Confidence</th>
-                <th class="py-3 px-3.5">Risk Score</th>
-                <th class="py-3 px-3.5">WebDriver</th>
-                <th class="py-3 px-3.5">Signals / Explanation</th>
-                <th class="py-3 px-3.5 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody id="overview-recent-tbody" class="divide-y divide-slate-100 font-normal text-slate-700">
-              <tr><td colspan="11" class="py-8 text-center text-slate-400">Loading incoming telemetry...</td></tr>
-            </tbody>
-          </table>
+        <!-- DETECTION -->
+        <div class="space-y-1">
+          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Detection</div>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-explorer" data-focus="layers">
+            <i data-lucide="layers" class="w-4 h-4 shrink-0"></i>
+            <span>Detection Analysis</span>
+          </button>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-explorer" data-focus="replay">
+            <i data-lucide="play-circle" class="w-4 h-4 shrink-0"></i>
+            <span>Replay &amp; Forensics</span>
+          </button>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-adversarial">
+            <i data-lucide="swords" class="w-4 h-4 shrink-0"></i>
+            <span>Attack Simulator</span>
+          </button>
         </div>
+
+        <!-- INTELLIGENCE -->
+        <div class="space-y-1">
+          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Intelligence</div>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-experiments">
+            <i data-lucide="flask-conical" class="w-4 h-4 shrink-0"></i>
+            <span>Benchmark Lab</span>
+          </button>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-experiments" data-focus="model">
+            <i data-lucide="bar-chart-3" class="w-4 h-4 shrink-0"></i>
+            <span>Model Performance</span>
+          </button>
+        </div>
+
+        <!-- ADMINISTRATION -->
+        <div class="space-y-1">
+          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Administration</div>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-sites">
+            <i data-lucide="globe" class="w-4 h-4 shrink-0"></i>
+            <span>Sites &amp; SDK</span>
+          </button>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-health">
+            <i data-lucide="server" class="w-4 h-4 shrink-0"></i>
+            <span>System Health</span>
+          </button>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-settings">
+            <i data-lucide="sliders-horizontal" class="w-4 h-4 shrink-0"></i>
+            <span>Detection Settings</span>
+          </button>
+        </div>
+      </nav>
+    </div>
+
+    <!-- Sidebar Footer Status -->
+    <div class="p-4 border-t border-slate-800/80 space-y-2.5">
+      <div class="flex items-center justify-between text-[11px]">
+        <span class="flex items-center gap-1.5 text-emerald-400 font-medium">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span>Engine Active</span>
+        </span>
+        <span class="font-mono text-[10px] text-slate-500">v1.2.0</span>
       </div>
-
-    </section>
-
-
-    <!-- ================================================================= -->
-    <!-- TAB 2: LIVE SESSIONS TABLE -->
-    <!-- ================================================================= -->
-    <section id="tab-sessions" class="tab-content space-y-4 hidden">
-      <div class="saas-card p-6 space-y-4">
-        
-        <!-- Controls & Filters -->
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 class="text-base font-bold text-slate-900">Live Session Telemetry Log</h2>
-            <p class="text-xs text-slate-500">Search, filter, and inspect detailed behavioral fingerprints.</p>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-3">
-            <!-- Site filter (synced with header) -->
-            <select id="session-filter-site" class="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none shadow-sm" title="Filter by Site">
-              <option value="ALL">All Sites</option>
-            </select>
-
-            <!-- Source filter (synced with header) -->
-            <select id="session-filter-source" class="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none shadow-sm" title="Filter by Source">
-              <option value="ALL">All Sources</option>
-              <option value="LIVE">Live SDK</option>
-              <option value="DEMO">Demo / Synthetic</option>
-              <option value="realtime_sdk">realtime_sdk</option>
-              <option value="chrome_extension">chrome_extension</option>
-              <option value="synthetic_demo">synthetic_demo</option>
-            </select>
-
-            <!-- Classification filter -->
-            <select id="session-filter-class" class="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none shadow-sm">
-              <option value="ALL">All Classifications</option>
-              <option value="HUMAN">Human Only</option>
-              <option value="TRADITIONAL_AUTOMATION">Traditional Automation Only</option>
-              <option value="AGENTIC_AI">Agentic AI Only</option>
-              <option value="UNCERTAIN">Uncertain Only</option>
-            </select>
-
-            <!-- Search input -->
-            <input type="text" id="session-search-input" placeholder="Search Session ID / Tab / Page / Task..." 
-                   class="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 placeholder-slate-400 w-56 focus:ring-2 focus:ring-indigo-500 focus:outline-none shadow-sm">
-
-            <button id="refresh-sessions-btn" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-xs font-semibold text-slate-700 transition shadow-sm">
-              ↻ Refresh
-            </button>
-          </div>
-        </div>
-
-        <!-- Sessions Table -->
-        <div class="overflow-x-auto rounded-xl border border-slate-200">
-          <table class="w-full text-left text-xs saas-table">
-            <thead class="bg-slate-50 text-slate-600 font-mono uppercase text-[10px] border-b border-slate-200">
-              <tr>
-                <th class="py-3 px-3.5">Session ID</th>
-                <th class="py-3 px-3.5">Tab / Page</th>
-                <th class="py-3 px-3.5">Ingested At</th>
-                <th class="py-3 px-3.5">Site / Source</th>
-                <th class="py-3 px-3.5">Task</th>
-                <th class="py-3 px-3.5">Duration</th>
-                <th class="py-3 px-3.5">Ground Truth</th>
-                <th class="py-3 px-3.5">Final Verdict</th>
-                <th class="py-3 px-3.5">Verify</th>
-                <th class="py-3 px-3.5">Confidence</th>
-                <th class="py-3 px-3.5">Risk</th>
-                <th class="py-3 px-3.5">Explainability Snippet</th>
-                <th class="py-3 px-3.5 text-right">Inspect</th>
-              </tr>
-            </thead>
-            <tbody id="sessions-table-tbody" class="divide-y divide-slate-100 text-slate-700">
-              <tr><td colspan="12" class="py-8 text-center text-slate-400">No session telemetry found.</td></tr>
-            </tbody>
-          </table>
-        </div>
-
+      <div class="flex items-center justify-between text-[11px] text-slate-400">
+        <a href="/docs" target="_blank" class="hover:text-white transition flex items-center gap-1 font-mono">
+          <span>API Docs</span>
+          <i data-lucide="external-link" class="w-3 h-3"></i>
+        </a>
+        <a href="/visitor" target="_blank" class="hover:text-white transition font-mono">Portal ↗</a>
       </div>
-    </section>
+    </div>
+  </aside>
 
+  <!-- =================================================================== -->
+  <!-- MAIN CONTENT SHELL -->
+  <!-- =================================================================== -->
+  <div class="flex-1 min-w-0 flex flex-col">
 
-    <!-- ================================================================= -->
-    <!-- TAB 3: SESSION EXPLORER & 2D TRAJECTORY VISUALIZER -->
-    <!-- ================================================================= -->
-    <section id="tab-explorer" class="tab-content space-y-6 hidden">
-      
-      <!-- Session Selector Banner -->
-      <div class="saas-card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div class="min-w-0 space-y-1.5">
-          <div class="flex items-center gap-2 flex-wrap">
-            <button id="explorer-back-btn" type="button"
-                    title="Go back to previous view"
-                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 text-[11px] font-semibold transition shadow-sm">
-              <span aria-hidden="true">←</span><span>Back</span>
-            </button>
-            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Inspecting Session</span>
-            <span id="explorer-verdict-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold badge-uncertain">—</span>
+    <!-- Top Utility Bar -->
+    <header class="soc-topbar sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+        <!-- Left: Mobile Menu + Global Search -->
+        <div class="flex items-center gap-3 flex-1 min-w-0">
+          <button type="button" onclick="toggleMobileSidebar(true)" class="lg:hidden p-1.5 rounded-lg bg-[#1A2536] border border-slate-700/60 text-slate-300 hover:text-white">
+            <i data-lucide="menu" class="w-4 h-4"></i>
+          </button>
+
+          <div class="relative max-w-xs w-full hidden sm:block">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input id="topbar-session-search" type="text" placeholder="Search sessions (ses_...)" class="w-full bg-[#111a2b] border border-slate-700/50 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
           </div>
-          <div class="flex items-center gap-3 flex-wrap min-w-0">
-            <span id="explorer-session-id" class="font-mono text-sm font-bold text-indigo-600 truncate max-w-full">No session selected</span>
-            <span id="explorer-session-time" class="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-500 whitespace-nowrap hidden" title="Session activity timestamp (IST)">
-              <span class="text-slate-400" aria-hidden="true">◷</span>
-              <span id="explorer-session-time-value">—</span>
+        </div>
+
+        <!-- Right: Blister-Pack Site/Source Filters + Particle Switch + Real Glass Light Toggle + Actions -->
+        <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+          <!-- Blister Pack Dropdown Filter (tugmviq-blister-pack-dropdown-filter) -->
+          <div class="hidden md:flex blister-pack-tray text-xs">
+            <label class="blister-cell">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Site</span>
+              <select id="global-site-select" class="bg-transparent border-0 text-xs text-slate-100 font-medium focus:outline-none max-w-[9.5rem] cursor-pointer">
+                <option value="ALL">All Sites</option>
+                <option value="site_meridian_prod">Meridian Honey-Suite</option>
+              </select>
+            </label>
+            <label class="blister-cell">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Source</span>
+              <select id="global-source-select" class="bg-transparent border-0 text-xs text-slate-100 font-medium focus:outline-none max-w-[8rem] cursor-pointer">
+                <option value="ALL">All Sources</option>
+                <option value="LIVE">Live SDK</option>
+                <option value="DEMO">Demo / Synthetic</option>
+                <option value="realtime_sdk">realtime_sdk</option>
+                <option value="chrome_extension">chrome_extension</option>
+                <option value="synthetic_demo">synthetic_demo</option>
+              </select>
+            </label>
+          </div>
+
+          <button id="header-register-site-btn" type="button" onclick="openSitesTab()" class="moving-border-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-xs font-semibold transition">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+            <span>Register Site</span>
+          </button>
+
+          <button id="seed-demo-btn" type="button" title="Seeds synthetic sessions for evaluation" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-slate-200 text-xs font-medium transition">
+            <i data-lucide="database" class="w-3.5 h-3.5 text-blue-400"></i>
+            <span class="hidden sm:inline">Sample Data</span>
+          </button>
+
+          <!-- Particle Toggle Switch (22ons3q-80-000-particle-toggle-switch) -->
+          <button id="particle-fx-toggle" type="button" aria-pressed="true" title="Toggle High-Density Particle Mesh" class="particle-switch hidden sm:inline-flex">
+            <canvas id="particle-switch-canvas" class="particle-switch-canvas"></canvas>
+            <span class="particle-switch-knob"></span>
+            <span class="relative z-10 text-[10px] font-mono font-semibold text-slate-200 tracking-wide">Mesh</span>
+          </button>
+
+          <!-- Real Glass Light Toggle (no7x268-real-glass-light-toggle) -->
+          <button id="theme-toggle-btn" type="button" onclick="toggleThemeMode()" title="Toggle Light / Dark Mode" class="real-glass-switch" aria-label="Toggle Light or Dark Mode">
+            <span class="real-glass-well">
+              <i id="theme-icon-moon" data-lucide="moon" class="w-3 h-3 text-blue-300 z-0"></i>
+              <i id="theme-icon-sun" data-lucide="sun" class="w-3 h-3 text-amber-400 z-0"></i>
+              <span class="real-glass-orb"></span>
             </span>
+          </button>
+
+          <!-- Command Palette Trigger -->
+          <button id="open-cmd-palette-btn" type="button" onclick="openCommandPalette()" title="Quick Command Palette (Ctrl+K)" class="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-[11px] font-mono text-slate-300 transition">
+            <span>⌘K</span>
+          </button>
+
+          <!-- Honey Sites Dropdown -->
+          <div class="relative group">
+            <button type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-slate-300 text-xs font-medium transition">
+              <span class="hidden sm:inline">Demo Sites</span>
+              <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400"></i>
+            </button>
+            <div class="absolute right-0 mt-1 w-52 bg-[#1A2536] border border-slate-700/70 rounded-xl shadow-2xl py-1.5 hidden group-hover:block z-50">
+              <a href="/visitor/shop" target="_blank" class="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300 hover:bg-white/5 hover:text-white">E-Commerce Shop</a>
+              <a href="/visitor/travel" target="_blank" class="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300 hover:bg-white/5 hover:text-white">Travel Booking</a>
+              <a href="/visitor/forum" target="_blank" class="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300 hover:bg-white/5 hover:text-white">Community Forum</a>
+              <div class="border-t border-slate-700/60 my-1"></div>
+              <a href="/standalone_demo" target="_blank" class="flex items-center gap-2 px-3.5 py-2 text-xs text-blue-400 hover:bg-blue-500/10 font-medium">External Embed Demo</a>
+            </div>
           </div>
         </div>
-        <div class="flex items-center gap-2 w-full lg:w-auto shrink-0 flex-wrap">
-          <div id="explorer-feedback-bar" class="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 text-[10px]">
-            <div id="explorer-fb-prompt" class="flex items-center gap-1">
-              <span class="text-slate-600 font-semibold px-1.5">Verify:</span>
-              <button type="button" onclick="confirmExplorerVerdict()" class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 font-bold border border-slate-200">✓ Correct</button>
-              <button type="button" onclick="openExplorerCorrectionPicker()" class="px-2 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-700 font-bold border border-slate-200">✗ Wrong</button>
-            </div>
-            <div id="explorer-fb-picker" class="hidden flex items-center gap-1">
-              <span class="text-slate-600 font-semibold px-1">True class:</span>
-              <button type="button" data-fb-cls="HUMAN" onclick="submitExplorerFeedback('HUMAN', false)" class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 font-bold border border-slate-200">Human</button>
-              <button type="button" data-fb-cls="TRADITIONAL_AUTOMATION" onclick="submitExplorerFeedback('TRADITIONAL_AUTOMATION', false)" class="px-2 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-700 font-bold border border-slate-200">Bot</button>
-              <button type="button" data-fb-cls="AGENTIC_AI" onclick="submitExplorerFeedback('AGENTIC_AI', false)" class="px-2 py-1 rounded-lg bg-white hover:bg-amber-50 text-amber-700 font-bold border border-slate-200">AI Agent</button>
-            </div>
-            <span id="explorer-fb-status" class="text-[10px] font-bold text-emerald-700 px-2 hidden"></span>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+      <!-- =============================================================== -->
+      <!-- TAB 1: OVERVIEW DASHBOARD -->
+      <!-- =============================================================== -->
+      <section id="tab-overview" class="tab-content space-y-6">
+
+        <!-- Page Header & Time Range Controls -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl font-bold text-white tracking-tight">Overview Dashboard</h1>
+            <p class="text-xs text-slate-400 mt-0.5">Real-time behavioral traffic classification, risk posture, and active threats.</p>
           </div>
-          <label for="explorer-session-select" class="text-[10px] font-bold text-slate-400 uppercase tracking-wider whitespace-nowrap hidden sm:block">Switch</label>
-          <select id="explorer-session-select" class="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 w-full lg:w-80 focus:ring-2 focus:ring-indigo-500 focus:outline-none shadow-sm font-medium">
-            <option value="">Choose session to explore...</option>
-          </select>
+          <div class="flex items-center gap-2 flex-wrap">
+            <!-- Live Cursor Sensor Pill -->
+            <div class="hidden xl:inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#1A2536] border border-slate-700/50 text-[11px] font-mono">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span class="text-slate-400">Cursor:</span>
+              <span id="hud-velocity" class="text-blue-400 font-semibold">0 px/s</span>
+              <span id="hud-cadence-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold">HUMAN</span>
+            </div>
+            <div class="inline-flex items-center bg-[#1A2536] border border-slate-700/50 rounded-lg p-0.5 text-xs" id="overview-timerange-pills">
+              <button type="button" class="filter-pill" data-range="15m">15m</button>
+              <button type="button" class="filter-pill" data-range="1h">1h</button>
+              <button type="button" class="filter-pill active" data-range="24h">24h</button>
+              <button type="button" class="filter-pill" data-range="7d">7d</button>
+              <button type="button" class="filter-pill" data-range="all">All</button>
+            </div>
+            <button type="button" onclick="refreshAll()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/50 text-xs text-slate-200 font-medium transition">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-slate-400"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
         </div>
-      </div>
 
-      <!-- Tab / Page Client Context -->
-      <div id="explorer-client-context" class="saas-card p-4 hidden">
-        <h4 class="text-xs font-bold text-slate-700 mb-2">Tab &amp; Page Context</h4>
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px] font-mono" id="explorer-client-context-grid">
-          <div><span class="text-slate-500">tab_id:</span> <span class="text-slate-800 font-semibold" id="ctx-tab-id">—</span></div>
-          <div><span class="text-slate-500">page:</span> <span class="text-slate-800 font-semibold" id="ctx-page-title">—</span></div>
-          <div><span class="text-slate-500">path:</span> <span class="text-slate-800 font-semibold" id="ctx-page-path">—</span></div>
-          <div><span class="text-slate-500">flush #:</span> <span class="text-slate-800 font-semibold" id="ctx-transmission-seq">—</span></div>
-          <div><span class="text-slate-500">visibility:</span> <span class="text-slate-800 font-semibold" id="ctx-visibility">—</span></div>
-          <div><span class="text-slate-500">referrer:</span> <span class="text-slate-800 font-semibold" id="ctx-referrer">—</span></div>
-          <div><span class="text-slate-500">sdk:</span> <span class="text-slate-800 font-semibold" id="ctx-sdk-version">—</span></div>
-          <div><span class="text-slate-500">visitor:</span> <span class="text-slate-800 font-semibold cursor-pointer hover:text-indigo-600" id="ctx-visitor-id" title="Click to filter sessions by this visitor">—</span></div>
+        <!-- 4 Focused KPI Cards with Sparklines & Tooltips -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <!-- KPI 1: Total Sessions -->
+          <div class="soc-card p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-slate-400">Total sessions analyzed</span>
+              <i data-lucide="activity" class="w-4 h-4 text-blue-400"></i>
+            </div>
+            <div class="flex items-end justify-between gap-2">
+              <div>
+                <div class="text-2xl font-bold text-white font-mono tracking-tight" id="stat-total">0</div>
+                <div class="text-[11px] text-emerald-400 mt-1 font-medium" id="stat-total-delta">Live stream active</div>
+              </div>
+              <svg class="w-20 h-8 text-blue-400/80" viewBox="0 0 80 32" fill="none">
+                <polyline points="2,24 14,20 26,22 38,14 50,16 64,8 78,6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+          </div>
+
+          <!-- KPI 2: AI Agents Detected -->
+          <div class="soc-card p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-slate-400 flex items-center gap-1">
+                <span>AI agents detected</span>
+                <span class="soc-tooltip">
+                  <i data-lucide="info" class="w-3 h-3 text-slate-500"></i>
+                  <span class="soc-tooltip-text">Autonomous LLM browsing agents exhibiting deliberation pauses, bursty sub-actions, or DOM teleportation.</span>
+                </span>
+              </span>
+              <i data-lucide="bot" class="w-4 h-4 text-amber-400"></i>
+            </div>
+            <div class="flex items-end justify-between gap-2">
+              <div>
+                <div class="text-2xl font-bold text-amber-400 font-mono tracking-tight" id="stat-agent">0 (0%)</div>
+                <div class="text-[11px] text-slate-400 mt-1">Planning-pause cadence</div>
+              </div>
+              <svg class="w-20 h-8 text-amber-400/80" viewBox="0 0 80 32" fill="none">
+                <polyline points="2,26 16,22 28,25 42,18 54,12 66,15 78,9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+          </div>
+
+          <!-- KPI 3: High-Risk / Scripted Automation -->
+          <div class="soc-card p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-slate-400 flex items-center gap-1">
+                <span>High-risk &amp; bots</span>
+                <span class="soc-tooltip">
+                  <i data-lucide="info" class="w-3 h-3 text-slate-500"></i>
+                  <span class="soc-tooltip-text">Sessions flagged for deterministic zero-jitter automation or high composite risk score (&ge;70).</span>
+                </span>
+              </span>
+              <i data-lucide="shield-alert" class="w-4 h-4 text-red-400"></i>
+            </div>
+            <div class="flex items-end justify-between gap-2">
+              <div>
+                <div class="text-2xl font-bold text-red-400 font-mono tracking-tight" id="stat-bot">0 (0%)</div>
+                <div class="text-[11px] text-slate-400 mt-1">Needs investigation</div>
+              </div>
+              <svg class="w-20 h-8 text-red-400/80" viewBox="0 0 80 32" fill="none">
+                <polyline points="2,20 15,24 28,15 40,19 54,11 66,14 78,10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+          </div>
+
+          <!-- KPI 4: Detection Confidence -->
+          <div class="soc-card p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-slate-400 flex items-center gap-1">
+                <span>Detection confidence</span>
+                <span class="soc-tooltip">
+                  <i data-lucide="info" class="w-3 h-3 text-slate-500"></i>
+                  <span class="soc-tooltip-text">Mean ensemble confidence across all 5 detection layers, paired with analyst-verified accuracy.</span>
+                </span>
+              </span>
+              <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
+            </div>
+            <div class="flex items-end justify-between gap-2">
+              <div>
+                <div class="text-2xl font-bold text-white font-mono tracking-tight" id="stat-conf">--%</div>
+                <div class="text-[11px] text-slate-400 mt-1" id="stat-risk">Avg Risk: -- / 100</div>
+                <div class="text-[10px] text-emerald-400 font-mono mt-0.5" id="stat-live-accuracy">Verified: -- (0)</div>
+              </div>
+              <svg class="w-20 h-8 text-emerald-400/80" viewBox="0 0 80 32" fill="none">
+                <polyline points="2,22 14,18 28,17 42,14 56,11 68,10 78,7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <!-- Visualizer & Metrics Row -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        <!-- 2D Trajectory Visualizer (Canvas) -->
-        <div class="lg:col-span-7 saas-card p-6 space-y-4">
+        <!-- 70% / 30% Traffic Intelligence Row -->
+        <div class="space-y-3">
+          <!-- Quick Filters above Graph -->
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div class="inline-flex items-center gap-1 bg-[#1A2536] border border-slate-700/50 rounded-lg p-1" id="overview-traffic-filters">
+              <button type="button" class="filter-pill active" data-traffic-filter="ALL">All Traffic</button>
+              <button type="button" class="filter-pill" data-traffic-filter="HUMAN">Human</button>
+              <button type="button" class="filter-pill" data-traffic-filter="TRADITIONAL_AUTOMATION">Bots</button>
+              <button type="button" class="filter-pill" data-traffic-filter="AGENTIC_AI">AI Agents</button>
+              <button type="button" class="filter-pill" data-traffic-filter="HIGH_RISK">High Risk</button>
+            </div>
+            <div class="text-xs text-slate-400 font-mono">
+              Human: <span id="stat-human" class="text-emerald-400 font-semibold">0 (0%)</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-10 gap-6">
+            <!-- Left 70%: Traffic Classification Over Time (3qc4izd Analytics Viz) -->
+            <div class="lg:col-span-7 soc-card p-6 space-y-4">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <h2 class="text-sm font-semibold text-white">Traffic classification over time</h2>
+                  <p class="text-xs text-slate-400">Stacked volume: Human vs Scripted automation vs AI agents</p>
+                </div>
+                <div class="flex items-center gap-2 text-[11px] font-mono">
+                  <span class="px-2.5 py-1 rounded-md bg-[#111a2b] text-blue-400 border border-slate-700/50">Peak: <strong id="trend-peak-val">—</strong></span>
+                  <span class="px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">Live Window</span>
+                </div>
+              </div>
+              <div class="h-64 analytics-chart-well p-3">
+                <canvas id="chart-timeline"></canvas>
+              </div>
+            </div>
+
+            <!-- Right 30%: Traffic Breakdown (Donut + Center Total + Proportional Bar) -->
+            <div class="lg:col-span-3 soc-card p-6 flex flex-col justify-between space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h2 class="text-sm font-semibold text-white">Traffic breakdown</h2>
+                  <p class="text-xs text-slate-400">Composition across dataset</p>
+                </div>
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-[#111a2b] text-slate-300 border border-slate-700/50">SHARE %</span>
+              </div>
+              <div class="relative h-44 my-1 flex items-center justify-center">
+                <canvas id="chart-distribution"></canvas>
+                <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <span class="text-[10px] font-mono uppercase text-slate-400">Total</span>
+                  <span id="donut-total-count" class="text-lg font-bold font-mono text-white">0</span>
+                </div>
+              </div>
+              <!-- Proportional Stacked Bar -->
+              <div class="w-full h-2 rounded-full bg-[#111a2b] overflow-hidden flex">
+                <div id="prop-bar-human" class="h-full bg-emerald-500 transition-all duration-300" style="width: 34%;"></div>
+                <div id="prop-bar-bot" class="h-full bg-red-500 transition-all duration-300" style="width: 33%;"></div>
+                <div id="prop-bar-agent" class="h-full bg-amber-500 transition-all duration-300" style="width: 33%;"></div>
+              </div>
+              <div class="pt-2 border-t border-slate-700/50 grid grid-cols-3 gap-2 text-center text-xs">
+                <div>
+                  <div class="text-emerald-400 font-bold font-mono" id="dist-human-val">0%</div>
+                  <div class="text-slate-400 text-[10px]">Human</div>
+                </div>
+                <div>
+                  <div class="text-red-400 font-bold font-mono" id="dist-bot-val">0%</div>
+                  <div class="text-slate-400 text-[10px]">Bots</div>
+                </div>
+                <div>
+                  <div class="text-amber-400 font-bold font-mono" id="dist-agent-val">0%</div>
+                  <div class="text-slate-400 text-[10px]">AI Agents</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Helpful Empty-State Banner (shown when total sessions == 0) -->
+        <div id="overview-empty-state" class="soc-card p-8 text-center space-y-4 hidden">
+          <div class="w-12 h-12 rounded-xl bg-blue-600/15 border border-blue-500/30 flex items-center justify-center text-blue-400 mx-auto">
+            <i data-lucide="radar" class="w-6 h-6"></i>
+          </div>
+          <div class="space-y-1 max-w-md mx-auto">
+            <h3 class="text-base font-semibold text-white">Waiting for behavioral telemetry</h3>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              Connect your website using the lightweight <code class="font-mono text-blue-400">sentinel.js</code> snippet or load synthetic evaluation sessions to explore detection pipelines.
+            </p>
+          </div>
+          <div class="flex items-center justify-center gap-3 flex-wrap">
+            <button type="button" onclick="openSitesTab()" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
+              Register Your First Site
+            </button>
+            <button type="button" onclick="document.getElementById('seed-demo-btn').click()" class="px-4 py-2 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition">
+              Load Demo Data
+            </button>
+          </div>
+        </div>
+
+        <!-- Compact Recent Threat & Session Activity Table -->
+        <div class="soc-card p-6 space-y-4">
           <div class="flex items-center justify-between">
             <div>
-              <h3 class="text-sm font-bold text-slate-900">2D Mouse Trajectory &amp; Kinematics Replay</h3>
-              <p class="text-xs text-slate-500">Color-mapped by velocity (Sky: Low, Emerald: Cruise, Rose: Spike)</p>
+              <h2 class="text-sm font-semibold text-white">Live Threat &amp; Session Activity</h2>
+              <p class="text-xs text-slate-400">Click any row to open full 5-layer session investigation.</p>
             </div>
-            <div class="flex items-center gap-2">
-              <button id="trajectory-play-btn" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-sm transition">▶ Play</button>
-              <button id="trajectory-reset-btn" class="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition">Reset</button>
-            </div>
-          </div>
-
-          <!-- Canvas Container -->
-          <div class="relative w-full aspect-video studio-canvas-container overflow-hidden">
-            <canvas id="trajectory-canvas" class="w-full h-full block"></canvas>
-            <div id="trajectory-overlay-stats" class="absolute bottom-3 left-3 px-3 py-1.5 bg-slate-900/90 backdrop-blur border border-slate-700/80 rounded-lg text-[11px] font-mono text-slate-200 shadow-lg">
-              Points: <span id="canvas-point-count">0</span> | Path: <span id="canvas-path-len">0px</span> | Straightness: <span id="canvas-straightness">1.00</span>
-            </div>
-          </div>
-
-          <!-- Keystroke Cadence Bar Chart -->
-          <div class="pt-2">
-            <h4 class="text-xs font-bold text-slate-700 mb-2">Inter-Keystroke Latency Profile (ms)</h4>
-            <div class="h-28">
-              <canvas id="chart-keystrokes"></canvas>
-            </div>
-          </div>
-        </div>
-
-        <!-- Defense-in-Depth 5-Layer Verdict & Explainability -->
-        <div class="lg:col-span-5 saas-card p-6 space-y-5">
-          <div>
-            <h3 class="text-sm font-bold text-slate-900">Defense-in-Depth Analysis</h3>
-            <p class="text-xs text-slate-500">Independent verdicts from all 5 detection layers</p>
-          </div>
-
-          <!-- Layer 1-5 Cards -->
-          <div class="space-y-2.5 text-xs font-mono">
-            <!-- Layer 1 -->
-            <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-              <div>
-                <span class="font-bold text-slate-700">Layer 1: Rule Engine</span>
-                <div class="text-[10px] text-slate-500 font-sans mt-0.5" id="l1-summary">Heuristic triggers &amp; penalties</div>
-              </div>
-              <span id="l1-badge" class="font-bold text-emerald-700 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200">Score: 0</span>
-            </div>
-
-            <!-- Layer 2 -->
-            <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-              <div>
-                <span class="font-bold text-slate-700">Layer 2: Behavioral ML</span>
-                <div class="text-[10px] text-slate-500 font-sans mt-0.5" id="l2-summary">Random Forest Kinematics</div>
-              </div>
-              <span id="l2-badge" class="font-bold text-indigo-700 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200">Pred: HUMAN</span>
-            </div>
-
-            <!-- Layer 3 -->
-            <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-              <div>
-                <span class="font-bold text-slate-700">Layer 3: Anomaly Isolation</span>
-                <div class="text-[10px] text-slate-500 font-sans mt-0.5" id="l3-summary">Mahalanobis baseline deviation</div>
-              </div>
-              <span id="l3-badge" class="font-bold text-slate-700 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200">Normal (+0.62)</span>
-            </div>
-
-            <!-- Layer 4 -->
-            <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-              <div>
-                <span class="font-bold text-slate-700">Layer 4: Replay (DTW)</span>
-                <div class="text-[10px] text-slate-500 font-sans mt-0.5" id="l4-summary">Trajectory duplication check</div>
-              </div>
-              <span id="l4-badge" class="font-bold text-emerald-700 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200">No Replay</span>
-            </div>
-
-            <!-- Layer 5 -->
-            <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-              <div>
-                <span class="font-bold text-slate-700">Layer 5: Context Integrity</span>
-                <div class="text-[10px] text-slate-500 font-sans mt-0.5" id="l5-summary">DOM workflow sequence logic</div>
-              </div>
-              <span id="l5-badge" class="font-bold text-emerald-700 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200">Valid ✓</span>
-            </div>
-          </div>
-
-          <!-- Explainability Box -->
-          <div class="p-4 bg-indigo-50/60 border border-indigo-100 rounded-2xl space-y-2">
-            <h4 class="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
-              <span>💡</span><span>Plain English Explainability</span>
-            </h4>
-            <p id="explorer-explanation-text" class="text-xs text-slate-700 leading-relaxed font-medium">
-              Select a session to see detailed model rationale and kinematic indicators.
-            </p>
-
-            <div class="pt-2 border-t border-indigo-100 text-[11px] space-y-1 font-mono text-indigo-950" id="explorer-signals-list">
-              <!-- Contributing signal bullets will render here -->
-            </div>
-          </div>
-
-          <!-- Numeric Features Grid -->
-          <div>
-            <h4 class="text-xs font-bold text-slate-700 mb-2">Kinematic Feature Values</h4>
-            <div class="grid grid-cols-2 gap-2 text-[11px] font-mono bg-slate-50 p-3.5 rounded-xl border border-slate-200" id="explorer-features-grid">
-              <div><span class="text-slate-500">mean_vel:</span> <span class="text-slate-800 font-semibold" id="f-mean-vel">-</span></div>
-              <div><span class="text-slate-500">straightness:</span> <span class="text-slate-800 font-semibold" id="f-straightness">-</span></div>
-              <div><span class="text-slate-500">micro_corr:</span> <span class="text-slate-800 font-semibold" id="f-micro-corr">-</span></div>
-              <div><span class="text-slate-500">key_cv:</span> <span class="text-slate-800 font-semibold" id="f-key-cv">-</span></div>
-            </div>
-          </div>
-
-        </div>
-
-      </div>
-    </section>
-
-
-    <!-- ================================================================= -->
-    <!-- TAB 4: EXPERIMENT LAB -->
-    <!-- ================================================================= -->
-    <section id="tab-experiments" class="tab-content space-y-6 hidden">
-      
-      <div class="saas-card p-6 space-y-6">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 class="text-base font-bold text-slate-900">FP-Agent Empirical Benchmark Suite</h2>
-            <p class="text-xs text-slate-500 mt-1">
-              Empirical evaluation demonstrating that <strong>Behavioral Fingerprints consistently outperform Browser Fingerprints alone</strong> against AI browsing agents.
-            </p>
-          </div>
-          <button id="run-benchmark-btn" 
-                  class="px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-xs font-bold rounded-xl shadow-md shadow-indigo-500/20 transition-all hover:scale-[1.02] active:scale-[0.98]">
-            ⚡ Run Full Benchmark
-          </button>
-        </div>
-
-        <!-- Experiment Comparisons Grid -->
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4" id="experiments-cards-container">
-          
-          <!-- Experiment A -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-3">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-slate-800">Exp A: Browser Only</span>
-              <span class="text-[10px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold">WEAK SIGNAL</span>
-            </div>
-            <p class="text-[11px] text-slate-500">UserAgent, Screen Dims, Webdriver flag only</p>
-            <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-200">
-              <div class="flex justify-between"><span class="text-slate-500">Accuracy:</span><span class="font-bold text-slate-900" id="exp-a-acc">62.5%</span></div>
-              <div class="flex justify-between"><span class="text-slate-500">Macro F1:</span><span class="font-bold text-slate-900" id="exp-a-f1">0.58</span></div>
-            </div>
-          </div>
-
-          <!-- Experiment B -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-3">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-slate-800">Exp B: Behavioral Only</span>
-              <span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-bold">STRONG</span>
-            </div>
-            <p class="text-[11px] text-slate-500">Mouse kinematics, typing CV, scroll cadence</p>
-            <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-200">
-              <div class="flex justify-between"><span class="text-slate-500">Accuracy:</span><span class="font-bold text-amber-700" id="exp-b-acc">91.8%</span></div>
-              <div class="flex justify-between"><span class="text-slate-500">Macro F1:</span><span class="font-bold text-amber-700" id="exp-b-f1">0.91</span></div>
-            </div>
-          </div>
-
-          <!-- Experiment C -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-3">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-slate-800">Exp C: Combined ML</span>
-              <span class="text-[10px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">VERY HIGH</span>
-            </div>
-            <p class="text-[11px] text-slate-500">Browser + Behavioral Kinematic features</p>
-            <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-200">
-              <div class="flex justify-between"><span class="text-slate-500">Accuracy:</span><span class="font-bold text-indigo-700" id="exp-c-acc">95.4%</span></div>
-              <div class="flex justify-between"><span class="text-slate-500">Macro F1:</span><span class="font-bold text-indigo-700" id="exp-c-f1">0.95</span></div>
-            </div>
-          </div>
-
-          <!-- Experiment D -->
-          <div class="bg-gradient-to-b from-indigo-50 to-white border-2 border-indigo-300 rounded-2xl p-5 space-y-3 shadow-sm">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-indigo-900">Exp D: Full 5-Layer</span>
-              <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">STATE OF ART</span>
-            </div>
-            <p class="text-[11px] text-indigo-950 font-medium">ML + Anomaly + DTW Replay + Context</p>
-            <div class="space-y-1 text-xs font-mono pt-2 border-t border-indigo-200">
-              <div class="flex justify-between"><span class="text-slate-600">Accuracy:</span><span class="font-bold text-emerald-700" id="exp-d-acc">98.2%</span></div>
-              <div class="flex justify-between"><span class="text-slate-600">Macro F1:</span><span class="font-bold text-emerald-700" id="exp-d-f1">0.98</span></div>
-            </div>
-          </div>
-
-        </div>
-
-        <!-- Confusion Matrix & Feature Importance -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
-          <!-- Confusion Matrix Card -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-6">
-            <h4 class="text-xs font-bold text-slate-900 mb-4 uppercase tracking-wider">Confusion Matrix (3-Class Multi-Classification)</h4>
-            <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-              <table class="w-full text-center text-xs font-mono">
-                <thead>
-                  <tr class="text-slate-500 text-[10px] bg-slate-50">
-                    <th class="p-3"></th>
-                    <th class="p-3">Pred Human</th>
-                    <th class="p-3">Pred Bot</th>
-                    <th class="p-3">Pred AI Agent</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100 text-slate-800" id="confusion-matrix-tbody">
-                  <tr>
-                    <td class="p-3 font-bold text-slate-600 text-left bg-slate-50/50">True Human</td>
-                    <td class="p-3 bg-emerald-50 text-emerald-700 font-bold" id="cm-hh">30</td>
-                    <td class="p-3" id="cm-hb">0</td>
-                    <td class="p-3" id="cm-ha">0</td>
-                  </tr>
-                  <tr>
-                    <td class="p-3 font-bold text-slate-600 text-left bg-slate-50/50">True Bot</td>
-                    <td class="p-3" id="cm-bh">0</td>
-                    <td class="p-3 bg-rose-50 text-rose-700 font-bold" id="cm-bb">30</td>
-                    <td class="p-3" id="cm-ba">0</td>
-                  </tr>
-                  <tr>
-                    <td class="p-3 font-bold text-slate-600 text-left bg-slate-50/50">True AI Agent</td>
-                    <td class="p-3" id="cm-ah">0</td>
-                    <td class="p-3" id="cm-ab">0</td>
-                    <td class="p-3 bg-amber-50 text-amber-700 font-bold" id="cm-aa">30</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <!-- Feature Importance Rankings -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-6">
-            <h4 class="text-xs font-bold text-slate-900 mb-4 uppercase tracking-wider">Feature Importance Weights (Gini Impurity)</h4>
-            <div class="space-y-3 text-xs font-mono" id="feature-importance-bars">
-              <!-- Dynamically populated -->
-            </div>
-          </div>
-        </div>
-
-      </div>
-
-    </section>
-
-
-    <!-- ================================================================= -->
-    <!-- TAB 5: ADVERSARIAL ATTACK SIMULATOR -->
-    <!-- ================================================================= -->
-    <section id="tab-adversarial" class="tab-content space-y-6 hidden">
-      
-      <div class="saas-card p-6 space-y-5">
-        <div>
-          <h2 class="text-base font-bold text-slate-900">Adversarial Attack &amp; Evasion Simulator</h2>
-          <p class="text-xs text-slate-500 mt-1">
-            Simulate increasingly sophisticated web automation attacks to test multi-layer defense resilience.
-          </p>
-        </div>
-
-        <!-- Attack Vectors Grid -->
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-          
-          <!-- Attack 1 -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col justify-between space-y-4">
-            <div>
-              <div class="text-xs font-bold text-rose-700 flex items-center justify-between">
-                <span>Attack 1: Simple Bot</span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">LEVEL 1</span>
-              </div>
-              <p class="text-[11px] text-slate-600 mt-2 leading-relaxed">Headless script, webdriver=true, zero mouse motion, instant form submission.</p>
-            </div>
-            <button onclick="runAdversarialSimulation('simple_bot')" 
-                    class="w-full py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all hover:scale-[1.02]">
-              Simulate Attack 1
+            <button type="button" onclick="document.querySelector('[data-target=\'tab-sessions\']').click()" class="text-xs text-blue-400 hover:text-blue-300 font-semibold flex items-center gap-1 transition">
+              <span>Live Monitor</span>
+              <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
             </button>
           </div>
 
-          <!-- Attack 2 -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col justify-between space-y-4">
-            <div>
-              <div class="text-xs font-bold text-amber-700 flex items-center justify-between">
-                <span>Attack 2: Synthetic Jitter</span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">LEVEL 2</span>
-              </div>
-              <p class="text-[11px] text-slate-600 mt-2 leading-relaxed">Injects Gaussian noise and Bézier curves onto straight lines to evade kinematics.</p>
-            </div>
-            <button onclick="runAdversarialSimulation('synthetic_jitter')" 
-                    class="w-full py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all hover:scale-[1.02]">
-              Simulate Attack 2
-            </button>
-          </div>
-
-          <!-- Attack 3 -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col justify-between space-y-4">
-            <div>
-              <div class="text-xs font-bold text-sky-700 flex items-center justify-between">
-                <span>Attack 3: Session Replay</span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full bg-sky-100 text-sky-800">LEVEL 3</span>
-              </div>
-              <p class="text-[11px] text-slate-600 mt-2 leading-relaxed">Replays an exact recorded human mouse trajectory to bypass Layer 2 ML.</p>
-            </div>
-            <button onclick="runAdversarialSimulation('trajectory_replay')" 
-                    class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all hover:scale-[1.02]">
-              Simulate Attack 3
-            </button>
-          </div>
-
-          <!-- Attack 4 -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col justify-between space-y-4">
-            <div>
-              <div class="text-xs font-bold text-indigo-700 flex items-center justify-between">
-                <span>Attack 4: Cross-Context</span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">LEVEL 4</span>
-              </div>
-              <p class="text-[11px] text-slate-600 mt-2 leading-relaxed">Replays human mouse movement from one page onto a different task workflow.</p>
-            </div>
-            <button onclick="runAdversarialSimulation('cross_context')" 
-                    class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all hover:scale-[1.02]">
-              Simulate Attack 4
-            </button>
-          </div>
-
-          <!-- Attack 5 -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col justify-between space-y-4">
-            <div>
-              <div class="text-xs font-bold text-purple-700 flex items-center justify-between">
-                <span>Attack 5: AI Agent</span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">LEVEL 5</span>
-              </div>
-              <p class="text-[11px] text-slate-600 mt-2 leading-relaxed">Autonomous LLM agent: multi-second token deliberation pauses, bursty sub-actions, and DOM element teleportation.</p>
-            </div>
-            <button onclick="runAdversarialSimulation('simulated_agent')" 
-                    class="w-full py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all hover:scale-[1.02]">
-              Simulate Attack 5
-            </button>
-          </div>
-
-        </div>
-
-        <!-- Attack Results Display Box -->
-        <div id="adversarial-results-box" class="bg-slate-50 border border-slate-200 rounded-2xl p-6 hidden animate-fade-in space-y-4">
-          <div class="flex items-center justify-between border-b border-slate-200 pb-3">
-            <div>
-              <span class="text-xs font-mono text-slate-500">Simulated Attack Execution:</span>
-              <span id="adv-attack-name" class="font-bold text-slate-900 text-sm ml-2">Attack 1: Simple Bot</span>
-            </div>
-            <span id="adv-final-badge" class="px-3 py-1 rounded-full text-xs font-bold badge-bot">MITIGATED: BOT</span>
-          </div>
-
-          <!-- Defense Pipeline Layer Results -->
-          <div class="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs font-mono text-center">
-            <div class="p-3.5 bg-white border border-slate-200 rounded-xl">
-              <div class="text-slate-500 text-[10px]">Layer 1 (Rules)</div>
-              <div id="adv-l1" class="font-bold text-rose-700 mt-1">TRIGGERED</div>
-            </div>
-            <div class="p-3.5 bg-white border border-slate-200 rounded-xl">
-              <div class="text-slate-500 text-[10px]">Layer 2 (ML)</div>
-              <div id="adv-l2" class="font-bold text-rose-700 mt-1">FLAGGED (AUTOMATION)</div>
-            </div>
-            <div class="p-3.5 bg-white border border-slate-200 rounded-xl">
-              <div class="text-slate-500 text-[10px]">Layer 3 (Anomaly)</div>
-              <div id="adv-l3" class="font-bold text-rose-700 mt-1">OUTLIER</div>
-            </div>
-            <div class="p-3.5 bg-white border border-slate-200 rounded-xl">
-              <div class="text-slate-500 text-[10px]">Layer 4 (DTW Replay)</div>
-              <div id="adv-l4" class="font-bold text-slate-400 mt-1">PASS</div>
-            </div>
-            <div class="p-3.5 bg-white border border-slate-200 rounded-xl">
-              <div class="text-slate-500 text-[10px]">Layer 5 (Context)</div>
-              <div id="adv-l5" class="font-bold text-slate-400 mt-1">PASS</div>
-            </div>
-          </div>
-
-          <!-- Explanation -->
-          <div class="p-4 bg-white border border-slate-200 rounded-xl text-xs text-slate-700 leading-relaxed font-medium" id="adv-explanation">
-            Mitigation details will appear here.
+          <div class="overflow-x-auto rounded-lg border border-slate-700/50">
+            <table class="w-full text-left text-xs saas-table">
+              <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
+                <tr>
+                  <th class="py-3 px-4">Session</th>
+                  <th class="py-3 px-4">Classification</th>
+                  <th class="py-3 px-4">Risk</th>
+                  <th class="py-3 px-4">Confidence</th>
+                  <th class="py-3 px-4">Site</th>
+                  <th class="py-3 px-4">Time</th>
+                  <th class="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="overview-recent-tbody" class="divide-y divide-slate-800/70 text-slate-300">
+                <tr><td colspan="7" class="py-8 text-center text-slate-500">Loading incoming telemetry...</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
-      </div>
-
-    </section>
+      </section>
 
 
-    <!-- ================================================================= -->
-    <!-- TAB 6: SYSTEM HEALTH & CONFIG -->
-    <!-- ================================================================= -->
-    <section id="tab-health" class="tab-content space-y-6 hidden">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-        
-        <!-- System Status Card -->
-        <div class="saas-card p-6 space-y-4">
-          <h3 class="text-sm font-bold text-slate-900">Platform Health &amp; Telemetry Status</h3>
-          <div class="space-y-3 text-xs font-mono">
-            <div class="flex justify-between py-2 border-b border-slate-100">
-              <span class="text-slate-500">API Gateway:</span>
-              <span class="text-emerald-700 font-bold">ONLINE (FastAPI v0.124)</span>
-            </div>
-            <div class="flex justify-between py-2 border-b border-slate-100">
-              <span class="text-slate-500">Database Engine:</span>
-              <span class="text-indigo-600 font-bold" id="health-db-status">SQLite (Active)</span>
-            </div>
-            <div class="flex justify-between py-2 border-b border-slate-100">
-              <span class="text-slate-500">Active ML Model:</span>
-              <span class="text-slate-800 font-semibold">RandomForest Ensemble v1.2.0</span>
-            </div>
-            <div class="flex justify-between py-2 border-b border-slate-100">
-              <span class="text-slate-500">Replay Cache Size:</span>
-              <span class="text-slate-800 font-semibold">50 Trajectories</span>
-            </div>
-            <div class="flex justify-between py-2">
-              <span class="text-slate-500">Client Telemetry Collector:</span>
-              <span class="text-emerald-700 font-semibold">Enabled (Throttled 25ms)</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Classifier Configuration Card -->
-        <div class="saas-card p-6 space-y-4">
-          <h3 class="text-sm font-bold text-slate-900">Detection Threshold Parameters</h3>
-          <div class="space-y-4 text-xs">
+      <!-- =============================================================== -->
+      <!-- TAB 2: LIVE MONITOR (COMPACT SESSIONS TABLE) -->
+      <!-- =============================================================== -->
+      <section id="tab-sessions" class="tab-content space-y-4 hidden">
+        <div class="soc-card p-6 space-y-4">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div>
-              <div class="flex justify-between text-slate-700 mb-1.5 font-medium">
-                <span>Straightness Ratio Threshold (Automation Flag)</span>
-                <span class="font-mono text-indigo-600 font-bold">0.95</span>
-              </div>
-              <input type="range" min="0.80" max="0.99" step="0.01" value="0.95" class="w-full accent-indigo-600">
+              <h1 class="text-lg font-bold text-white">Live Monitor</h1>
+              <p class="text-xs text-slate-400">Compact real-time session feed. Click any row for forensic investigation.</p>
             </div>
 
-            <div>
-              <div class="flex justify-between text-slate-700 mb-1.5 font-medium">
-                <span>DTW Replay Similarity Sensitivity</span>
-                <span class="font-mono text-indigo-600 font-bold">0.94</span>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <!-- Blister-Pack Filter Controls -->
+              <div class="blister-pack-tray text-xs flex-wrap">
+                <div class="blister-cell">
+                  <select id="session-filter-site" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer" title="Filter by Site">
+                    <option value="ALL">All Sites</option>
+                  </select>
+                </div>
+                <div class="blister-cell">
+                  <select id="session-filter-source" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer" title="Filter by Source">
+                    <option value="ALL">All Sources</option>
+                    <option value="LIVE">Live SDK</option>
+                    <option value="DEMO">Demo / Synthetic</option>
+                    <option value="realtime_sdk">realtime_sdk</option>
+                    <option value="chrome_extension">chrome_extension</option>
+                    <option value="synthetic_demo">synthetic_demo</option>
+                  </select>
+                </div>
+                <div class="blister-cell">
+                  <select id="session-filter-class" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer">
+                    <option value="ALL">All Classifications</option>
+                    <option value="HUMAN">Human Only</option>
+                    <option value="TRADITIONAL_AUTOMATION">Automation Only</option>
+                    <option value="AGENTIC_AI">AI Agent Only</option>
+                    <option value="UNCERTAIN">Uncertain Only</option>
+                  </select>
+                </div>
+                <div class="blister-cell">
+                  <select id="session-sort-select" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer" title="Sort sessions">
+                    <option value="recent">Sort: Most Recent</option>
+                    <option value="risk_desc">Sort: Highest Risk</option>
+                  </select>
+                </div>
               </div>
-              <input type="range" min="0.85" max="0.99" step="0.01" value="0.94" class="w-full accent-indigo-600">
-            </div>
 
-            <div>
-              <div class="flex justify-between text-slate-700 mb-1.5 font-medium">
-                <span>Keystroke CV Uniformity Threshold</span>
-                <span class="font-mono text-indigo-600 font-bold">0.05</span>
-              </div>
-              <input type="range" min="0.02" max="0.15" step="0.01" value="0.05" class="w-full accent-indigo-600">
-            </div>
+              <input type="text" id="session-search-input" placeholder="Search Session ID / Page / Task..." 
+                     class="bg-[#111a2b] border border-slate-700/60 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 w-52 focus:outline-none focus:border-blue-500">
 
-            <div class="pt-2 space-y-2">
-              <button id="btn-retrain-model" type="button" onclick="triggerModelRetrain()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-sm">
-                Save &amp; Retrain Classifiers
+              <button id="refresh-sessions-btn" class="px-3 py-1.5 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 rounded-lg text-xs font-medium text-slate-200 transition">
+                Refresh
               </button>
-              <div id="retrain-status" class="text-[11px] font-mono text-slate-600 hidden"></div>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto rounded-lg border border-slate-700/50">
+            <table class="w-full text-left text-xs saas-table">
+              <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
+                <tr>
+                  <th class="py-3 px-4">Session</th>
+                  <th class="py-3 px-4">Classification</th>
+                  <th class="py-3 px-4">Risk</th>
+                  <th class="py-3 px-4">Confidence</th>
+                  <th class="py-3 px-4">Site</th>
+                  <th class="py-3 px-4">Time</th>
+                  <th class="py-3 px-4">Verify</th>
+                  <th class="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="sessions-table-tbody" class="divide-y divide-slate-800/70 text-slate-300">
+                <tr><td colspan="8" class="py-8 text-center text-slate-500">No session telemetry found.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- =============================================================== -->
+      <!-- TAB 3: SESSION INVESTIGATION & FORENSIC 2D REPLAY -->
+      <!-- =============================================================== -->
+      <section id="tab-explorer" class="tab-content space-y-6 hidden">
+        
+        <!-- Investigation Header -->
+        <div class="soc-card p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div class="min-w-0 space-y-1.5">
+            <div class="flex items-center gap-2 flex-wrap">
+              <button id="explorer-back-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#111a2b] hover:bg-slate-800 text-slate-300 border border-slate-700/60 text-[11px] font-medium transition">
+                <span>← Back</span>
+              </button>
+              <span class="text-[10px] font-mono font-semibold text-slate-400 uppercase tracking-wider">Session Investigation</span>
+              <span id="explorer-verdict-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold badge-uncertain">—</span>
+            </div>
+            <div class="flex items-center gap-3 flex-wrap min-w-0">
+              <span id="explorer-session-id" class="font-mono text-sm font-bold text-blue-400 truncate max-w-full">No session selected</span>
+              <span id="explorer-session-time" class="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-400 whitespace-nowrap hidden">
+                <span id="explorer-session-time-value">—</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 w-full lg:w-auto shrink-0 flex-wrap">
+            <div id="explorer-feedback-bar" class="flex items-center gap-1.5 bg-[#111a2b] p-1 rounded-lg border border-slate-700/60 text-[10px]">
+              <div id="explorer-fb-prompt" class="flex items-center gap-1">
+                <span class="text-slate-400 font-semibold px-1.5">Verify:</span>
+                <button type="button" onclick="confirmExplorerVerdict()" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-emerald-500/20 text-emerald-400 font-semibold border border-slate-700/60">Correct</button>
+                <button type="button" onclick="openExplorerCorrectionPicker()" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-red-500/20 text-red-400 font-semibold border border-slate-700/60">Wrong</button>
+              </div>
+              <div id="explorer-fb-picker" class="hidden flex items-center gap-1">
+                <span class="text-slate-400 font-semibold px-1">True class:</span>
+                <button type="button" data-fb-cls="HUMAN" onclick="submitExplorerFeedback('HUMAN', false)" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-emerald-500/20 text-emerald-400 font-semibold border border-slate-700/60">Human</button>
+                <button type="button" data-fb-cls="TRADITIONAL_AUTOMATION" onclick="submitExplorerFeedback('TRADITIONAL_AUTOMATION', false)" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-red-500/20 text-red-400 font-semibold border border-slate-700/60">Bot</button>
+                <button type="button" data-fb-cls="AGENTIC_AI" onclick="submitExplorerFeedback('AGENTIC_AI', false)" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-amber-500/20 text-amber-400 font-semibold border border-slate-700/60">AI Agent</button>
+              </div>
+              <span id="explorer-fb-status" class="text-[10px] font-bold text-emerald-400 px-2 hidden"></span>
+            </div>
+            <select id="explorer-session-select" class="bg-[#111a2b] border border-slate-700/60 rounded-lg px-3 py-1.5 text-xs text-slate-200 w-full lg:w-72 focus:outline-none focus:border-blue-500">
+              <option value="">Choose session to explore...</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- 5-Layer Visual Detection Pipeline (Horizontal Compact Cards) -->
+        <div class="soc-card p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white">5-Layer Detection Pipeline</h2>
+            <span class="text-[11px] font-mono text-slate-400">Defense-in-Depth Breakdown</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs font-mono">
+            <div class="p-3.5 bg-[#111a2b] border border-slate-700/50 rounded-xl space-y-1.5">
+              <div class="text-[10px] text-slate-400 uppercase">01 · Rule Engine</div>
+              <div id="l1-badge" class="inline-block font-bold text-emerald-300 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[11px]">Score: 0</div>
+              <div class="text-[10px] text-slate-400 font-sans" id="l1-summary">Heuristic triggers &amp; penalties</div>
+            </div>
+            <div class="p-3.5 bg-[#111a2b] border border-slate-700/50 rounded-xl space-y-1.5">
+              <div class="text-[10px] text-slate-400 uppercase">02 · Behavioral ML</div>
+              <div id="l2-badge" class="inline-block font-bold text-blue-300 px-2 py-0.5 rounded bg-blue-500/15 border border-blue-400/30 text-[11px]">Pred: HUMAN</div>
+              <div class="text-[10px] text-slate-400 font-sans" id="l2-summary">Random Forest Kinematics</div>
+            </div>
+            <div class="p-3.5 bg-[#111a2b] border border-slate-700/50 rounded-xl space-y-1.5">
+              <div class="text-[10px] text-slate-400 uppercase">03 · Anomaly Isolation</div>
+              <div id="l3-badge" class="inline-block font-bold text-slate-300 px-2 py-0.5 rounded bg-slate-700/40 border border-slate-600/50 text-[11px]">Normal (+0.62)</div>
+              <div class="text-[10px] text-slate-400 font-sans" id="l3-summary">Mahalanobis deviation</div>
+            </div>
+            <div class="p-3.5 bg-[#111a2b] border border-slate-700/50 rounded-xl space-y-1.5">
+              <div class="text-[10px] text-slate-400 uppercase">04 · Replay (DTW)</div>
+              <div id="l4-badge" class="inline-block font-bold text-emerald-300 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[11px]">No Replay</div>
+              <div class="text-[10px] text-slate-400 font-sans" id="l4-summary">Trajectory duplication</div>
+            </div>
+            <div class="p-3.5 bg-[#111a2b] border border-slate-700/50 rounded-xl space-y-1.5">
+              <div class="text-[10px] text-slate-400 uppercase">05 · Context Integrity</div>
+              <div id="l5-badge" class="inline-block font-bold text-emerald-300 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[11px]">Valid</div>
+              <div class="text-[10px] text-slate-400 font-sans" id="l5-summary">DOM workflow logic</div>
             </div>
           </div>
         </div>
 
-      </div>
-    </section>
-
-    <!-- ================================================================= -->
-    <!-- TAB 7: SITES & HOSTED EMBED SNIPPET -->
-    <!-- ================================================================= -->
-    <section id="tab-sites" class="tab-content space-y-6 hidden">
-
-      <!-- Positioning Banner -->
-      <div class="saas-card p-5 bg-gradient-to-r from-indigo-50/80 via-white to-slate-50 border-indigo-200/80">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <div class="text-xs font-bold text-indigo-900 flex items-center gap-2 flex-wrap">
-              <span>Hosted SDK Distribution</span>
-              <span class="text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold">NO CUSTOMER EXTENSION</span>
+        <!-- Forensic 2D Replay & Investigation Evidence -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <!-- Left: Forensic 2D Replay -->
+          <div class="lg:col-span-7 soc-card p-6 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-semibold text-white">Forensic 2D Trajectory &amp; Event Replay</h3>
+                <p class="text-xs text-slate-400">Velocity color-mapped path (Sky: Low, Emerald: Cruise, Red: Spike)</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <select id="replay-speed-select" class="bg-[#111a2b] border border-slate-700/60 rounded-lg px-2 py-1 text-xs font-mono text-slate-200 focus:outline-none">
+                  <option value="0.5">0.5x</option>
+                  <option value="1" selected>1x</option>
+                  <option value="2">2x</option>
+                  <option value="4">4x</option>
+                </select>
+                <button id="trajectory-play-btn" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition">Play</button>
+                <button id="trajectory-reset-btn" class="px-3 py-1.5 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 rounded-lg text-xs font-medium transition">Reset</button>
+              </div>
             </div>
-            <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-              Site owners embed one hosted <code class="font-mono text-indigo-700">&lt;script&gt;</code> tag in their HTML <code class="font-mono">&lt;head&gt;</code>—visitors install nothing, and you never copy SDK source code. The Chrome extension is strictly an internal analyst/demo tool for inspecting third-party sites.
+
+            <!-- Event Layer Toggles -->
+            <div class="flex items-center justify-between flex-wrap gap-2 text-xs">
+              <div class="inline-flex items-center gap-1 bg-[#111a2b] border border-slate-700/50 rounded-lg p-0.5" id="replay-event-toggles">
+                <button type="button" class="filter-pill active" data-ev="all">All Events</button>
+                <button type="button" class="filter-pill" data-ev="mouse">Mouse</button>
+                <button type="button" class="filter-pill" data-ev="typing">Typing</button>
+                <button type="button" class="filter-pill" data-ev="scroll">Scroll</button>
+              </div>
+              <span class="text-[11px] font-mono text-slate-400" id="replay-timeline-label">00:00 ── Mouse ── Click ── Typing</span>
+            </div>
+
+            <!-- Canvas Container -->
+            <div class="relative w-full aspect-video studio-canvas-container overflow-hidden">
+              <canvas id="trajectory-canvas" class="w-full h-full block"></canvas>
+              <div id="trajectory-overlay-stats" class="absolute bottom-3 left-3 px-3 py-1.5 bg-[#0c1322]/90 backdrop-blur border border-slate-700/60 rounded-lg text-[11px] font-mono text-slate-200">
+                Points: <span id="canvas-point-count">0</span> | Path: <span id="canvas-path-len">0px</span> | Straightness: <span id="canvas-straightness">1.00</span>
+              </div>
+            </div>
+
+            <!-- Keystroke Cadence Bar Chart -->
+            <div class="pt-1">
+              <h4 class="text-xs font-semibold text-slate-300 mb-2">Inter-Keystroke Latency Profile (ms)</h4>
+              <div class="h-28">
+                <canvas id="chart-keystrokes"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Why Was This Classified + Context + Kinematics -->
+          <div class="lg:col-span-5 space-y-6">
+            <!-- Why was this classified? -->
+            <div class="soc-card p-5 space-y-3">
+              <h3 class="text-sm font-semibold text-white">Why was this classified?</h3>
+              <p id="explorer-explanation-text" class="text-xs text-slate-300 leading-relaxed">
+                Select a session to see detailed model rationale and kinematic indicators.
+              </p>
+              <div class="pt-2 border-t border-slate-700/50 text-[11px] space-y-1 font-mono text-slate-300" id="explorer-signals-list"></div>
+            </div>
+
+            <!-- Kinematic Feature Values -->
+            <div class="soc-card p-5 space-y-3">
+              <h4 class="text-xs font-semibold text-white uppercase tracking-wider">Kinematic Feature Values</h4>
+              <div class="grid grid-cols-2 gap-2.5 text-[11px] font-mono bg-[#111a2b] p-3.5 rounded-lg border border-slate-700/50" id="explorer-features-grid">
+                <div><span class="text-slate-400">mean_vel:</span> <span class="text-white font-semibold" id="f-mean-vel">-</span></div>
+                <div><span class="text-slate-400">straightness:</span> <span class="text-white font-semibold" id="f-straightness">-</span></div>
+                <div><span class="text-slate-400">micro_corr:</span> <span class="text-white font-semibold" id="f-micro-corr">-</span></div>
+                <div><span class="text-slate-400">key_cv:</span> <span class="text-white font-semibold" id="f-key-cv">-</span></div>
+              </div>
+            </div>
+
+            <!-- Tab & Page Context -->
+            <div id="explorer-client-context" class="soc-card p-5 hidden space-y-3">
+              <h4 class="text-xs font-semibold text-white uppercase tracking-wider">Tab &amp; Page Context</h4>
+              <div class="grid grid-cols-2 gap-2.5 text-[11px] font-mono" id="explorer-client-context-grid">
+                <div><span class="text-slate-400">tab_id:</span> <span class="text-slate-200 font-semibold" id="ctx-tab-id">—</span></div>
+                <div><span class="text-slate-400">page:</span> <span class="text-slate-200 font-semibold" id="ctx-page-title">—</span></div>
+                <div><span class="text-slate-400">path:</span> <span class="text-slate-200 font-semibold" id="ctx-page-path">—</span></div>
+                <div><span class="text-slate-400">flush #:</span> <span class="text-slate-200 font-semibold" id="ctx-transmission-seq">—</span></div>
+                <div><span class="text-slate-400">visibility:</span> <span class="text-slate-200 font-semibold" id="ctx-visibility">—</span></div>
+                <div><span class="text-slate-400">referrer:</span> <span class="text-slate-200 font-semibold" id="ctx-referrer">—</span></div>
+                <div><span class="text-slate-400">sdk:</span> <span class="text-slate-200 font-semibold" id="ctx-sdk-version">—</span></div>
+                <div><span class="text-slate-400">visitor:</span> <span class="text-slate-200 font-semibold cursor-pointer hover:text-blue-400" id="ctx-visitor-id">—</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- =============================================================== -->
+      <!-- TAB 4: BENCHMARK LAB -->
+      <!-- =============================================================== -->
+      <section id="tab-experiments" class="tab-content space-y-6 hidden">
+        <div class="soc-card p-6 space-y-6">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h1 class="text-lg font-bold text-white">FP-Agent Benchmark Lab</h1>
+              <p class="text-xs text-slate-400 mt-0.5">
+                Empirical evaluation comparing Browser Fingerprints vs Behavioral Kinematics across 5 detection layers.
+              </p>
+              <div class="flex items-center gap-3 mt-2 text-[11px] font-mono text-slate-400 flex-wrap">
+                <span>Dataset: <strong class="text-slate-200" id="bench-dataset-size">90 sessions (30/class)</strong></span>
+                <span>•</span>
+                <span>Methodology: <strong class="text-slate-200">5-Fold Stratified CV</strong></span>
+                <span>•</span>
+                <span>Last Run: <strong class="text-slate-200" id="bench-last-run">Baseline</strong></span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" onclick="exportBenchmarkReport('csv')" class="px-3 py-2 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-medium rounded-lg transition">Export CSV</button>
+              <button type="button" onclick="exportBenchmarkReport('json')" class="px-3 py-2 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-medium rounded-lg transition">Export JSON</button>
+              <button id="run-benchmark-btn" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition">Run Full Benchmark</button>
+            </div>
+          </div>
+
+          <!-- Experiment A-D Comparison Cards -->
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4" id="experiments-cards-container">
+            <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-white">Exp A: Browser Only</span>
+                <span class="text-[10px] px-2 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/30 font-mono">WEAK</span>
+              </div>
+              <p class="text-[11px] text-slate-400">UserAgent, Screen Dims, Webdriver flag only</p>
+              <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-800">
+                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-white" id="exp-a-acc">62.5%</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-white" id="exp-a-f1">0.58</span></div>
+              </div>
+            </div>
+
+            <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-white">Exp B: Behavioral Only</span>
+                <span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-mono">STRONG</span>
+              </div>
+              <p class="text-[11px] text-slate-400">Mouse kinematics, typing CV, scroll cadence</p>
+              <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-800">
+                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-amber-400" id="exp-b-acc">91.8%</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-amber-400" id="exp-b-f1">0.91</span></div>
+              </div>
+            </div>
+
+            <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-white">Exp C: Combined ML</span>
+                <span class="text-[10px] px-2 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-500/30 font-mono">HIGH</span>
+              </div>
+              <p class="text-[11px] text-slate-400">Browser + Behavioral Kinematic features</p>
+              <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-800">
+                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-blue-400" id="exp-c-acc">95.4%</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-blue-400" id="exp-c-f1">0.95</span></div>
+              </div>
+            </div>
+
+            <div class="bg-[#111a2b] border border-emerald-500/40 rounded-xl p-4 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-white">Exp D: Full 5-Layer</span>
+                <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono">BEST</span>
+              </div>
+              <p class="text-[11px] text-slate-300">ML + Anomaly + DTW Replay + Context</p>
+              <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-800">
+                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-emerald-400" id="exp-d-acc">98.2%</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-emerald-400" id="exp-d-f1">0.98</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Confusion Matrix & Feature Importance -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-5">
+              <h4 class="text-xs font-semibold text-white mb-4 uppercase tracking-wider">Confusion Matrix (3-Class)</h4>
+              <div class="overflow-x-auto rounded-lg border border-slate-700/50 bg-[#101827]">
+                <table class="w-full text-center text-xs font-mono">
+                  <thead>
+                    <tr class="text-slate-400 text-[10px] bg-[#1A2536]">
+                      <th class="p-3"></th>
+                      <th class="p-3">Pred Human</th>
+                      <th class="p-3">Pred Bot</th>
+                      <th class="p-3">Pred AI Agent</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-800 text-slate-200" id="confusion-matrix-tbody">
+                    <tr>
+                      <td class="p-3 font-bold text-slate-400 text-left bg-[#1A2536]/50">True Human</td>
+                      <td class="p-3 bg-emerald-500/15 text-emerald-300 font-bold" id="cm-hh">30</td>
+                      <td class="p-3" id="cm-hb">0</td>
+                      <td class="p-3" id="cm-ha">0</td>
+                    </tr>
+                    <tr>
+                      <td class="p-3 font-bold text-slate-400 text-left bg-[#1A2536]/50">True Bot</td>
+                      <td class="p-3" id="cm-bh">0</td>
+                      <td class="p-3 bg-red-500/15 text-red-300 font-bold" id="cm-bb">30</td>
+                      <td class="p-3" id="cm-ba">0</td>
+                    </tr>
+                    <tr>
+                      <td class="p-3 font-bold text-slate-400 text-left bg-[#1A2536]/50">True AI Agent</td>
+                      <td class="p-3" id="cm-ah">0</td>
+                      <td class="p-3" id="cm-ab">0</td>
+                      <td class="p-3 bg-amber-500/15 text-amber-300 font-bold" id="cm-aa">30</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-5">
+              <h4 class="text-xs font-semibold text-white mb-4 uppercase tracking-wider">Feature Importance Weights (Gini Impurity)</h4>
+              <div class="space-y-3 text-xs font-mono" id="feature-importance-bars"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- =============================================================== -->
+      <!-- TAB 5: ADVERSARIAL ATTACK SIMULATOR -->
+      <!-- =============================================================== -->
+      <section id="tab-adversarial" class="tab-content space-y-6 hidden">
+        <div class="soc-card p-6 space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 class="text-lg font-bold text-white">Adversarial Attack Simulator</h1>
+              <p class="text-xs text-slate-400 mt-0.5">Test multi-layer resilience across escalating automation sophistication levels.</p>
+            </div>
+            <button id="run-all-attacks-btn" type="button" onclick="runAllAdversarialScenarios()" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition shrink-0">
+              Run All Scenarios
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 flex flex-col justify-between space-y-4">
+              <div>
+                <div class="text-[10px] font-mono text-red-400 mb-1">01 · LEVEL 1</div>
+                <div class="text-xs font-bold text-white">Simple Bot</div>
+                <div class="text-[10px] text-emerald-400 font-mono mt-0.5">Detection expected: High</div>
+                <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Headless script, webdriver=true, zero mouse motion.</p>
+              </div>
+              <button onclick="runAdversarialSimulation('simple_bot')" class="w-full py-2 bg-red-600/90 hover:bg-red-500 text-white font-semibold text-xs rounded-lg transition">Simulate 01</button>
+            </div>
+
+            <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 flex flex-col justify-between space-y-4">
+              <div>
+                <div class="text-[10px] font-mono text-amber-400 mb-1">02 · LEVEL 2</div>
+                <div class="text-xs font-bold text-white">Synthetic Jitter</div>
+                <div class="text-[10px] text-amber-400 font-mono mt-0.5">Detection expected: Medium</div>
+                <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Gaussian noise and Bézier curves on straight lines.</p>
+              </div>
+              <button onclick="runAdversarialSimulation('synthetic_jitter')" class="w-full py-2 bg-amber-600/90 hover:bg-amber-500 text-white font-semibold text-xs rounded-lg transition">Simulate 02</button>
+            </div>
+
+            <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 flex flex-col justify-between space-y-4">
+              <div>
+                <div class="text-[10px] font-mono text-blue-400 mb-1">03 · LEVEL 3</div>
+                <div class="text-xs font-bold text-white">Session Replay</div>
+                <div class="text-[10px] text-emerald-400 font-mono mt-0.5">Detection expected: High</div>
+                <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Replays an exact recorded human mouse trajectory.</p>
+              </div>
+              <button onclick="runAdversarialSimulation('trajectory_replay')" class="w-full py-2 bg-blue-600/90 hover:bg-blue-500 text-white font-semibold text-xs rounded-lg transition">Simulate 03</button>
+            </div>
+
+            <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 flex flex-col justify-between space-y-4">
+              <div>
+                <div class="text-[10px] font-mono text-indigo-400 mb-1">04 · LEVEL 4</div>
+                <div class="text-xs font-bold text-white">Cross-Context</div>
+                <div class="text-[10px] text-emerald-400 font-mono mt-0.5">Detection expected: High</div>
+                <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Human movement replayed in a mismatched workflow.</p>
+              </div>
+              <button onclick="runAdversarialSimulation('cross_context')" class="w-full py-2 bg-indigo-600/90 hover:bg-indigo-500 text-white font-semibold text-xs rounded-lg transition">Simulate 04</button>
+            </div>
+
+            <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 flex flex-col justify-between space-y-4">
+              <div>
+                <div class="text-[10px] font-mono text-purple-400 mb-1">05 · LEVEL 5</div>
+                <div class="text-xs font-bold text-white">AI Agent</div>
+                <div class="text-[10px] text-amber-400 font-mono mt-0.5">Detection expected: High</div>
+                <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Autonomous LLM agent with token deliberation pauses.</p>
+              </div>
+              <button onclick="runAdversarialSimulation('simulated_agent')" class="w-full py-2 bg-purple-600/90 hover:bg-purple-500 text-white font-semibold text-xs rounded-lg transition">Simulate 05</button>
+            </div>
+          </div>
+
+          <!-- Single Simulation Report -->
+          <div id="adversarial-results-box" class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-5 hidden animate-fade-in space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-700/50 pb-3 flex-wrap gap-2">
+              <div>
+                <span class="text-xs font-mono text-slate-400">Simulation Report:</span>
+                <span id="adv-attack-name" class="font-bold text-white text-sm ml-2">Attack 1: Simple Bot</span>
+              </div>
+              <span id="adv-final-badge" class="px-3 py-1 rounded-full text-xs font-bold badge-bot">MITIGATED: BOT</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs font-mono text-center">
+              <div class="p-3 bg-[#1A2536] border border-slate-700/50 rounded-lg">
+                <div class="text-slate-400 text-[10px]">Layer 1 (Rules)</div>
+                <div id="adv-l1" class="font-bold text-red-400 mt-1">TRIGGERED</div>
+              </div>
+              <div class="p-3 bg-[#1A2536] border border-slate-700/50 rounded-lg">
+                <div class="text-slate-400 text-[10px]">Layer 2 (ML)</div>
+                <div id="adv-l2" class="font-bold text-red-400 mt-1">FLAGGED</div>
+              </div>
+              <div class="p-3 bg-[#1A2536] border border-slate-700/50 rounded-lg">
+                <div class="text-slate-400 text-[10px]">Layer 3 (Anomaly)</div>
+                <div id="adv-l3" class="font-bold text-red-400 mt-1">OUTLIER</div>
+              </div>
+              <div class="p-3 bg-[#1A2536] border border-slate-700/50 rounded-lg">
+                <div class="text-slate-400 text-[10px]">Layer 4 (DTW)</div>
+                <div id="adv-l4" class="font-bold text-slate-400 mt-1">PASS</div>
+              </div>
+              <div class="p-3 bg-[#1A2536] border border-slate-700/50 rounded-lg">
+                <div class="text-slate-400 text-[10px]">Layer 5 (Context)</div>
+                <div id="adv-l5" class="font-bold text-slate-400 mt-1">PASS</div>
+              </div>
+            </div>
+
+            <div class="p-4 bg-[#1A2536] border border-slate-700/50 rounded-lg text-xs text-slate-300 leading-relaxed" id="adv-explanation">
+              Mitigation details will appear here.
+            </div>
+          </div>
+
+          <!-- Run All Summary Matrix -->
+          <div id="adv-summary-matrix" class="hidden overflow-x-auto rounded-lg border border-slate-700/50">
+            <table class="w-full text-left text-xs saas-table">
+              <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
+                <tr>
+                  <th class="py-2.5 px-4">Scenario</th>
+                  <th class="py-2.5 px-4">Actual Verdict</th>
+                  <th class="py-2.5 px-4">Layers Triggered</th>
+                  <th class="py-2.5 px-4">Outcome</th>
+                </tr>
+              </thead>
+              <tbody id="adv-summary-tbody" class="divide-y divide-slate-800 text-slate-300"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- =============================================================== -->
+      <!-- TAB 6: SYSTEM HEALTH (ADMIN) -->
+      <!-- =============================================================== -->
+      <section id="tab-health" class="tab-content space-y-6 hidden">
+        <div>
+          <h1 class="text-lg font-bold text-white">System Health</h1>
+          <p class="text-xs text-slate-400 mt-0.5">Live service telemetry, latency metrics, and database status.</p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="soc-card p-5 space-y-2">
+            <div class="text-xs text-slate-400">API Gateway</div>
+            <div class="text-base font-bold text-white">Online (FastAPI)</div>
+            <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy</div>
+          </div>
+          <div class="soc-card p-5 space-y-2">
+            <div class="text-xs text-slate-400">Database</div>
+            <div class="text-base font-bold text-white" id="health-db-status">SQLite</div>
+            <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Connected</div>
+          </div>
+          <div class="soc-card p-5 space-y-2">
+            <div class="text-xs text-slate-400">ML Engine</div>
+            <div class="text-base font-bold text-white">Random Forest v1.2</div>
+            <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Loaded</div>
+          </div>
+          <div class="soc-card p-5 space-y-2">
+            <div class="text-xs text-slate-400">Telemetry Collector</div>
+            <div class="text-base font-bold text-white">25ms Throttled</div>
+            <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Receiving data</div>
+          </div>
+        </div>
+
+        <div class="soc-card p-6 space-y-3">
+          <h2 class="text-sm font-semibold text-white">Operational Metrics</h2>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
+            <div class="flex justify-between py-2 border-b border-slate-700/50">
+              <span class="text-slate-400">API Latency (p50 / p95):</span>
+              <span class="text-slate-200 font-semibold">14ms / 38ms</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700/50">
+              <span class="text-slate-400">Replay Cache Utilization:</span>
+              <span class="text-slate-200 font-semibold">50 Trajectories</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700/50">
+              <span class="text-slate-400">Error Rate:</span>
+              <span class="text-emerald-400 font-semibold">0.00%</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700/50">
+              <span class="text-slate-400">Model Loading Status:</span>
+              <span class="text-emerald-400 font-semibold">Ready (In-Memory)</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- =============================================================== -->
+      <!-- TAB 7: DETECTION SETTINGS (ADMIN - SEPARATED) -->
+      <!-- =============================================================== -->
+      <section id="tab-settings" class="tab-content space-y-6 hidden">
+        <div class="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 class="text-lg font-bold text-white">Detection Settings</h1>
+            <p class="text-xs text-slate-400 mt-0.5">Configure heuristic thresholds, replay sensitivity, and classifier retraining.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="settings-unsaved-badge" class="hidden text-[11px] font-mono px-2.5 py-1 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">Unsaved changes</span>
+            <button type="button" onclick="resetDetectionSettings()" class="px-3 py-1.5 rounded-lg bg-[#1A2536] hover:bg-slate-800 border border-slate-700/60 text-xs text-slate-300 font-medium transition">
+              Reset to Defaults
+            </button>
+          </div>
+        </div>
+
+        <div class="soc-card p-6 space-y-6 max-w-3xl">
+          <div class="space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <div>
+                <div class="font-semibold text-white">Straightness Ratio Threshold</div>
+                <div class="text-slate-400 text-[11px]">Flags unnaturally linear cursor paths typical of scripted automation. Default: 0.95</div>
+              </div>
+              <input id="setting-straightness-num" type="number" min="0.80" max="0.99" step="0.01" value="0.95" class="w-20 bg-[#111a2b] border border-slate-700/60 rounded px-2 py-1 text-xs font-mono text-blue-400 text-right">
+            </div>
+            <input id="setting-straightness-range" type="range" min="0.80" max="0.99" step="0.01" value="0.95" class="w-full accent-blue-500">
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <div>
+                <div class="font-semibold text-white">DTW Replay Similarity Sensitivity</div>
+                <div class="text-slate-400 text-[11px]">Detects cloned or replayed human mouse trajectories. Default: 0.94</div>
+              </div>
+              <input id="setting-dtw-num" type="number" min="0.85" max="0.99" step="0.01" value="0.94" class="w-20 bg-[#111a2b] border border-slate-700/60 rounded px-2 py-1 text-xs font-mono text-blue-400 text-right">
+            </div>
+            <input id="setting-dtw-range" type="range" min="0.85" max="0.99" step="0.01" value="0.94" class="w-full accent-blue-500">
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <div>
+                <div class="font-semibold text-white">Keystroke CV Uniformity Threshold</div>
+                <div class="text-slate-400 text-[11px]">Flags robotic fixed-interval typing cadence. Default: 0.05</div>
+              </div>
+              <input id="setting-keycv-num" type="number" min="0.02" max="0.15" step="0.01" value="0.05" class="w-20 bg-[#111a2b] border border-slate-700/60 rounded px-2 py-1 text-xs font-mono text-blue-400 text-right">
+            </div>
+            <input id="setting-keycv-range" type="range" min="0.02" max="0.15" step="0.01" value="0.05" class="w-full accent-blue-500">
+          </div>
+
+          <div class="pt-2 space-y-2">
+            <button id="btn-retrain-model" type="button" onclick="confirmAndRetrain()" class="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
+              Save &amp; Retrain Classifiers
+            </button>
+            <div id="retrain-status" class="text-[11px] font-mono text-slate-400 hidden"></div>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- =============================================================== -->
+      <!-- TAB 8: SITES & SDK -->
+      <!-- =============================================================== -->
+      <section id="tab-sites" class="tab-content space-y-6 hidden">
+        <div class="soc-card p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <div class="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
+              <span>Hosted SDK Distribution</span>
+              <span class="text-[10px] px-2 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-500/30 font-mono">NO CUSTOMER EXTENSION</span>
+            </div>
+            <p class="text-xs text-slate-400 mt-1">
+              Embed one hosted <code class="font-mono text-blue-400">&lt;script&gt;</code> tag in your HTML <code class="font-mono">&lt;head&gt;</code>—visitors install nothing.
             </p>
           </div>
-          <a href="/standalone_demo" target="_blank" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-indigo-700 border border-indigo-200 text-xs font-semibold shadow-sm whitespace-nowrap self-start md:self-center">
+          <a href="/standalone_demo" target="_blank" class="px-3.5 py-2 rounded-lg bg-[#111a2b] hover:bg-slate-800 text-blue-400 border border-slate-700/60 text-xs font-semibold whitespace-nowrap self-start md:self-center">
             External Embed Demo ↗
           </a>
         </div>
-      </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-
-        <!-- Register Site Form -->
-        <div class="lg:col-span-5 saas-card p-6 space-y-4">
-          <div>
-            <h2 class="text-base font-bold text-slate-900">Register a Customer Site</h2>
-            <p class="text-xs text-slate-500 mt-0.5">Generates an isolated <code class="font-mono">site_id</code> and copy-paste install tag.</p>
-          </div>
-
-          <form id="register-site-form" class="space-y-3.5">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-5 soc-card p-6 space-y-4">
             <div>
-              <label for="reg-site-name" class="block text-xs font-semibold text-slate-700 mb-1">Site Name</label>
-              <input id="reg-site-name" type="text" required minlength="2" maxlength="128" placeholder="Acme Global Store"
-                     class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+              <h2 class="text-base font-bold text-white">Register a Customer Site</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Generates an isolated <code class="font-mono text-blue-400">site_id</code> and install snippet.</p>
             </div>
 
-            <div>
-              <label for="reg-site-origins" class="block text-xs font-semibold text-slate-700 mb-1">Allowed Origins (comma-separated)</label>
-              <input id="reg-site-origins" type="text" placeholder="https://acmestore.com, https://staging.acmestore.com"
-                     class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-mono text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-              <p class="text-[11px] text-slate-400 mt-1">Leave blank or use <code class="font-mono">*</code> for local/demo testing.</p>
-            </div>
-
-            <div class="grid grid-cols-2 gap-3">
+            <form id="register-site-form" class="space-y-3.5">
               <div>
-                <label for="reg-site-task" class="block text-xs font-semibold text-slate-700 mb-1">Default Snippet Task</label>
-                <select id="reg-site-task" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                  <option value="general">general</option>
-                  <option value="shopping">shopping</option>
-                  <option value="travel">travel</option>
-                  <option value="forum">forum</option>
-                  <option value="custom">custom</option>
-                </select>
+                <label for="reg-site-name" class="block text-xs font-medium text-slate-300 mb-1">Site Name</label>
+                <input id="reg-site-name" type="text" required minlength="2" maxlength="128" placeholder="Acme Global Store"
+                       class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
               </div>
+
               <div>
-                <label for="reg-site-mode" class="block text-xs font-semibold text-slate-700 mb-1">Enforcement Mode</label>
-                <select id="reg-site-mode" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                  <option value="monitor">monitor (log only)</option>
-                  <option value="challenge">challenge</option>
-                  <option value="block">block</option>
-                </select>
+                <label for="reg-site-origins" class="block text-xs font-medium text-slate-300 mb-1">Allowed Origins (comma-separated)</label>
+                <input id="reg-site-origins" type="text" placeholder="https://acmestore.com, https://staging.acmestore.com"
+                       class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
+                <p class="text-[11px] text-slate-500 mt-1">Leave blank or use <code class="font-mono">*</code> for local/demo testing.</p>
               </div>
-            </div>
 
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label for="reg-site-threshold" class="block text-xs font-semibold text-slate-700 mb-1">Risk Threshold (0–100)</label>
-                <input id="reg-site-threshold" type="number" min="0" max="100" value="80"
-                       class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-mono text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-              </div>
-              <div>
-                <label for="reg-site-webhook" class="block text-xs font-semibold text-slate-700 mb-1">Webhook URL (optional)</label>
-                <input id="reg-site-webhook" type="url" maxlength="512" placeholder="https://api.example.com/hook"
-                       class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-mono text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-              </div>
-            </div>
-
-            <div id="reg-site-error" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium"></div>
-
-            <button id="register-site-submit-btn" type="submit"
-                    class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-sm">
-              Register Site &amp; Generate Snippet
-            </button>
-          </form>
-        </div>
-
-        <!-- Copy-Paste Install Snippet Panel -->
-        <div class="lg:col-span-7 saas-card p-6 space-y-4">
-          <div class="flex items-center justify-between gap-3 flex-wrap">
-            <div>
-              <h2 class="text-base font-bold text-slate-900">Install Snippet</h2>
-              <p class="text-xs text-slate-500 mt-0.5">Paste into your website&apos;s <code class="font-mono">&lt;head&gt;</code> tag—just like an analytics snippet.</p>
-            </div>
-            <span id="install-site-badge" class="hidden px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200"></span>
-          </div>
-
-          <div id="install-snippet-empty" class="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center text-xs text-slate-500">
-            Register a site on the left or click <strong>Install Snippet</strong> on any site below to view its <code class="font-mono">&lt;script&gt;</code> tag.
-          </div>
-
-          <div id="install-snippet-active" class="hidden space-y-4">
-            <div id="install-localhost-warning" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs leading-relaxed">
-              <strong>Localhost preview:</strong> This snippet currently points to <code class="font-mono" id="install-origin-preview">http://localhost:8000</code>. Deploy SentinelTrace to a public HTTPS origin (or set <code class="font-mono">PUBLIC_BASE_URL</code>) before pasting it into production customer websites.
-            </div>
-
-            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="text-slate-500 font-medium">Site ID:</span>
-                <code id="install-site-id" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 font-mono font-semibold"></code>
-                <span class="text-slate-500 font-medium ml-1">Origins:</span>
-                <code id="install-site-origins" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-mono truncate max-w-[220px]"></code>
-              </div>
-              <label class="flex items-center gap-1.5">
-                <span class="text-slate-500 font-medium">Task:</span>
-                <select id="install-snippet-task" class="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono text-slate-800 focus:ring-1 focus:ring-indigo-500">
-                  <option value="general">general</option>
-                  <option value="shopping">shopping</option>
-                  <option value="travel">travel</option>
-                  <option value="forum">forum</option>
-                  <option value="custom">custom</option>
-                </select>
-              </label>
-            </div>
-
-            <div class="relative rounded-xl bg-slate-900 border border-slate-800 p-4">
-              <pre id="install-snippet-code" class="text-xs font-mono text-sky-300 whitespace-pre-wrap break-all pr-24 select-all"></pre>
-              <button id="copy-snippet-btn" type="button"
-                      class="absolute top-3 right-3 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold transition shadow-sm">
-                Copy Tag
-              </button>
-            </div>
-
-            <div id="install-api-key-wrap" class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <span class="text-[11px] font-bold text-slate-700">Server-to-Server API Key</span>
-                <div class="flex items-center gap-2">
-                  <code id="install-api-key-value" class="text-[11px] font-mono text-slate-700">ws_live_••••••••••••</code>
-                  <button id="toggle-api-key-btn" type="button" class="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800">Reveal</button>
-                  <button id="copy-api-key-btn" type="button" class="text-[11px] font-semibold text-slate-600 hover:text-slate-900">Copy</button>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label for="reg-site-task" class="block text-xs font-medium text-slate-300 mb-1">Default Snippet Task</label>
+                  <select id="reg-site-task" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-blue-500">
+                    <option value="general">general</option>
+                    <option value="shopping">shopping</option>
+                    <option value="travel">travel</option>
+                    <option value="forum">forum</option>
+                    <option value="custom">custom</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="reg-site-mode" class="block text-xs font-medium text-slate-300 mb-1">Enforcement Mode</label>
+                  <select id="reg-site-mode" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-blue-500">
+                    <option value="monitor">monitor (log only)</option>
+                    <option value="challenge">challenge</option>
+                    <option value="block">block</option>
+                  </select>
                 </div>
               </div>
-              <p class="text-[11px] text-slate-500">
-                Use <code class="font-mono">Authorization: Bearer &lt;api_key&gt;</code> only from backend services. Browser pages authenticate via <code class="font-mono">data-site-id</code> and <code class="font-mono">Origin</code>—never put <code class="font-mono">api_key</code> in HTML.
-              </p>
+
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label for="reg-site-threshold" class="block text-xs font-medium text-slate-300 mb-1">Risk Threshold (0–100)</label>
+                  <input id="reg-site-threshold" type="number" min="0" max="100" value="80"
+                         class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-blue-500">
+                </div>
+                <div>
+                  <label for="reg-site-webhook" class="block text-xs font-medium text-slate-300 mb-1">Webhook URL (optional)</label>
+                  <input id="reg-site-webhook" type="url" maxlength="512" placeholder="https://api.example.com/hook"
+                         class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
+                </div>
+              </div>
+
+              <div id="reg-site-error" class="hidden p-2.5 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-xs font-medium"></div>
+
+              <button id="register-site-submit-btn" type="submit" class="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
+                Register Site &amp; Generate Snippet
+              </button>
+            </form>
+          </div>
+
+          <div class="lg:col-span-7 soc-card p-6 space-y-4">
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <h2 class="text-base font-bold text-white">Install Snippet</h2>
+                <p class="text-xs text-slate-400 mt-0.5">Paste into your website&apos;s <code class="font-mono text-blue-400">&lt;head&gt;</code> tag.</p>
+              </div>
+              <span id="install-site-badge" class="hidden px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-blue-500/15 text-blue-300 border border-blue-500/30"></span>
+            </div>
+
+            <div id="install-snippet-empty" class="p-6 rounded-xl bg-[#111a2b] border border-dashed border-slate-700 text-center text-xs text-slate-400">
+              Register a site on the left or click <strong class="text-slate-200">Install Snippet</strong> on any site below.
+            </div>
+
+            <div id="install-snippet-active" class="hidden space-y-4">
+              <div id="install-localhost-warning" class="hidden p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs leading-relaxed">
+                <strong>Localhost preview:</strong> This snippet currently points to <code class="font-mono" id="install-origin-preview">http://localhost:8000</code>. Set <code class="font-mono">PUBLIC_BASE_URL</code> before deploying to production.
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-slate-400 font-medium">Site ID:</span>
+                  <code id="install-site-id" class="px-2 py-0.5 rounded bg-[#111a2b] text-slate-200 font-mono font-semibold"></code>
+                  <span class="text-slate-400 font-medium ml-1">Origins:</span>
+                  <code id="install-site-origins" class="px-2 py-0.5 rounded bg-[#111a2b] text-slate-300 font-mono truncate max-w-[220px]"></code>
+                </div>
+                <label class="flex items-center gap-1.5">
+                  <span class="text-slate-400 font-medium">Task:</span>
+                  <select id="install-snippet-task" class="bg-[#111a2b] border border-slate-700/60 rounded px-2 py-1 text-xs font-mono text-slate-200">
+                    <option value="general">general</option>
+                    <option value="shopping">shopping</option>
+                    <option value="travel">travel</option>
+                    <option value="forum">forum</option>
+                    <option value="custom">custom</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="relative rounded-lg bg-[#0c1322] border border-slate-700/60 p-4">
+                <pre id="install-snippet-code" class="text-xs font-mono text-sky-300 whitespace-pre-wrap break-all pr-24 select-all"></pre>
+                <button id="copy-snippet-btn" type="button" class="absolute top-3 right-3 px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition">Copy Tag</button>
+              </div>
+
+              <div id="install-api-key-wrap" class="p-3.5 rounded-lg bg-[#111a2b] border border-slate-700/50 space-y-1.5">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="text-[11px] font-bold text-slate-200">Server-to-Server API Key</span>
+                  <div class="flex items-center gap-2">
+                    <code id="install-api-key-value" class="text-[11px] font-mono text-slate-300">ws_live_••••••••••••</code>
+                    <button id="toggle-api-key-btn" type="button" class="text-[11px] font-semibold text-blue-400 hover:text-blue-300">Reveal</button>
+                    <button id="copy-api-key-btn" type="button" class="text-[11px] font-semibold text-slate-400 hover:text-white">Copy</button>
+                  </div>
+                </div>
+                <p class="text-[11px] text-slate-400">
+                  Use <code class="font-mono text-slate-300">Authorization: Bearer &lt;api_key&gt;</code> only from backend services.
+                </p>
+              </div>
             </div>
           </div>
         </div>
 
-      </div>
-
-      <!-- Registered Sites Table -->
-      <div class="saas-card p-6 space-y-4">
-        <div class="flex items-center justify-between gap-3">
-          <div>
-            <h3 class="text-sm font-bold text-slate-900">Registered Sites</h3>
-            <p class="text-xs text-slate-500">Multi-tenant sites isolated by <code class="font-mono">site_id</code> and <code class="font-mono">allowed_origins</code>.</p>
+        <div class="soc-card p-6 space-y-4">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h3 class="text-sm font-semibold text-white">Registered Sites</h3>
+              <p class="text-xs text-slate-400">Multi-tenant sites isolated by <code class="font-mono text-blue-400">site_id</code> and <code class="font-mono text-blue-400">allowed_origins</code>.</p>
+            </div>
+            <button type="button" onclick="fetchSites()" class="px-3 py-1.5 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-xs font-medium text-slate-200 transition">Refresh</button>
           </div>
-          <button type="button" onclick="fetchSites()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 transition">
-            ↻ Refresh
-          </button>
-        </div>
 
-        <div class="overflow-x-auto rounded-xl border border-slate-200">
-          <table class="w-full text-left text-xs saas-table">
-            <thead class="bg-slate-50 text-slate-600 font-mono uppercase text-[10px] border-b border-slate-200">
-              <tr>
-                <th class="py-3 px-3.5">Site Name</th>
-                <th class="py-3 px-3.5">Site ID</th>
-                <th class="py-3 px-3.5">Allowed Origins</th>
-                <th class="py-3 px-3.5">Policy</th>
-                <th class="py-3 px-3.5">Sessions</th>
-                <th class="py-3 px-3.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="sites-table-tbody" class="divide-y divide-slate-100 text-slate-700">
-              <tr><td colspan="6" class="py-8 text-center text-slate-400">Loading registered sites...</td></tr>
-            </tbody>
-          </table>
+          <div class="overflow-x-auto rounded-lg border border-slate-700/50">
+            <table class="w-full text-left text-xs saas-table">
+              <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
+                <tr>
+                  <th class="py-3 px-3.5">Site Name</th>
+                  <th class="py-3 px-3.5">Site ID</th>
+                  <th class="py-3 px-3.5">Allowed Origins</th>
+                  <th class="py-3 px-3.5">Policy</th>
+                  <th class="py-3 px-3.5">Sessions</th>
+                  <th class="py-3 px-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="sites-table-tbody" class="divide-y divide-slate-800 text-slate-300">
+                <tr><td colspan="6" class="py-8 text-center text-slate-500">Loading registered sites...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Command Palette Modal (Ctrl+K / ⌘K) -->
+  <div id="cmd-palette-modal" class="fixed inset-0 z-[100] hidden items-start justify-center pt-20 px-4 cmd-palette-backdrop" role="dialog" aria-modal="true" aria-label="Quick Command Palette">
+    <div class="w-full max-w-lg rounded-xl bg-[#1A2536] border border-slate-700/70 shadow-2xl overflow-hidden animate-fade-in">
+      <div class="flex items-center gap-3 px-4 py-3 border-b border-slate-700/60">
+        <span class="text-blue-400 font-mono text-sm">⌘</span>
+        <input id="cmd-palette-input" type="text" placeholder="Jump to page, run benchmark, or open Demo Site..." class="w-full bg-transparent text-sm text-white placeholder-slate-400 focus:outline-none">
+        <button type="button" onclick="closeCommandPalette()" class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">ESC</button>
       </div>
+      <div id="cmd-palette-list" class="max-h-80 overflow-y-auto p-2 space-y-1 text-xs"></div>
+      <div class="px-4 py-2 border-t border-slate-700/60 bg-[#111a2b] flex items-center justify-between text-[10px] font-mono text-slate-400">
+        <span>↑↓ Navigate · ↵ Select</span>
+        <span>SentinelTrace Command</span>
+      </div>
+    </div>
+  </div>
 
-    </section>
+  <!-- SOC UI Helpers + Theme Toggle + Constellation + Card Glow + Command Palette -->
+  <script>
+    if (window.lucide) window.lucide.createIcons();
 
-  </main>
+    // Light / Dark Mode Toggle with Chart.js sync
+    function applyTheme(mode) {
+      const html = document.documentElement;
+      if (mode === 'light') {
+        html.classList.remove('dark');
+        html.classList.add('light');
+      } else {
+        html.classList.remove('light');
+        html.classList.add('dark');
+      }
+      localStorage.setItem('sentinel_theme', mode);
+
+      // Update Chart.js colors dynamically if charts are initialized
+      const isLight = mode === 'light';
+      const gridColor = isLight ? 'rgba(15, 23, 42, 0.07)' : 'rgba(148, 163, 184, 0.08)';
+      const tickColor = isLight ? '#475569' : '#94A3B8';
+      const legendColor = isLight ? '#334155' : '#CBD5E1';
+      if (typeof timelineChart !== 'undefined' && timelineChart) {
+        timelineChart.options.plugins.legend.labels.color = legendColor;
+        timelineChart.options.scales.x.grid.color = gridColor;
+        timelineChart.options.scales.x.ticks.color = tickColor;
+        timelineChart.options.scales.y.grid.color = gridColor;
+        timelineChart.options.scales.y.ticks.color = tickColor;
+        timelineChart.update('none');
+      }
+      if (typeof distributionChart !== 'undefined' && distributionChart) {
+        distributionChart.data.datasets[0].borderColor = isLight ? '#ffffff' : '#1A2536';
+        distributionChart.update('none');
+      }
+      if (typeof keystrokeChart !== 'undefined' && keystrokeChart) {
+        keystrokeChart.options.scales.x.ticks.color = tickColor;
+        keystrokeChart.options.scales.y.grid.color = gridColor;
+        keystrokeChart.options.scales.y.ticks.color = tickColor;
+        keystrokeChart.update('none');
+      }
+    }
+
+    function toggleThemeMode() {
+      const isLight = document.documentElement.classList.contains('light');
+      applyTheme(isLight ? 'dark' : 'light');
+    }
+
+    // Apply saved theme on load
+    (function () {
+      const saved = localStorage.getItem('sentinel_theme') || 'dark';
+      applyTheme(saved);
+    })();
+
+    // Card Spotlight Glow + Live Cursor Sensor Pill
+    (function () {
+      const velEl = document.getElementById('hud-velocity');
+      let lastPt = null;
+      document.addEventListener('mousemove', function (e) {
+        const cards = document.querySelectorAll('.soc-card, .saas-card');
+        for (let i = 0; i < cards.length; i++) {
+          const card = cards[i];
+          const rect = card.getBoundingClientRect();
+          if (e.clientX >= rect.left - 60 && e.clientX <= rect.right + 60 &&
+              e.clientY >= rect.top - 60 && e.clientY <= rect.bottom + 60) {
+            card.style.setProperty('--mouse-x', (e.clientX - rect.left) + 'px');
+            card.style.setProperty('--mouse-y', (e.clientY - rect.top) + 'px');
+          }
+        }
+        if (velEl) {
+          const now = performance.now();
+          if (lastPt) {
+            const dt = Math.max(1, now - lastPt.t) / 1000;
+            const dist = Math.hypot(e.clientX - lastPt.x, e.clientY - lastPt.y);
+            velEl.textContent = Math.min(4500, Math.round(dist / dt)) + ' px/s';
+          }
+          lastPt = { x: e.clientX, y: e.clientY, t: now };
+        }
+      }, { passive: true });
+    })();
+
+    // Subtle Neural Constellation Canvas + Particle Toggle Switch (22ons3q)
+    (function initConstellation() {
+      const canvas = document.getElementById('soc-constellation-canvas');
+      const swBtn = document.getElementById('particle-fx-toggle');
+      const swCanvas = document.getElementById('particle-switch-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      let w = 0, h = 0;
+      const nodes = [];
+      const bursts = [];
+      let meshActive = true;
+      let mouse = { x: -9999, y: -9999 };
+      function resize() { w = canvas.width = window.innerWidth; h = canvas.height = window.innerHeight; }
+      resize();
+      window.addEventListener('resize', resize, { passive: true });
+      window.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; }, { passive: true });
+      for (let i = 0; i < 42; i++) {
+        nodes.push({ x: Math.random() * w, y: Math.random() * h, vx: (Math.random() - 0.5) * 0.35, vy: (Math.random() - 0.5) * 0.35, r: 1.1 + Math.random() * 1.2 });
+      }
+
+      // Embedded Particle Field inside the Toggle Switch
+      const swCtx = swCanvas ? swCanvas.getContext('2d') : null;
+      const swDots = Array.from({ length: 24 }, () => ({
+        x: Math.random() * 88, y: Math.random() * 30,
+        vx: 0.25 + Math.random() * 0.55, vy: (Math.random() - 0.5) * 0.3,
+        r: 0.7 + Math.random() * 1.0
+      }));
+      if (swCanvas) { swCanvas.width = 88; swCanvas.height = 30; }
+
+      if (swBtn) {
+        swBtn.addEventListener('click', function () {
+          meshActive = swBtn.getAttribute('aria-pressed') !== 'true';
+          swBtn.setAttribute('aria-pressed', meshActive ? 'true' : 'false');
+          const rect = swBtn.getBoundingClientRect();
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          for (let k = 0; k < 28; k++) {
+            const ang = (Math.PI * 2 * k) / 28 + Math.random() * 0.2;
+            const spd = 1.6 + Math.random() * 4.2;
+            bursts.push({ x: cx, y: cy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, life: 1.0, c: meshActive ? '#38bdf8' : '#64748b' });
+          }
+        });
+      }
+
+      function draw() {
+        if (!document.hidden) {
+          ctx.clearRect(0, 0, w, h);
+          const isLight = document.documentElement.classList.contains('light');
+          const limit = meshActive ? nodes.length : 10;
+          for (let i = 0; i < limit; i++) {
+            const n = nodes[i];
+            n.x += n.vx; n.y += n.vy;
+            if (n.x < 0 || n.x > w) n.vx *= -1;
+            if (n.y < 0 || n.y > h) n.vy *= -1;
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+            ctx.fillStyle = isLight ? 'rgba(37, 99, 235, 0.22)' : 'rgba(59, 130, 246, 0.38)';
+            ctx.fill();
+            for (let j = i + 1; j < limit; j++) {
+              const m = nodes[j];
+              const d = Math.hypot(n.x - m.x, n.y - m.y);
+              if (d < 140) {
+                ctx.beginPath(); ctx.moveTo(n.x, n.y); ctx.lineTo(m.x, m.y);
+                ctx.strokeStyle = isLight ? `rgba(37, 99, 235, ${(1 - d / 140) * 0.08})` : `rgba(59, 130, 246, ${(1 - d / 140) * 0.13})`;
+                ctx.lineWidth = 1; ctx.stroke();
+              }
+            }
+            const md = Math.hypot(n.x - mouse.x, n.y - mouse.y);
+            if (md < 170) {
+              ctx.beginPath(); ctx.moveTo(n.x, n.y); ctx.lineTo(mouse.x, mouse.y);
+              ctx.strokeStyle = isLight ? `rgba(37, 99, 235, ${(1 - md / 170) * 0.16})` : `rgba(56, 189, 248, ${(1 - md / 170) * 0.26})`;
+              ctx.lineWidth = 1; ctx.stroke();
+            }
+          }
+          for (let b = bursts.length - 1; b >= 0; b--) {
+            const sp = bursts[b];
+            sp.x += sp.vx; sp.y += sp.vy; sp.life -= 0.032;
+            if (sp.life <= 0) { bursts.splice(b, 1); continue; }
+            ctx.globalAlpha = sp.life;
+            ctx.beginPath(); ctx.arc(sp.x, sp.y, 2, 0, Math.PI * 2);
+            ctx.fillStyle = sp.c; ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+          if (swCtx) {
+            swCtx.clearRect(0, 0, 88, 30);
+            for (let d = 0; d < swDots.length; d++) {
+              const p = swDots[d];
+              p.x += meshActive ? p.vx : p.vx * 0.2;
+              p.y += p.vy;
+              if (p.x > 88) p.x = 0;
+              if (p.y < 0 || p.y > 30) p.vy *= -1;
+              swCtx.beginPath(); swCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+              swCtx.fillStyle = meshActive ? 'rgba(56, 189, 248, 0.7)' : 'rgba(148, 163, 184, 0.3)';
+              swCtx.fill();
+            }
+          }
+        }
+        requestAnimationFrame(draw);
+      }
+      requestAnimationFrame(draw);
+    })();
+
+    // Command Palette (Ctrl+K / ⌘K)
+    (function initCommandPalette() {
+      const modal = document.getElementById('cmd-palette-modal');
+      const input = document.getElementById('cmd-palette-input');
+      const list = document.getElementById('cmd-palette-list');
+      if (!modal || !input || !list) return;
+      const commands = [
+        { label: 'Overview Dashboard', hint: 'Overview', action: () => document.querySelector('[data-target="tab-overview"]')?.click() },
+        { label: 'Live Monitor', hint: 'Overview', action: () => document.querySelector('[data-target="tab-sessions"]')?.click() },
+        { label: 'Session Explorer & 2D Replay', hint: 'Detection', action: () => document.querySelector('[data-target="tab-explorer"]')?.click() },
+        { label: 'Attack Simulator', hint: 'Detection', action: () => document.querySelector('[data-target="tab-adversarial"]')?.click() },
+        { label: 'Benchmark Lab', hint: 'Intelligence', action: () => document.querySelector('[data-target="tab-experiments"]')?.click() },
+        { label: 'Sites & SDK', hint: 'Admin', action: () => document.querySelector('[data-target="tab-sites"]')?.click() },
+        { label: 'System Health', hint: 'Admin', action: () => document.querySelector('[data-target="tab-health"]')?.click() },
+        { label: 'Detection Settings', hint: 'Admin', action: () => document.querySelector('[data-target="tab-settings"]')?.click() },
+        { label: 'Toggle Light / Dark Mode', hint: 'Theme', action: () => toggleThemeMode() },
+        { label: 'Load Sample Demo Data', hint: 'Action', action: () => document.getElementById('seed-demo-btn')?.click() }
+      ];
+      let selectedIdx = 0; let filtered = commands.slice();
+      function render() {
+        list.innerHTML = filtered.map((c, i) => `
+          <button type="button" data-cmd-idx="${i}" class="cmd-item w-full flex items-center justify-between px-3 py-2 rounded-lg border border-transparent text-left text-slate-200 hover:bg-white/5 transition ${i === selectedIdx ? 'selected' : ''}">
+            <span class="font-medium">${c.label}</span>
+            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400">${c.hint}</span>
+          </button>
+        `).join('') || '<div class="py-6 text-center text-slate-400">No matching commands</div>';
+        list.querySelectorAll('.cmd-item').forEach(b => b.addEventListener('click', () => {
+          const idx = Number(b.dataset.cmdIdx);
+          if (filtered[idx]) { closeCommandPalette(); filtered[idx].action(); }
+        }));
+      }
+      window.openCommandPalette = function () { modal.classList.remove('hidden'); modal.classList.add('flex'); input.value = ''; filtered = commands.slice(); selectedIdx = 0; render(); setTimeout(() => input.focus(), 20); };
+      window.closeCommandPalette = function () { modal.classList.add('hidden'); modal.classList.remove('flex'); };
+      input.addEventListener('input', () => { const q = input.value.trim().toLowerCase(); filtered = commands.filter(c => c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q)); selectedIdx = 0; render(); });
+      input.addEventListener('keydown', e => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); selectedIdx = Math.min(filtered.length - 1, selectedIdx + 1); render(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); selectedIdx = Math.max(0, selectedIdx - 1); render(); }
+        else if (e.key === 'Enter' && filtered[selectedIdx]) { e.preventDefault(); const a = filtered[selectedIdx].action; closeCommandPalette(); a(); }
+      });
+      modal.addEventListener('click', e => { if (e.target === modal) closeCommandPalette(); });
+      document.addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); modal.classList.contains('hidden') ? openCommandPalette() : closeCommandPalette(); }
+        else if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeCommandPalette();
+      });
+    })();
+
+    function toggleMobileSidebar(open) {
+      const sb = document.getElementById('soc-sidebar');
+      const bd = document.getElementById('sidebar-backdrop');
+      if (!sb || !bd) return;
+      if (open) {
+        sb.classList.remove('-translate-x-full');
+        bd.classList.remove('hidden');
+      } else {
+        sb.classList.add('-translate-x-full');
+        bd.classList.add('hidden');
+      }
+    }
+
+    // Wire topbar session search to Live Monitor search
+    const topSearch = document.getElementById('topbar-session-search');
+    if (topSearch) {
+      topSearch.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          const monitorInput = document.getElementById('session-search-input');
+          if (monitorInput) {
+            monitorInput.value = topSearch.value;
+            monitorInput.dispatchEvent(new Event('input'));
+          }
+          const btn = document.querySelector('[data-target="tab-sessions"]');
+          if (btn) btn.click();
+        }
+      });
+    }
+
+    // Overview time-range & quick-filter pills
+    document.querySelectorAll('#overview-timerange-pills .filter-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#overview-timerange-pills .filter-pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (typeof refreshAll === 'function') refreshAll();
+      });
+    });
+
+    document.querySelectorAll('#overview-traffic-filters .filter-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#overview-traffic-filters .filter-pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const cls = btn.dataset.trafficFilter;
+        const sel = document.getElementById('session-filter-class');
+        if (sel && (cls === 'ALL' || cls === 'HUMAN' || cls === 'TRADITIONAL_AUTOMATION' || cls === 'AGENTIC_AI')) {
+          sel.value = cls;
+        }
+      });
+    });
+
+    // Forensic replay event layer toggles
+    document.querySelectorAll('#replay-event-toggles .filter-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#replay-event-toggles .filter-pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    // Settings slider + numeric input two-way sync
+    function bindSettingPair(rangeId, numId, defaultVal) {
+      const r = document.getElementById(rangeId);
+      const n = document.getElementById(numId);
+      const badge = document.getElementById('settings-unsaved-badge');
+      if (!r || !n) return;
+      r.addEventListener('input', () => { n.value = r.value; if (badge) badge.classList.remove('hidden'); });
+      n.addEventListener('input', () => { r.value = n.value; if (badge) badge.classList.remove('hidden'); });
+    }
+    bindSettingPair('setting-straightness-range', 'setting-straightness-num', 0.95);
+    bindSettingPair('setting-dtw-range', 'setting-dtw-num', 0.94);
+    bindSettingPair('setting-keycv-range', 'setting-keycv-num', 0.05);
+
+    function resetDetectionSettings() {
+      const pairs = [
+        ['setting-straightness-range', 'setting-straightness-num', '0.95'],
+        ['setting-dtw-range', 'setting-dtw-num', '0.94'],
+        ['setting-keycv-range', 'setting-keycv-num', '0.05']
+      ];
+      pairs.forEach(([rId, nId, val]) => {
+        const r = document.getElementById(rId);
+        const n = document.getElementById(nId);
+        if (r) r.value = val;
+        if (n) n.value = val;
+      });
+      const badge = document.getElementById('settings-unsaved-badge');
+      if (badge) badge.classList.add('hidden');
+    }
+
+    function confirmAndRetrain() {
+      if (!confirm('Save threshold configuration and retrain classifiers on current labeled dataset?')) return;
+      const badge = document.getElementById('settings-unsaved-badge');
+      if (badge) badge.classList.add('hidden');
+      if (typeof triggerModelRetrain === 'function') triggerModelRetrain();
+    }
+
+    function exportBenchmarkReport(fmt) {
+      const rows = [
+        ['Experiment', 'Accuracy', 'Macro_F1'],
+        ['Exp_A_Browser_Only', document.getElementById('exp-a-acc')?.textContent || '', document.getElementById('exp-a-f1')?.textContent || ''],
+        ['Exp_B_Behavioral_Only', document.getElementById('exp-b-acc')?.textContent || '', document.getElementById('exp-b-f1')?.textContent || ''],
+        ['Exp_C_Combined_ML', document.getElementById('exp-c-acc')?.textContent || '', document.getElementById('exp-c-f1')?.textContent || ''],
+        ['Exp_D_Full_5_Layer', document.getElementById('exp-d-acc')?.textContent || '', document.getElementById('exp-d-f1')?.textContent || '']
+      ];
+      const content = fmt === 'json'
+        ? JSON.stringify({ exported_at: new Date().toISOString(), experiments: rows.slice(1).map(r => ({ name: r[0], accuracy: r[1], macro_f1: r[2] })) }, null, 2)
+        : rows.map(r => r.join(',')).join('\n');
+      const blob = new Blob([content], { type: fmt === 'json' ? 'application/json' : 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `sentineltrace-benchmark.${fmt}`;
+      a.click();
+    }
+
+    async function runAllAdversarialScenarios() {
+      const types = ['simple_bot', 'synthetic_jitter', 'trajectory_replay', 'cross_context', 'simulated_agent'];
+      const wrap = document.getElementById('adv-summary-matrix');
+      const tbody = document.getElementById('adv-summary-tbody');
+      if (!wrap || !tbody) return;
+      wrap.classList.remove('hidden');
+      tbody.innerHTML = '<tr><td colspan="4" class="py-4 text-center text-slate-400">Running all 5 adversarial scenarios...</td></tr>';
+      const rows = [];
+      for (const t of types) {
+        try {
+          const res = await fetch('/api/adversarial/simulate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ attack_type: t })
+          });
+          const d = await res.json();
+          const layers = [
+            d.l1_result?.includes('TRIGGER') ? 'L1' : null,
+            (d.l2_result?.includes('BOT') || d.l2_result?.includes('AUTOMATION') || d.l2_result?.includes('AGENT')) ? 'L2' : null,
+            d.l3_result?.includes('OUTLIER') ? 'L3' : null,
+            d.l4_result?.includes('REPLAY') ? 'L4' : null,
+            d.l5_result?.includes('VIOLATION') ? 'L5' : null
+          ].filter(Boolean).join(', ') || 'None';
+          const detected = d.final_verdict !== 'HUMAN';
+          rows.push(`<tr>
+            <td class="py-2.5 px-4 font-mono text-white">${t}</td>
+            <td class="py-2.5 px-4 font-semibold">${d.final_verdict}</td>
+            <td class="py-2.5 px-4 font-mono text-slate-300">${layers}</td>
+            <td class="py-2.5 px-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${detected ? 'badge-human' : 'badge-bot'}">${detected ? 'DETECTED' : 'MISSED'}</span></td>
+          </tr>`);
+        } catch (e) {
+          rows.push(`<tr><td class="py-2.5 px-4 font-mono">${t}</td><td colspan="3" class="py-2.5 px-4 text-red-400">Error running scenario</td></tr>`);
+        }
+      }
+      tbody.innerHTML = rows.join('');
+    }
+  </script>
 
   <!-- Dashboard JavaScript -->
   <script src="/static/dashboard.js"></script>
 </body>
 </html>
-
-
