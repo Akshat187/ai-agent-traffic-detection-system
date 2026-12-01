@@ -16,6 +16,7 @@ from packages.database.db import get_db
 from packages.database.models import SessionRecord, SessionFeedback
 from packages.database.schemas import OverviewStatsResponse, SessionSummary
 from packages.database.repository import build_session_summary, apply_source_filter
+from apps.api.auth import AdminPrincipal, require_admin
 
 router = APIRouter(prefix="/api/v1/stats", tags=["Statistics"])
 logger = logging.getLogger("websense.stats")
@@ -26,7 +27,8 @@ def get_overview_stats(
     site_id: Optional[str] = Query(None),
     source: Optional[str] = Query(None),
     include_low_signal: bool = Query(False, description="Whether to include low-signal/near-empty sessions in overview stats"),
-    db: Session = Depends(get_db)
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
 ):
     """Computes aggregated dashboard metrics, actor class distribution, and average confidence, filtering out low-signal phantom sessions by default."""
     low_signal_query = db.query(SessionRecord).filter(SessionRecord.data_quality == "low_signal")
@@ -148,7 +150,10 @@ def get_overview_stats(
 
 
 @router.get("/feedback")
-def get_feedback_stats(db: Session = Depends(get_db)):
+def get_feedback_stats(
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """
     Computes live real-world accuracy and 3x3 confusion matrix from verified
     user/analyst feedback (latest feedback per unique session_id).

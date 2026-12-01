@@ -32,6 +32,14 @@ from packages.database.schemas import (
     SessionFeedbackRequest,
     SessionFeedbackResponse,
 )
+from apps.api.auth import (
+    AdminPrincipal,
+    extract_client_ip,
+    hash_site_api_key,
+    record_audit_log,
+    require_admin,
+    verify_site_key_against_record,
+)
 from apps.api.dependencies import get_detection_engine, DecisionEngine
 from apps.api.config import settings
 from apps.api.observability import correlation_session_id, correlation_site_id, metrics_registry
@@ -97,12 +105,33 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _origin_matches_allowed_origins(origin: Optional[str], allowed_origins: Optional[str]) -> bool:
+    """Returns True if an origin string matches a comma-separated site allowed_origins policy."""
+    if not allowed_origins or allowed_origins.strip() == "*":
+        return True
+    if not origin:
+        return False
+
+    parsed_origin = urlparse(origin)
+    origin_host = f"{parsed_origin.scheme}://{parsed_origin.netloc}".rstrip("/")
+    allowed_list = [o.strip().rstrip("/") for o in allowed_origins.split(",") if o.strip()]
+
+    for allowed in allowed_list:
+        if allowed == "*" or allowed == origin_host:
+            return True
+        if allowed.startswith("*."):
+            suffix = allowed[1:]  # .example.com
+            if parsed_origin.netloc.endswith(suffix):
+                return True
+    return False
+
+
 def _validate_site_origin(site: SiteRecord, request: Request, require_origin_when_restricted: bool = True):
     """
     Validates that the incoming request origin is authorized for the given site.
     If allowed_origins is '*', all origins are permitted.
     """
-    if not site.allowed_origins or site.allowed_origins == "*":
+    if not site.allowed_origins or site.allowed_origins.strip() == "*":
         return True
 
     origin = request.headers.get("origin") or request.headers.get("referer") or ""
@@ -114,20 +143,11 @@ def _validate_site_origin(site: SiteRecord, request: Request, require_origin_whe
             )
         return True
 
+    if _origin_matches_allowed_origins(origin, site.allowed_origins):
+        return True
+
     parsed_origin = urlparse(origin)
     origin_host = f"{parsed_origin.scheme}://{parsed_origin.netloc}".rstrip("/")
-
-    allowed_list = [o.strip().rstrip("/") for o in site.allowed_origins.split(",") if o.strip()]
-
-    for allowed in allowed_list:
-        if allowed == "*" or allowed == origin_host:
-            return True
-        # Check wildcard subdomains e.g. *.example.com
-        if allowed.startswith("*."):
-            suffix = allowed[1:]  # .example.com
-            if parsed_origin.netloc.endswith(suffix):
-                return True
-
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=f"Origin '{origin_host}' is not authorized for site '{site.site_id}'."
@@ -141,13 +161,14 @@ def verify_site_access(
 ) -> Optional[SiteRecord]:
     """
     Validates site_id + Origin (browser SDK) or Authorization: Bearer ws_live_... (server-to-server).
+    Supports header X-Sentinel-Site-ID if site_id omitted from body.
     """
     auth_header = request.headers.get("authorization", "")
     bearer_token = ""
     if auth_header.lower().startswith("bearer "):
         bearer_token = auth_header[7:].strip()
 
-    site_id = payload.site_id
+    site_id = payload.site_id or (request.headers.get("x-sentinel-site-id") or "").strip() or None
     site: Optional[SiteRecord] = None
 
     if site_id:
@@ -158,7 +179,7 @@ def verify_site_access(
             raise HTTPException(status_code=403, detail=f"Site '{site_id}' is currently deactivated.")
 
         if bearer_token:
-            if not site.api_key or not secrets.compare_digest(bearer_token, site.api_key):
+            if not verify_site_key_against_record(bearer_token, site):
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Invalid API key for the specified site.",
@@ -166,7 +187,11 @@ def verify_site_access(
         else:
             _validate_site_origin(site, request)
     elif bearer_token:
-        site = db.query(SiteRecord).filter(SiteRecord.api_key == bearer_token).first()
+        token_hash = hash_site_api_key(bearer_token)
+        site = db.query(SiteRecord).filter(SiteRecord.api_key_hash == token_hash).first()
+        if not site:
+            candidates = db.query(SiteRecord).filter(SiteRecord.api_key.isnot(None)).all()
+            site = next((c for c in candidates if verify_site_key_against_record(bearer_token, c)), None)
         if not site:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -276,12 +301,46 @@ def ingest_session(
             threshold = (site.risk_threshold if site and site.risk_threshold is not None else 80)
             is_high_risk = (float(result.get("risk_score", 0.0)) >= threshold) or (result.get("predicted_label") == "AGENTIC_AI")
             if site and site.webhook_url and is_high_risk:
-                background_tasks.add_task(_send_webhook_alert, site.webhook_url, site.api_key or "", ws_event)
+                background_tasks.add_task(_send_webhook_alert, site.webhook_url, site.api_key_hash or "", ws_event)
 
         return ClassificationResponse(**result)
     finally:
         correlation_session_id.reset(tok_sid)
         correlation_site_id.reset(tok_site)
+
+
+@router.get("/study-visits")
+def list_study_visits(
+    visitor_id: str = Query(..., min_length=8, max_length=64),
+    limit: int = Query(50, ge=1, le=50),
+    db: Session = Depends(get_db),
+):
+    """
+    Visitor-scoped lookup for /visitor/study returning non-synthetic page visits
+    on the honey-suite without exposing cross-tenant analytics or telemetry.
+    """
+    rows = (
+        db.query(SessionRecord)
+        .filter(
+            SessionRecord.visitor_id == visitor_id,
+            SessionRecord.site_id == settings.DEFAULT_SITE_ID,
+            SessionRecord.is_synthetic.is_(False),
+        )
+        .order_by(SessionRecord.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "session_id": s.session_id,
+            "task": s.task,
+            "page_path": s.page_path,
+            "predicted_label": s.predicted_label,
+            "ground_truth_label": s.ground_truth_label,
+            "data_source": s.data_source,
+        }
+        for s in rows
+    ]
 
 
 @router.get("", response_model=List[SessionSummary])
@@ -293,7 +352,8 @@ def list_sessions(
     source: Optional[str] = Query(None),
     journey_id: Optional[str] = Query(None, description="Only page visits of this tab journey"),
     visitor_id: Optional[str] = Query(None, description="Filter by visitor_id"),
-    db: Session = Depends(get_db)
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
 ):
     """Lists recent page visits (one row per visit) with optional filters."""
     query = db.query(SessionRecord).order_by(SessionRecord.created_at.desc())
@@ -317,7 +377,11 @@ def list_sessions(
 
 
 @router.get("/{session_id}/timeline")
-def get_session_timeline(session_id: str, db: Session = Depends(get_db)):
+def get_session_timeline(
+    session_id: str,
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """Verdict after every accepted chunk of this page visit (confidence timeline)."""
     if not db.query(SessionRecord.session_id).filter(SessionRecord.session_id == session_id).first():
         raise HTTPException(status_code=404, detail="Session not found")
@@ -348,15 +412,8 @@ def get_session_timeline(session_id: str, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/{session_id}/history", response_model=SessionDetailResponse)
-def get_session_history(session_id: str, db: Session = Depends(get_db)):
-    """Session history inspection endpoint (alias for get_session_detail)."""
-    return get_session_detail(session_id=session_id, db=db)
-
-
-@router.get("/{session_id}", response_model=SessionDetailResponse)
-def get_session_detail(session_id: str, db: Session = Depends(get_db)):
-    """Fetches full session details including 2D trajectory coordinates, features, and layer breakdown."""
+def _build_session_detail_response(session_id: str, db: Session) -> SessionDetailResponse:
+    """Builds full session details including 2D trajectory coordinates, features, and layer breakdown."""
     session = db.query(SessionRecord).filter(SessionRecord.session_id == session_id).first()
     if not session:
         logger.warning("session_detail_not_found session_id=%s", session_id)
@@ -442,10 +499,32 @@ def get_session_detail(session_id: str, db: Session = Depends(get_db)):
     )
 
 
+@router.get("/{session_id}/history", response_model=SessionDetailResponse)
+def get_session_history(
+    session_id: str,
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Session history inspection endpoint (alias for get_session_detail)."""
+    return _build_session_detail_response(session_id=session_id, db=db)
+
+
+@router.get("/{session_id}", response_model=SessionDetailResponse)
+def get_session_detail(
+    session_id: str,
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Fetches full session details including 2D trajectory coordinates, features, and layer breakdown."""
+    return _build_session_detail_response(session_id=session_id, db=db)
+
+
 @router.post("/{session_id}/feedback", response_model=SessionFeedbackResponse, status_code=status.HTTP_201_CREATED)
 def submit_session_feedback(
     session_id: str,
     payload: SessionFeedbackRequest,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """
@@ -476,6 +555,20 @@ def submit_session_feedback(
     )
     session.ground_truth_label = analyst_label
     db.add(feedback)
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="session.feedback.submit",
+        target_type="session",
+        target_id=session_id,
+        details={
+            "predicted_label": predicted,
+            "analyst_label": analyst_label,
+            "is_correct": is_correct,
+        },
+        client_ip=extract_client_ip(request),
+    )
     db.commit()
     db.refresh(feedback)
 
@@ -542,7 +635,11 @@ def record_human_study_consent(
 
 
 @router.get("/{session_id}/feedback")
-def get_session_feedback(session_id: str, db: Session = Depends(get_db)):
+def get_session_feedback(
+    session_id: str,
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """Returns whether a session has been verified by an analyst/user and the latest feedback record."""
     session = db.query(SessionRecord.session_id).filter(SessionRecord.session_id == session_id).first()
     if not session:

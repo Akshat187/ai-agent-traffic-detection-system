@@ -5,11 +5,14 @@ Active-Learning Model Retrain, Threshold Configuration & Hot-Reload Endpoint for
 import pickle
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_admin
 from apps.api.config import settings
 from apps.api.dependencies import get_detection_engine
+from packages.database.db import get_db
 from packages.detection.engine import DecisionEngine
 from packages.detection.ml_classifier import BehavioralClassifier
 from packages.version import MODEL_VERSION
@@ -57,7 +60,10 @@ def _current_config(engine: DecisionEngine) -> dict:
 
 
 @router.get("/config")
-def get_model_config(engine: DecisionEngine = Depends(get_detection_engine)):
+def get_model_config(
+    _admin: AdminPrincipal = Depends(require_admin),
+    engine: DecisionEngine = Depends(get_detection_engine),
+):
     """Returns active threshold parameters and runtime model configuration."""
     return _current_config(engine)
 
@@ -65,16 +71,38 @@ def get_model_config(engine: DecisionEngine = Depends(get_detection_engine)):
 @router.post("/config")
 def update_model_config(
     payload: ThresholdConfigRequest,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
     engine: DecisionEngine = Depends(get_detection_engine),
 ):
     """Updates live detection thresholds on the running DecisionEngine."""
     _apply_thresholds(engine, payload)
-    return {"status": "updated", **_current_config(engine)}
+    cfg = _current_config(engine)
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="model.config.update",
+        target_type="model",
+        target_id=MODEL_VERSION,
+        details={
+            "straightness_threshold": cfg["straightness_threshold"],
+            "replay_similarity_threshold": cfg["replay_similarity_threshold"],
+            "key_cv_threshold": cfg["key_cv_threshold"],
+        },
+        client_ip=extract_client_ip(request),
+        commit=True,
+    )
+    return {"status": "updated", **cfg}
 
 
 @router.post("/retrain")
 def trigger_model_retrain(
+    request: Request,
     payload: Optional[ThresholdConfigRequest] = None,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
     engine: DecisionEngine = Depends(get_detection_engine),
 ):
     """
@@ -111,4 +139,19 @@ def trigger_model_retrain(
         "hot_reloaded": promoted,
         "config": _current_config(engine),
     }
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="model.retrain",
+        target_type="model",
+        target_id=MODEL_VERSION,
+        details={
+            "promoted": promoted,
+            "hot_reloaded": promoted,
+            "candidate_f1": response_payload.get("candidate_f1"),
+        },
+        client_ip=extract_client_ip(request),
+        commit=True,
+    )
     return response_payload

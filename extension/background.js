@@ -43,6 +43,17 @@ async function getConfiguredHost() {
   return DEFAULT_HOST;
 }
 
+async function getConfiguredApiKeys() {
+  try {
+    const storage = await chrome.storage.local.get(['websenseApiKey', 'websenseAdminKey']);
+    return {
+      siteApiKey: (storage && typeof storage.websenseApiKey === 'string') ? storage.websenseApiKey.trim() : '',
+      adminApiKey: (storage && typeof storage.websenseAdminKey === 'string') ? storage.websenseAdminKey.trim() : '',
+    };
+  } catch (_) {}
+  return { siteApiKey: '', adminApiKey: '' };
+}
+
 async function persistTabVerdict(tabId, verdict) {
   if (!tabId || !verdict) return;
   tabVerdicts.set(tabId, verdict);
@@ -207,11 +218,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         let resp = null;
         let fetchErr = null;
 
+        const { siteApiKey } = await getConfiguredApiKeys();
         const reqHeaders = {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer ws_live_chrome_ext_default_key',
           'X-Sentinel-Site-ID': 'site_chrome_extension'
         };
+        if (siteApiKey) {
+          reqHeaders['Authorization'] = `Bearer ${siteApiKey}`;
+        }
 
         try {
           resp = await fetchWithTimeout(endpoint, {
@@ -270,13 +284,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       try {
         const baseHost = await getConfiguredHost();
+        const { adminApiKey } = await getConfiguredApiKeys();
         const path = `/api/v1/sessions/${encodeURIComponent(message.sessionId)}/feedback`;
         const primaryUrl = `${baseHost}${path}`;
         const headers = {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer ws_live_chrome_ext_default_key',
           'X-Sentinel-Site-ID': 'site_chrome_extension'
         };
+        if (adminApiKey) {
+          headers['X-Admin-Key'] = adminApiKey;
+        }
         const isPost = message.type === 'SUBMIT_FEEDBACK';
         const opts = isPost
           ? { method: 'POST', headers, body: JSON.stringify(message.payload || {}) }

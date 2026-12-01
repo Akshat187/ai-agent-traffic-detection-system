@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from apps.api.main import app
 from packages.generators.seed_data import generate_synthetic_session
+from tests.conftest import TEST_ADMIN_HEADERS
 
 client = TestClient(app)
 
@@ -29,7 +30,7 @@ def test_health_endpoints():
 
 
 def test_overview_stats_endpoint():
-    res = client.get("/api/v1/stats/overview")
+    res = client.get("/api/v1/stats/overview", headers=TEST_ADMIN_HEADERS)
     assert res.status_code == 200
     data = res.json()
     assert "total_sessions" in data
@@ -54,7 +55,7 @@ def test_session_ingestion_and_detail_flow():
     assert "risk_score" in data
 
     # Retrieve session details
-    detail_res = client.get(f"/api/v1/sessions/{payload['session_id']}")
+    detail_res = client.get(f"/api/v1/sessions/{payload['session_id']}", headers=TEST_ADMIN_HEADERS)
     assert detail_res.status_code == 200
     detail = detail_res.json()
     assert detail["session"]["session_id"] == payload["session_id"]
@@ -88,7 +89,7 @@ def test_experiments_benchmark_endpoint():
     # Seed data FIRST — the experiments endpoint returns 422 on empty DB
     _seed_experiment_data(n_per_class=9)
 
-    res = client.post("/api/v1/experiments/run")
+    res = client.post("/api/v1/experiments/run", headers=TEST_ADMIN_HEADERS)
     assert res.status_code == 200, (
         f"Expected 200, got {res.status_code}. Body: {res.text[:500]}"
     )
@@ -109,7 +110,7 @@ def test_adversarial_simulator_endpoint():
     attacks = ["simple_bot", "jitter_evasion", "evasive_bot",
                "trajectory_replay", "simulated_agent"]
     for atk in attacks:
-        res = client.post("/api/v1/adversarial/simulate", json={"attack_type": atk})
+        res = client.post("/api/v1/adversarial/simulate", json={"attack_type": atk}, headers=TEST_ADMIN_HEADERS)
         assert res.status_code == 200, f"Attack {atk!r} returned {res.status_code}"
         data = res.json()
         assert "attack_name" in data, f"Missing attack_name for {atk!r}"
@@ -118,7 +119,7 @@ def test_adversarial_simulator_endpoint():
 
 
 def test_web_page_rendering():
-    res_dash = client.get("/dashboard")
+    res_dash = client.get("/dashboard", headers=TEST_ADMIN_HEADERS)
     assert res_dash.status_code == 200
     # Dashboard title should mention the platform name
     assert "WebSense" in res_dash.text or "SentinelTrace" in res_dash.text
@@ -205,7 +206,7 @@ def test_data_quality_low_signal_gating():
     assert ingest_res.json()["predicted_label"] == "UNCERTAIN"
 
     # 2. Check session detail: data_quality must be 'low_signal' and verdict 'UNCERTAIN'
-    detail_res = client.get(f"/api/v1/sessions/{low_sid}")
+    detail_res = client.get(f"/api/v1/sessions/{low_sid}", headers=TEST_ADMIN_HEADERS)
     assert detail_res.status_code == 200
     session_data = detail_res.json()["session"]
     assert session_data["data_quality"] == "low_signal", (
@@ -214,8 +215,8 @@ def test_data_quality_low_signal_gating():
     assert session_data["predicted_label"] == "UNCERTAIN"
 
     # 3. Overview stats default excludes low_signal sessions
-    stats_clean = client.get("/api/v1/stats/overview").json()
-    stats_all = client.get("/api/v1/stats/overview?include_low_signal=true").json()
+    stats_clean = client.get("/api/v1/stats/overview", headers=TEST_ADMIN_HEADERS).json()
+    stats_all = client.get("/api/v1/stats/overview?include_low_signal=true", headers=TEST_ADMIN_HEADERS).json()
     assert stats_all["total_sessions"] > stats_clean["total_sessions"]
     assert stats_clean["low_signal_count"] > 0
 
@@ -249,7 +250,7 @@ def test_session_delta_updates_raw_telemetry_and_features():
     r1 = client.post("/api/v1/sessions", json=chunk1)
     assert r1.status_code == 200
 
-    detail1 = client.get(f"/api/v1/sessions/{sid}").json()
+    detail1 = client.get(f"/api/v1/sessions/{sid}", headers=TEST_ADMIN_HEADERS).json()
     assert len(detail1["telemetry"]["mouse_events"]) == 6
 
     chunk2 = {
@@ -277,7 +278,7 @@ def test_session_delta_updates_raw_telemetry_and_features():
     r2 = client.post("/api/v1/sessions", json=chunk2)
     assert r2.status_code == 200
 
-    detail2 = client.get(f"/api/v1/sessions/{sid}").json()
+    detail2 = client.get(f"/api/v1/sessions/{sid}", headers=TEST_ADMIN_HEADERS).json()
     # Telemetry must contain all 12 events accumulated across both chunks
     assert len(detail2["telemetry"]["mouse_events"]) == 12
     assert len(detail2["telemetry"]["click_events"]) == 1

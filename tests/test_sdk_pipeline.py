@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from apps.api.main import app
 from packages.database.db import get_db, SessionLocal
 from packages.database.models import SiteRecord, SessionRecord
+from tests.conftest import TEST_ADMIN_HEADERS
 
 
 @pytest.fixture(scope="module")
@@ -50,7 +51,7 @@ def test_site_registration_lifecycle(client, monkeypatch):
         "name": "E-Commerce External Partner",
         "allowed_origins": "https://partner-shop.com,https://staging.partner-shop.com"
     }
-    resp = client.post("/api/v1/sites", json=payload)
+    resp = client.post("/api/v1/sites", json=payload, headers=TEST_ADMIN_HEADERS)
     assert resp.status_code == 201
     data = resp.json()
     assert data["site_id"].startswith("site_")
@@ -63,27 +64,30 @@ def test_site_registration_lifecycle(client, monkeypatch):
 
     site_id = data["site_id"]
 
-    # Verify list
-    list_resp = client.get("/api/v1/sites")
+    # Verify list (must NOT expose raw secret key)
+    list_resp = client.get("/api/v1/sites", headers=TEST_ADMIN_HEADERS)
     assert list_resp.status_code == 200
     sites = list_resp.json()["sites"]
     matched = [s for s in sites if s["site_id"] == site_id]
     assert len(matched) == 1
+    assert matched[0]["api_key"] is None
+    assert matched[0]["api_key_preview"]
     assert f'data-site-id="{site_id}"' in matched[0]["embed_snippet"]
 
-    # Verify get by ID and PUBLIC_BASE_URL override
+    # Verify get by ID and PUBLIC_BASE_URL override (also masked)
     from apps.api.config import settings
     monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://detect.example.com")
-    get_resp = client.get(f"/api/v1/sites/{site_id}")
+    get_resp = client.get(f"/api/v1/sites/{site_id}", headers=TEST_ADMIN_HEADERS)
     assert get_resp.status_code == 200
     get_data = get_resp.json()
     assert get_data["site_id"] == site_id
+    assert get_data["api_key"] is None
     assert 'src="https://detect.example.com/sentinel.js"' in get_data["embed_snippet"]
 
 
 def test_dashboard_includes_site_registration_and_snippet_panel(client):
     """Verifies /dashboard exposes the Sites & Embed tab and copy-paste snippet controls."""
-    resp = client.get("/dashboard")
+    resp = client.get("/dashboard", headers=TEST_ADMIN_HEADERS)
     assert resp.status_code == 200
     assert "tab-sites" in resp.text
     assert "register-site-form" in resp.text
@@ -94,10 +98,14 @@ def test_dashboard_includes_site_registration_and_snippet_panel(client):
 def test_telemetry_ingestion_with_valid_site_origin(client):
     """Tests session ingestion from an authorized origin for a registered site."""
     # 1. Register a restricted site
-    reg_resp = client.post("/api/v1/sites", json={
-        "name": "Origin Test Site",
-        "allowed_origins": "https://secure-store.com"
-    })
+    reg_resp = client.post(
+        "/api/v1/sites",
+        json={
+            "name": "Origin Test Site",
+            "allowed_origins": "https://secure-store.com"
+        },
+        headers=TEST_ADMIN_HEADERS,
+    )
     site_id = reg_resp.json()["site_id"]
 
     import uuid
@@ -143,7 +151,7 @@ def test_telemetry_ingestion_with_valid_site_origin(client):
     assert res_data["predicted_label"] in ["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI", "UNCERTAIN"]
 
     # 3. Verify session persisted with site_id
-    sess_resp = client.get(f"/api/v1/sessions/{telemetry_payload['session_id']}")
+    sess_resp = client.get(f"/api/v1/sessions/{telemetry_payload['session_id']}", headers=TEST_ADMIN_HEADERS)
     assert sess_resp.status_code == 200
     summary = sess_resp.json()["session"]
     assert summary["site_id"] == site_id
@@ -152,10 +160,14 @@ def test_telemetry_ingestion_with_valid_site_origin(client):
 
 def test_telemetry_ingestion_with_forbidden_origin(client):
     """Tests that telemetry from an unauthorized origin is rejected with 403."""
-    reg_resp = client.post("/api/v1/sites", json={
-        "name": "Restricted Domain Site",
-        "allowed_origins": "https://allowed-only.com"
-    })
+    reg_resp = client.post(
+        "/api/v1/sites",
+        json={
+            "name": "Restricted Domain Site",
+            "allowed_origins": "https://allowed-only.com"
+        },
+        headers=TEST_ADMIN_HEADERS,
+    )
     site_id = reg_resp.json()["site_id"]
 
     sess_id = f"test_forbidden_{uuid.uuid4().hex[:8]}"
@@ -184,17 +196,17 @@ def test_telemetry_ingestion_with_forbidden_origin(client):
 def test_multi_site_stats_and_session_filtering(client):
     """Tests filtering sessions and stats by site_id."""
     # Filter sessions by default site
-    resp_all = client.get("/api/v1/sessions?limit=50")
+    resp_all = client.get("/api/v1/sessions?limit=50", headers=TEST_ADMIN_HEADERS)
     assert resp_all.status_code == 200
 
-    resp_site = client.get("/api/v1/sessions?site_id=site_meridian_prod&limit=50")
+    resp_site = client.get("/api/v1/sessions?site_id=site_meridian_prod&limit=50", headers=TEST_ADMIN_HEADERS)
     assert resp_site.status_code == 200
 
     # Filter stats by site_id
-    stats_all = client.get("/api/v1/stats/overview")
+    stats_all = client.get("/api/v1/stats/overview", headers=TEST_ADMIN_HEADERS)
     assert stats_all.status_code == 200
     assert "total_sessions" in stats_all.json()
 
-    stats_site = client.get("/api/v1/stats/overview?site_id=site_meridian_prod")
+    stats_site = client.get("/api/v1/stats/overview?site_id=site_meridian_prod", headers=TEST_ADMIN_HEADERS)
     assert stats_site.status_code == 200
     assert "total_sessions" in stats_site.json()

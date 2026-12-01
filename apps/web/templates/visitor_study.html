@@ -158,7 +158,7 @@
       const vid = getVisitorId();
       if (!vid) return;
       visitorEl.textContent = vid;
-      const resp = await fetch('/api/v1/sessions?visitor_id=' + encodeURIComponent(vid) + '&limit=50');
+      const resp = await fetch('/api/v1/sessions/study-visits?visitor_id=' + encodeURIComponent(vid) + '&limit=50');
       if (!resp.ok) return;
       const rows = await resp.json();
       if (!rows.length) {

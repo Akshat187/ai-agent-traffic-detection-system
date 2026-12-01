@@ -9,12 +9,34 @@ from pydantic import BaseModel
 from packages.version import APP_VERSION, MODEL_VERSION, FEATURE_SCHEMA_VERSION
 
 
+def _default_cors_origins() -> list[str]:
+    """Builds allowed CORS origins without defaulting to wildcard '*'."""
+    raw = os.getenv("CORS_ORIGINS", "").strip()
+    if raw:
+        return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    pub = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if pub:
+        return [pub]
+    return ["http://localhost:8000", "http://127.0.0.1:8000"]
+
+
 class Settings(BaseModel):
     APP_NAME: str = "WebSense — Behavioral Intelligence for the Modern Web"
     APP_VERSION: str = APP_VERSION
     DEBUG: bool = os.getenv("DEBUG", "False").lower() in ("true", "1")
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./sentineltrace.db")
-    CORS_ORIGINS: list = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "*").split(",") if origin.strip()]
+    CORS_ORIGINS: list[str] = _default_cors_origins()
+
+    # Admin Authentication & Session Security (fail-closed if unconfigured)
+    ADMIN_USERNAME: str = os.getenv("ADMIN_USERNAME", "admin").strip()
+    ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "")
+    ADMIN_PASSWORD_HASH: str = os.getenv("ADMIN_PASSWORD_HASH", "")
+    ADMIN_API_KEY: str = os.getenv("ADMIN_API_KEY", "")
+    ADMIN_SESSION_SECRET: str = os.getenv("ADMIN_SESSION_SECRET", "")
+    ADMIN_SESSION_TTL_SECONDS: int = int(os.getenv("ADMIN_SESSION_TTL_SECONDS", "43200"))  # 12h
+    ADMIN_LOGIN_MAX_ATTEMPTS: int = int(os.getenv("ADMIN_LOGIN_MAX_ATTEMPTS", "10"))
+    COOKIE_SECURE: bool = os.getenv("COOKIE_SECURE", "").lower() in ("true", "1")
+    DEFAULT_SITE_ALLOWED_ORIGINS: str = os.getenv("DEFAULT_SITE_ALLOWED_ORIGINS", "").strip()
 
     # Model & Schema Versioning (single source: packages/version.py)
     MODEL_VERSION: str = MODEL_VERSION

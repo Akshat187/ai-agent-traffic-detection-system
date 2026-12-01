@@ -24,6 +24,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnSettingsToggle = document.getElementById('btn-settings-toggle');
   const settingsPanel = document.getElementById('settings-panel');
   const endpointInput = document.getElementById('endpoint-input');
+  const siteApiKeyInput = document.getElementById('site-apikey-input');
+  const adminApiKeyInput = document.getElementById('admin-apikey-input');
   const btnEndpointSave = document.getElementById('btn-endpoint-save');
   const endpointMsg = document.getElementById('endpoint-msg');
   const btnDashboard = document.getElementById('btn-dashboard');
@@ -48,10 +50,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   applyHost(DEFAULT_HOST);
   if (chrome.storage && chrome.storage.local) {
-    chrome.storage.local.get(['websenseHost'], (data) => {
+    chrome.storage.local.get(['websenseHost', 'websenseApiKey', 'websenseAdminKey'], (data) => {
       if (chrome.runtime.lastError) return;
       const host = (data && data.websenseHost) ? data.websenseHost : DEFAULT_HOST;
       applyHost(host);
+      if (siteApiKeyInput && data && data.websenseApiKey) siteApiKeyInput.value = data.websenseApiKey;
+      if (adminApiKeyInput && data && data.websenseAdminKey) adminApiKeyInput.value = data.websenseAdminKey;
     });
   }
 
@@ -65,8 +69,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (btnEndpointSave && endpointInput) {
     btnEndpointSave.addEventListener('click', () => {
       const cleanHost = applyHost(endpointInput.value);
+      const websenseApiKey = siteApiKeyInput ? siteApiKeyInput.value.trim() : '';
+      const websenseAdminKey = adminApiKeyInput ? adminApiKeyInput.value.trim() : '';
       if (chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ websenseHost: cleanHost }, () => {
+        chrome.storage.local.set({ websenseHost: cleanHost, websenseApiKey, websenseAdminKey }, () => {
           if (chrome.runtime.lastError) {
             showErrorBanner(`Failed to save host: ${chrome.runtime.lastError.message}`);
             return;

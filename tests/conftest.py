@@ -12,8 +12,22 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
 
+# Deterministic test-only admin credentials (set BEFORE importing app/settings)
+TEST_ADMIN_USERNAME = os.environ.setdefault("ADMIN_USERNAME", "testadmin")
+TEST_ADMIN_PASSWORD = os.environ.setdefault("ADMIN_PASSWORD", "TestOnlyAdminPass!2026")
+TEST_ADMIN_API_KEY = os.environ.setdefault("ADMIN_API_KEY", "test_only_admin_key_sentinel_2026")
+os.environ.setdefault("ADMIN_SESSION_SECRET", "test_only_session_signing_secret_sentinel_2026")
+os.environ.setdefault("CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000")
+TEST_ADMIN_HEADERS = {"X-Admin-Key": TEST_ADMIN_API_KEY}
+
 import packages.database.db as db_module
 from packages.database.models import SiteRecord, Base
+from apps.api.auth import (
+    _login_failure_limiter,
+    generate_site_api_key,
+    hash_site_api_key,
+    mask_site_api_key,
+)
 from apps.api.main import app
 from apps.api.config import settings
 from apps.api.routes.sessions import _session_limiter, _ip_limiter
@@ -66,27 +80,36 @@ def setup_test_database(test_db_path):
     # Create all tables and run additive migrations
     db_module.init_db()
 
-    # Ensure default sites exist
+    # Ensure default sites exist (using cryptographic keys, never hardcoded defaults)
     with TestingSessionLocal() as session:
         default_sites = [
             {
                 "site_id": settings.DEFAULT_SITE_ID,
                 "name": "Meridian Honey-Suite (Official)",
                 "allowed_origins": "*",
-                "api_key": "ws_live_meridian_default_key_2026",
                 "is_active": True,
             },
             {
                 "site_id": settings.EXTENSION_SITE_ID,
                 "name": "WebSense Chrome Extension",
                 "allowed_origins": "*",
-                "api_key": "ws_live_chrome_ext_default_key",
                 "is_active": True,
             },
         ]
         for s_data in default_sites:
             if not session.query(SiteRecord).filter_by(site_id=s_data["site_id"]).first():
-                session.add(SiteRecord(**s_data))
+                raw_k = generate_site_api_key()
+                session.add(
+                    SiteRecord(
+                        site_id=s_data["site_id"],
+                        name=s_data["name"],
+                        allowed_origins=s_data["allowed_origins"],
+                        api_key=None,
+                        api_key_hash=hash_site_api_key(raw_k),
+                        api_key_prefix=mask_site_api_key(raw_k),
+                        is_active=s_data["is_active"],
+                    )
+                )
         session.commit()
 
     def override_get_db():
@@ -116,9 +139,17 @@ def reset_rate_limiters():
     """Resets in-memory sliding window rate limiters before every test."""
     _session_limiter.reset()
     _ip_limiter.reset()
+    _login_failure_limiter.reset_all()
     yield
     _session_limiter.reset()
     _ip_limiter.reset()
+    _login_failure_limiter.reset_all()
+
+
+@pytest.fixture(scope="session")
+def admin_headers():
+    """Valid administrator API key headers for tests exercising protected admin endpoints."""
+    return dict(TEST_ADMIN_HEADERS)
 
 
 @pytest.fixture(scope="session")

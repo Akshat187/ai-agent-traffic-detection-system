@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from packages.database.models import SessionRecord, TelemetryChunk, VerdictHistory
 from apps.api.config import settings
+from tests.conftest import TEST_ADMIN_HEADERS
 
 
 def make_payload(
@@ -207,7 +208,7 @@ def test_s5_session_verdict_timeline_endpoint(client: TestClient):
     client.post("/api/v1/sessions", json=make_payload(session_id=s_id, seq=1, final=False))
     client.post("/api/v1/sessions", json=make_payload(session_id=s_id, seq=2, final=True))
 
-    resp = client.get(f"/api/v1/sessions/{s_id}/timeline")
+    resp = client.get(f"/api/v1/sessions/{s_id}/timeline", headers=TEST_ADMIN_HEADERS)
     assert resp.status_code == 200
     data = resp.json()
     assert data["session_id"] == s_id
@@ -223,7 +224,7 @@ def test_s6_session_history_endpoint(client: TestClient):
     s_id = "st_" + uuid.uuid4().hex[:12]
     client.post("/api/v1/sessions", json=make_payload(session_id=s_id, seq=1, final=True, active_duration_ms=3500))
 
-    resp = client.get(f"/api/v1/sessions/{s_id}/history")
+    resp = client.get(f"/api/v1/sessions/{s_id}/history", headers=TEST_ADMIN_HEADERS)
     assert resp.status_code == 200
     data = resp.json()
     assert data["session"]["session_id"] == s_id
@@ -439,6 +440,6 @@ def test_s18_active_duration_ms_roundtrip(client: TestClient, db_session):
     assert rec.active_ms == active_ms
 
     # Check history endpoint
-    h_resp = client.get(f"/api/v1/sessions/{s_id}/history")
+    h_resp = client.get(f"/api/v1/sessions/{s_id}/history", headers=TEST_ADMIN_HEADERS)
     assert h_resp.status_code == 200
     assert h_resp.json()["session"]["active_duration_ms"] == active_ms

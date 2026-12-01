@@ -18,12 +18,13 @@ import time
 import uuid
 import hashlib
 from typing import Dict, Any, List, Tuple, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from packages.database.db import get_db
 from packages.database.models import SessionRecord, FeatureRecord
 from packages.detection.ml_classifier import BehavioralClassifier, CLASS_LABELS
+from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_admin
 from apps.api.config import settings
 
 router = APIRouter(prefix="/api/v1/experiments", tags=["Experiments"])
@@ -242,20 +243,8 @@ def _run_single_experiment(
     }
 
 
-@router.get("/run")
-@router.post("/run")
-def run_experiments(
-    random_seed: int = 42,
-    db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    """
-    Runs six ablation experiments on the labeled session dataset.
-
-    All metrics are COMPUTED from real training/evaluation.
-    Returns HTTP 422 if insufficient labeled data is available.
-
-    Uses visitor-grouped train/test split to prevent session leakage.
-    """
+def _run_experiments_impl(random_seed: int, db: Session) -> Dict[str, Any]:
+    """Internal implementation running six visitor-grouped ablation experiments."""
     min_per_class = settings.MIN_EXPERIMENT_SAMPLES_PER_CLASS
 
     # ── Load labeled sessions and features ────────────────────────────────────
@@ -393,8 +382,38 @@ def run_experiments(
     }
 
 
+@router.get("/run")
+@router.post("/run")
+def run_experiments(
+    request: Request,
+    random_seed: int = 42,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Admin-protected endpoint running six ablation experiments on the labeled session dataset."""
+    result = _run_experiments_impl(random_seed=random_seed, db=db)
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="experiments.run",
+        target_type="experiments",
+        details={
+            "random_seed": random_seed,
+            "total_sessions": result.get("total_sessions"),
+            "best_experiment": result.get("best_experiment"),
+        },
+        client_ip=extract_client_ip(request),
+        commit=True,
+    )
+    return result
+
+
 @router.get("/latest")
-def get_latest_experiments(db: Session = Depends(get_db)):
+def get_latest_experiments(
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """Returns latest experiment results or runs benchmark if none stored."""
     from packages.database.models import ExperimentRecord
     records = db.query(ExperimentRecord).order_by(ExperimentRecord.created_at.desc()).limit(6).all()
@@ -424,11 +443,14 @@ def get_latest_experiments(db: Session = Depends(get_db)):
             "feature_importance": combined_rec.feature_importance or best_rec.feature_importance or [],
             "confusion_matrix": best_rec.confusion_matrix or [],
         }
-    return run_experiments(random_seed=42, db=db)
+    return _run_experiments_impl(random_seed=42, db=db)
 
 
 @router.get("/history")
-def get_experiment_history(db: Session = Depends(get_db)):
+def get_experiment_history(
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """
     Returns history of all benchmark experiments persisted in the database.
     """

@@ -15,6 +15,7 @@ from apps.api.main import app
 from packages.core.features import extract_all_features
 from packages.detection.engine import DecisionEngine
 from packages.generators.seed_data import generate_synthetic_session
+from tests.conftest import TEST_ADMIN_HEADERS
 
 client = TestClient(app)
 
@@ -48,6 +49,7 @@ def test_site_api_key_origin_and_mitigation_policy():
             "risk_threshold": 40,
             "enforcement_mode": "block",
         },
+        headers=TEST_ADMIN_HEADERS,
     )
     assert site_resp.status_code == 201
     site_data = site_resp.json()
@@ -88,8 +90,8 @@ def test_site_api_key_origin_and_mitigation_policy():
 
 
 def test_websocket_sessions_stream_connects():
-    """Verify WS /ws/sessions?site_id=ALL accepts connections cleanly."""
-    with client.websocket_connect("/ws/sessions?site_id=ALL") as ws:
+    """Verify WS /ws/sessions?site_id=ALL accepts authenticated admin connections cleanly."""
+    with client.websocket_connect("/ws/sessions?site_id=ALL", headers=TEST_ADMIN_HEADERS) as ws:
         assert ws is not None
 
 
@@ -103,6 +105,7 @@ def test_analyst_feedback_endpoint():
     fb_res = client.post(
         f"/api/v1/sessions/{sid}/feedback",
         json={"analyst_label": "AGENTIC_AI", "notes": "Verified agentic browser behavior"},
+        headers=TEST_ADMIN_HEADERS,
     )
     assert fb_res.status_code == 201
     fb_data = fb_res.json()
@@ -259,6 +262,7 @@ def test_verdict_verification_stats_and_model_retrain():
     fb1 = client.post(
         f"/api/v1/sessions/{h_sid}/feedback",
         json={"is_correct": True, "notes": "Confirmed via popup"},
+        headers=TEST_ADMIN_HEADERS,
     )
     assert fb1.status_code == 201
     fb1_data = fb1.json()
@@ -267,13 +271,13 @@ def test_verdict_verification_stats_and_model_retrain():
     assert fb1_data["is_correct"] is True
 
     # GET feedback state
-    get_fb1 = client.get(f"/api/v1/sessions/{h_sid}/feedback")
+    get_fb1 = client.get(f"/api/v1/sessions/{h_sid}/feedback", headers=TEST_ADMIN_HEADERS)
     assert get_fb1.status_code == 200
     assert get_fb1.json()["verified"] is True
     assert get_fb1.json()["feedback"]["is_correct"] is True
 
     # SessionRecord.ground_truth_label and SessionSummary feedback fields should be synced
-    detail = client.get(f"/api/v1/sessions/{h_sid}").json()
+    detail = client.get(f"/api/v1/sessions/{h_sid}", headers=TEST_ADMIN_HEADERS).json()
     assert detail["session"]["ground_truth_label"] == h_pred
     assert detail["session"]["feedback_is_correct"] is True
     assert detail["session"]["feedback_label"] == h_pred
@@ -285,12 +289,13 @@ def test_verdict_verification_stats_and_model_retrain():
     fb2 = client.post(
         f"/api/v1/sessions/{b_sid}/feedback",
         json={"analyst_label": "AGENTIC_AI", "is_correct": False, "notes": "Corrected"},
+        headers=TEST_ADMIN_HEADERS,
     )
     assert fb2.status_code == 201
     assert fb2.json()["is_correct"] is False
 
     # 3. Check GET /api/v1/stats/feedback
-    stats_res = client.get("/api/v1/stats/feedback")
+    stats_res = client.get("/api/v1/stats/feedback", headers=TEST_ADMIN_HEADERS)
     assert stats_res.status_code == 200
     stats = stats_res.json()
     assert stats["total_verified"] >= 2
@@ -298,7 +303,7 @@ def test_verdict_verification_stats_and_model_retrain():
     assert "confusion_matrix" in stats
 
     # 4. Check POST /api/v1/model/retrain
-    retrain_res = client.post("/api/v1/model/retrain")
+    retrain_res = client.post("/api/v1/model/retrain", headers=TEST_ADMIN_HEADERS)
     assert retrain_res.status_code == 200
     retrain_data = retrain_res.json()
     assert "promoted" in retrain_data

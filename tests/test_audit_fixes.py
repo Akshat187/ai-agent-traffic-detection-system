@@ -23,6 +23,7 @@ from packages.detection.replay import ReplayDetector
 from packages.generators.seed_data import generate_synthetic_session
 from scripts.check_leakage import check_disk_split_leakage
 from scripts.generate_benchmarks import generate_benchmark_dataset
+from tests.conftest import TEST_ADMIN_HEADERS
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -151,7 +152,7 @@ def test_decline_consent_clears_buffers_and_session_detail_exposes_conflict_anal
     ingest_resp = client.post("/api/v1/sessions", json=sess)
     assert ingest_resp.status_code == 200
 
-    detail_resp = client.get(f"/api/v1/sessions/{sess['session_id']}")
+    detail_resp = client.get(f"/api/v1/sessions/{sess['session_id']}", headers=TEST_ADMIN_HEADERS)
     assert detail_resp.status_code == 200
     verdict = detail_resp.json()["verdict"]
     assert "layer_evidence" in verdict

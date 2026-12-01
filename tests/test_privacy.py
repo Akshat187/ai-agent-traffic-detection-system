@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from apps.api.main import app
 from packages.database.db import get_db
 from packages.database.models import RawTelemetry
+from tests.conftest import TEST_ADMIN_HEADERS
 
 client = TestClient(app)
 
@@ -153,7 +154,7 @@ class TestKeyboardPrivacy:
         ]
         session_id = _ingest_session_with_keyboard(keyboard_events)
 
-        detail_res = client.get(f"/api/v1/sessions/{session_id}")
+        detail_res = client.get(f"/api/v1/sessions/{session_id}", headers=TEST_ADMIN_HEADERS)
         assert detail_res.status_code == 200
         body = detail_res.json()
 

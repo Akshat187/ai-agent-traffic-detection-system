@@ -33,7 +33,9 @@ class SiteRecord(Base):
     site_id = Column(String(64), primary_key=True, index=True)
     name = Column(String(128), nullable=False)
     allowed_origins = Column(String(512), default="*")  # Comma-separated domains e.g. "https://example.com,http://localhost:3000"
-    api_key = Column(String(64), nullable=True)
+    api_key = Column(String(64), nullable=True)  # Legacy plaintext slot cleared once migrated to api_key_hash
+    api_key_hash = Column(String(128), nullable=True, index=True)
+    api_key_prefix = Column(String(32), nullable=True)
     webhook_url = Column(String(512), nullable=True)
     risk_threshold = Column(Integer, default=80)
     enforcement_mode = Column(String(16), default="monitor")  # monitor | challenge | block
@@ -41,6 +43,25 @@ class SiteRecord(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     sessions = relationship("SessionRecord", back_populates="site", cascade="all, delete-orphan")
+
+
+class AdminAuditLog(Base):
+    """
+    Immutable security audit trail capturing admin authentication and management mutations.
+    Secrets (passwords, raw API keys) must never be written into details.
+    """
+
+    __tablename__ = "admin_audit_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    actor = Column(String(128), nullable=False, index=True)
+    auth_method = Column(String(32), nullable=False)  # cookie | api_key | login_form | system
+    action = Column(String(64), nullable=False, index=True)
+    target_type = Column(String(64), nullable=True)
+    target_id = Column(String(128), nullable=True)
+    details = Column(JSON, default=dict)
+    client_ip = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
 class SessionFeedback(Base):

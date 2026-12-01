@@ -6,6 +6,8 @@ import logging
 from typing import Dict, List, Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 
+from apps.api.auth import authenticate_connection
+
 router = APIRouter(tags=["WebSocket"])
 logger = logging.getLogger("sentineltrace.ws")
 
@@ -57,7 +59,12 @@ async def websocket_sessions_endpoint(
     websocket: WebSocket,
     site_id: str = Query("ALL"),
 ):
-    """WebSocket stream for real-time session classification alerts."""
+    """WebSocket stream for real-time session classification alerts (admin authenticated)."""
+    principal = authenticate_connection(websocket)
+    if not principal:
+        await websocket.close(code=4401, reason="Admin authentication required")
+        return
+
     await ws_manager.connect(websocket, site_id=site_id)
     try:
         while True:

@@ -219,10 +219,14 @@
 
   <div id="settings-panel" style="display: none; margin-top: 8px; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 6px; border: 1px solid rgba(255,255,255,0.08);">
     <label style="display: block; font-size: 10px; color: #94a3b8; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.05em;">API Host</label>
-    <div style="display: flex; gap: 6px;">
+    <div style="display: flex; gap: 6px; margin-bottom: 8px;">
       <input type="text" id="endpoint-input" placeholder="https://sentineltrace-api-production.up.railway.app" style="flex: 1; background: #1e293b; border: 1px solid rgba(255,255,255,0.15); color: #f8fafc; padding: 5px 8px; font-size: 11px; border-radius: 4px; outline: none;" />
       <button id="btn-endpoint-save" style="background: #4f46e5; border: none; color: #fff; padding: 5px 10px; font-size: 11px; font-weight: 600; border-radius: 4px; cursor: pointer;">Save</button>
     </div>
+    <label style="display: block; font-size: 10px; color: #94a3b8; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.05em;">Site API Key (Optional)</label>
+    <input type="password" id="site-apikey-input" placeholder="ws_live_... (paste rotated site key)" style="width: 100%; background: #1e293b; border: 1px solid rgba(255,255,255,0.15); color: #f8fafc; padding: 5px 8px; font-size: 11px; border-radius: 4px; outline: none; margin-bottom: 8px;" />
+    <label style="display: block; font-size: 10px; color: #94a3b8; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.05em;">Admin API Key (For Feedback)</label>
+    <input type="password" id="admin-apikey-input" placeholder="Optional ADMIN_API_KEY" style="width: 100%; background: #1e293b; border: 1px solid rgba(255,255,255,0.15); color: #f8fafc; padding: 5px 8px; font-size: 11px; border-radius: 4px; outline: none;" />
     <div id="endpoint-msg" style="font-size: 10px; color: #34d399; margin-top: 4px; display: none;">Saved!</div>
   </div>
 

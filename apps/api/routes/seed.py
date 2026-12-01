@@ -10,26 +10,28 @@ Key guarantees:
 
 import random
 from typing import Dict, Any
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from packages.database.db import get_db
 from packages.database.repository import create_session
 from packages.generators.seed_data import generate_synthetic_session
 from packages.core.features import extract_all_features
+from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_admin
 from apps.api.dependencies import get_detection_engine, DecisionEngine
 from apps.api.config import settings
 
 router = APIRouter(prefix="/api/v1/seed", tags=["Seed"])
 
 
-@router.post("/demo")
-def seed_demo_data(
-    count_per_class: int = 30,
-    seed: int = 42,
-    db: Session = Depends(get_db),
-    engine: DecisionEngine = Depends(get_detection_engine),
+def _seed_demo_sessions(
+    *,
+    count_per_class: int,
+    seed: int,
+    db: Session,
+    engine: DecisionEngine,
 ) -> Dict[str, Any]:
+    """Internal helper for seeding synthetic demo sessions (reused by lifespan and admin API)."""
     """
     Populates the database with a balanced synthetic dataset across
     HUMAN, TRADITIONAL_AUTOMATION, and AGENTIC_AI classes.
@@ -99,3 +101,36 @@ def seed_demo_data(
         "note":          "All sessions labeled as synthetic demo data. Dashboard will display DEMO DATA badge.",
         "task_balance":  "Randomized — tasks shuffled within each class to prevent task→label correlation.",
     }
+
+
+@router.post("/demo")
+def seed_demo_data(
+    request: Request,
+    count_per_class: int = 30,
+    seed: int = 42,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+    engine: DecisionEngine = Depends(get_detection_engine),
+) -> Dict[str, Any]:
+    """Admin-only endpoint populating the DB with balanced synthetic demo sessions."""
+    summary = _seed_demo_sessions(
+        count_per_class=count_per_class,
+        seed=seed,
+        db=db,
+        engine=engine,
+    )
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="seed.demo",
+        target_type="database",
+        details={
+            "count_per_class": count_per_class,
+            "seed": seed,
+            "created": summary.get("created", 0),
+        },
+        client_ip=extract_client_ip(request),
+        commit=True,
+    )
+    return summary

@@ -5,16 +5,29 @@ Allows multi-site isolation, CORS verification, and telemetry segregation.
 
 import html
 import uuid
-import secrets
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
+from apps.api.auth import (
+    AdminPrincipal,
+    extract_client_ip,
+    generate_site_api_key,
+    hash_site_api_key,
+    mask_site_api_key,
+    record_audit_log,
+    require_admin,
+)
 from apps.api.config import settings
 from packages.database.db import get_db
 from packages.database.models import SiteRecord, SessionRecord
-from packages.database.schemas import SiteCreateRequest, SiteResponse, SiteListResponse
+from packages.database.schemas import (
+    SiteCreateRequest,
+    SiteListResponse,
+    SiteResponse,
+    SiteUpdateRequest,
+)
 
 router = APIRouter(prefix="/api/v1/sites", tags=["Sites"])
 
@@ -46,13 +59,27 @@ def build_embed_snippet(site_id: str, origin: str, task: str = "general") -> str
     )
 
 
-def _site_to_response(site: SiteRecord, total_sessions: int, origin: str) -> SiteResponse:
-    """Converts a SiteRecord ORM row into a SiteResponse with an embed snippet."""
+def _site_to_response(
+    site: SiteRecord,
+    total_sessions: int,
+    origin: str,
+    *,
+    plaintext_api_key: Optional[str] = None,
+) -> SiteResponse:
+    """
+    Converts a SiteRecord ORM row into a SiteResponse with an embed snippet.
+    Plaintext api_key is returned ONLY at creation or rotation time; read endpoints
+    expose only a non-reversible masked preview.
+    """
+    preview = site.api_key_prefix or (
+        mask_site_api_key(site.api_key) if site.api_key else "ws_live_••••••••••••"
+    )
     return SiteResponse(
         site_id=site.site_id,
         name=site.name,
         allowed_origins=site.allowed_origins,
-        api_key=site.api_key,
+        api_key=plaintext_api_key,
+        api_key_preview=preview,
         webhook_url=site.webhook_url,
         risk_threshold=site.risk_threshold if site.risk_threshold is not None else 80,
         enforcement_mode=site.enforcement_mode or "monitor",
@@ -64,36 +91,64 @@ def _site_to_response(site: SiteRecord, total_sessions: int, origin: str) -> Sit
 
 
 @router.post("", response_model=SiteResponse, status_code=status.HTTP_201_CREATED)
-def register_site(payload: SiteCreateRequest, request: Request, db: Session = Depends(get_db)):
+def register_site(
+    payload: SiteCreateRequest,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """
     Registers a new site for the WebSense embeddable SDK.
-    Generates a unique site_id, secret API key, and hosted <script> embed snippet.
+    Generates a unique site_id, stores a SHA-256 hashed API key, and returns
+    the plaintext secret ONCE alongside the hosted <script> embed snippet.
     """
     site_id = f"site_{uuid.uuid4().hex[:12]}"
-    api_key = f"ws_live_{secrets.token_urlsafe(24)}"
+    raw_api_key = generate_site_api_key()
+    key_prefix = mask_site_api_key(raw_api_key)
 
     site = SiteRecord(
         site_id=site_id,
         name=payload.name,
         allowed_origins=payload.allowed_origins.strip(),
-        api_key=api_key,
+        api_key=None,
+        api_key_hash=hash_site_api_key(raw_api_key),
+        api_key_prefix=key_prefix,
         webhook_url=payload.webhook_url,
         risk_threshold=payload.risk_threshold,
         enforcement_mode=payload.enforcement_mode,
-        is_active=True
+        is_active=True,
     )
     db.add(site)
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="site.create",
+        target_type="site",
+        target_id=site_id,
+        details={
+            "name": payload.name,
+            "allowed_origins": payload.allowed_origins.strip(),
+            "enforcement_mode": payload.enforcement_mode,
+            "api_key_prefix": key_prefix,
+        },
+        client_ip=extract_client_ip(request),
+    )
     db.commit()
     db.refresh(site)
 
     origin = _resolve_public_origin(request)
-    return _site_to_response(site, total_sessions=0, origin=origin)
+    return _site_to_response(site, total_sessions=0, origin=origin, plaintext_api_key=raw_api_key)
 
 
 @router.get("", response_model=SiteListResponse)
-def list_sites(request: Request, db: Session = Depends(get_db)):
+def list_sites(
+    request: Request,
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """
-    Lists all registered sites along with aggregated session counts and embed snippets.
+    Lists all registered sites with masked key previews, session counts, and embed snippets.
     """
     sites = db.query(SiteRecord).order_by(SiteRecord.created_at.desc()).all()
     counts = dict(
@@ -107,9 +162,14 @@ def list_sites(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("/{site_id}", response_model=SiteResponse)
-def get_site(site_id: str, request: Request, db: Session = Depends(get_db)):
+def get_site(
+    site_id: str,
+    request: Request,
+    _admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     """
-    Retrieves details and embed snippet for a specific registered site.
+    Retrieves details and embed snippet for a specific registered site (never returns secret key).
     """
     site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
     if not site:
@@ -118,3 +178,123 @@ def get_site(site_id: str, request: Request, db: Session = Depends(get_db)):
     count = db.query(func.count(SessionRecord.session_id)).filter(SessionRecord.site_id == site.site_id).scalar() or 0
     origin = _resolve_public_origin(request)
     return _site_to_response(site, total_sessions=int(count), origin=origin)
+
+
+@router.patch("/{site_id}", response_model=SiteResponse)
+def update_site(
+    site_id: str,
+    payload: SiteUpdateRequest,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Updates allowed origins, enforcement policy, or activation status for a site."""
+    site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
+    if not site:
+        raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+
+    changed: dict = {}
+    if payload.name is not None:
+        site.name = payload.name
+        changed["name"] = payload.name
+    if payload.allowed_origins is not None:
+        site.allowed_origins = payload.allowed_origins.strip() or "*"
+        changed["allowed_origins"] = site.allowed_origins
+    if payload.webhook_url is not None:
+        site.webhook_url = payload.webhook_url.strip() or None
+        changed["webhook_url_set"] = bool(site.webhook_url)
+    if payload.risk_threshold is not None:
+        site.risk_threshold = payload.risk_threshold
+        changed["risk_threshold"] = payload.risk_threshold
+    if payload.enforcement_mode is not None:
+        site.enforcement_mode = payload.enforcement_mode
+        changed["enforcement_mode"] = payload.enforcement_mode
+    if payload.is_active is not None:
+        site.is_active = payload.is_active
+        changed["is_active"] = payload.is_active
+
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="site.update",
+        target_type="site",
+        target_id=site_id,
+        details=changed,
+        client_ip=extract_client_ip(request),
+    )
+    db.commit()
+    db.refresh(site)
+
+    count = db.query(func.count(SessionRecord.session_id)).filter(SessionRecord.site_id == site.site_id).scalar() or 0
+    origin = _resolve_public_origin(request)
+    return _site_to_response(site, total_sessions=int(count), origin=origin)
+
+
+@router.post("/{site_id}/rotate-key", response_model=SiteResponse)
+def rotate_site_key(
+    site_id: str,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Rotates the server-to-server API key for a site, invalidating the old key immediately
+    and returning the new plaintext key once.
+    """
+    site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
+    if not site:
+        raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+
+    new_raw_key = generate_site_api_key()
+    new_prefix = mask_site_api_key(new_raw_key)
+    site.api_key = None
+    site.api_key_hash = hash_site_api_key(new_raw_key)
+    site.api_key_prefix = new_prefix
+
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="site.rotate_key",
+        target_type="site",
+        target_id=site_id,
+        details={"api_key_prefix": new_prefix},
+        client_ip=extract_client_ip(request),
+    )
+    db.commit()
+    db.refresh(site)
+
+    count = db.query(func.count(SessionRecord.session_id)).filter(SessionRecord.site_id == site.site_id).scalar() or 0
+    origin = _resolve_public_origin(request)
+    return _site_to_response(site, total_sessions=int(count), origin=origin, plaintext_api_key=new_raw_key)
+
+
+@router.delete("/{site_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_site(
+    site_id: str,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Deletes a non-default registered site and its associated telemetry."""
+    if site_id in (settings.DEFAULT_SITE_ID, settings.EXTENSION_SITE_ID):
+        raise HTTPException(status_code=400, detail="Default platform sites cannot be deleted.")
+    site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
+    if not site:
+        raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+
+    site_name = site.name
+    db.delete(site)
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="site.delete",
+        target_type="site",
+        target_id=site_id,
+        details={"name": site_name},
+        client_ip=extract_client_ip(request),
+    )
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

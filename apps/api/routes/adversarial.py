@@ -9,7 +9,7 @@ Returns real engine outputs — not hardcoded strings.
 import uuid
 from typing import Dict, Any
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from packages.database.db import get_db
@@ -20,6 +20,7 @@ from packages.generators.seed_data import (
 )
 from packages.core.features import extract_all_features
 from packages.version import MODEL_VERSION
+from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_admin
 from apps.api.dependencies import get_detection_engine, DecisionEngine
 
 router = APIRouter(prefix="/api/v1/adversarial", tags=["Adversarial"])
@@ -71,6 +72,8 @@ class AdversarialRequest(BaseModel):
 @router.post("/simulate")
 def simulate_attack(
     payload: AdversarialRequest,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin),
     db: Session = Depends(get_db),
     engine: DecisionEngine = Depends(get_detection_engine),
 ) -> Dict[str, Any]:
@@ -155,6 +158,18 @@ def simulate_attack(
     l3 = f"{'OUTLIER' if verdict['l3_is_anomaly'] else 'PASS'} (Score: {verdict['l3_anomaly_score']:.3f})"
     l4 = f"{'TRIGGERED' if verdict['l4_is_replay'] else 'PASS'} ({verdict['l4_replay_similarity']*100:.1f}% DTW match)"
     l5 = f"{'VIOLATION' if not verdict['l5_context_valid'] else 'PASS'}"
+
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="adversarial.simulate",
+        target_type="adversarial",
+        target_id=atk,
+        details={"final_verdict": verdict["final_verdict"], "seed": payload.seed},
+        client_ip=extract_client_ip(request),
+        commit=True,
+    )
 
     return {
         "attack_name":     desc["attack_name"],

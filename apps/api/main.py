@@ -5,11 +5,11 @@ Serves REST API, static assets, and web honey-site experiences.
 """
 
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, Request, __version__ as fastapi_version
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, Request, __version__ as fastapi_version
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
@@ -17,9 +17,23 @@ from sqlalchemy import text
 
 import packages.database.db as db_module
 from packages.database.models import SessionRecord, SiteRecord
+from apps.api.auth import (
+    AdminLoginRedirectException,
+    AdminPrincipal,
+    LEGACY_DEFAULT_SITE_KEYS,
+    authenticate_connection,
+    generate_site_api_key,
+    hash_site_api_key,
+    mask_site_api_key,
+    password_login_configured,
+    record_audit_log,
+    require_admin_page,
+)
 from apps.api.config import settings
 from apps.api.observability import configure_structured_logging, metrics_registry
 from apps.api.routes import sessions, stats, experiments, adversarial, seed, sites, ws, model
+from apps.api.routes.auth import auth_router, audit_router
+from apps.api.routes.sessions import _origin_matches_allowed_origins
 
 configure_structured_logging()
 
@@ -61,27 +75,77 @@ def _migrate_legacy_labels(db) -> int:
 
 
 def _ensure_default_sites(db):
-    """Provisions default sites if not already present."""
+    """
+    Provisions default sites with randomized hashed keys (no hardcoded secrets)
+    and migrates/rotates any legacy default keys still present in existing DB rows.
+    """
+    legacy_hashes = {hash_site_api_key(k) for k in LEGACY_DEFAULT_SITE_KEYS}
+    default_origin_policy = settings.DEFAULT_SITE_ALLOWED_ORIGINS or "*"
+
     default_sites = [
         {
             "site_id": settings.DEFAULT_SITE_ID,
             "name": "Meridian Honey-Suite (Official)",
-            "allowed_origins": "*",
-            "api_key": "ws_live_meridian_default_key_2026",
+            "allowed_origins": default_origin_policy,
             "is_active": True,
         },
         {
             "site_id": settings.EXTENSION_SITE_ID,
             "name": "WebSense Chrome Extension",
             "allowed_origins": "*",
-            "api_key": "ws_live_chrome_ext_default_key",
             "is_active": True,
         },
     ]
     for site_data in default_sites:
         existing = db.query(SiteRecord).filter(SiteRecord.site_id == site_data["site_id"]).first()
         if not existing:
-            db.add(SiteRecord(**site_data))
+            raw_key = generate_site_api_key()
+            db.add(
+                SiteRecord(
+                    site_id=site_data["site_id"],
+                    name=site_data["name"],
+                    allowed_origins=site_data["allowed_origins"],
+                    api_key=None,
+                    api_key_hash=hash_site_api_key(raw_key),
+                    api_key_prefix=mask_site_api_key(raw_key),
+                    is_active=site_data["is_active"],
+                )
+            )
+
+    db.flush()
+
+    # Harden any legacy plaintext or predictable default keys across all sites
+    all_sites = db.query(SiteRecord).all()
+    rotated_count = 0
+    for site in all_sites:
+        is_legacy_default = (
+            (site.api_key in LEGACY_DEFAULT_SITE_KEYS)
+            or (site.api_key_hash in legacy_hashes)
+        )
+        if is_legacy_default:
+            new_key = generate_site_api_key()
+            new_prefix = mask_site_api_key(new_key)
+            site.api_key = None
+            site.api_key_hash = hash_site_api_key(new_key)
+            site.api_key_prefix = new_prefix
+            rotated_count += 1
+            record_audit_log(
+                db,
+                actor="system",
+                auth_method="system",
+                action="site.key.legacy_rotated",
+                target_type="site",
+                target_id=site.site_id,
+                details={"api_key_prefix": new_prefix},
+            )
+        elif site.api_key:
+            # Migrate non-default plaintext key -> SHA-256 hash + masked prefix
+            site.api_key_hash = site.api_key_hash or hash_site_api_key(site.api_key)
+            site.api_key_prefix = site.api_key_prefix or mask_site_api_key(site.api_key)
+            site.api_key = None
+
+    if rotated_count > 0:
+        print(f"[WebSense Security] Rotated {rotated_count} legacy default site API key(s) to cryptographic keys.")
     db.commit()
 
 
@@ -89,7 +153,7 @@ def _ensure_default_sites(db):
 async def lifespan(app: FastAPI):
     """
     Initializes database on startup.
-    Runs label migration and provisions default sites.
+    Runs label migration and provisions/hardens default sites.
     Seeds minimal demo data if the database is empty.
     """
     db_module.init_db()
@@ -100,14 +164,14 @@ async def lifespan(app: FastAPI):
         if migrated > 0:
             print(f"[WebSense] Label migration complete — {migrated} rows updated.")
 
-        # Phase 2: Ensure default sites exist
+        # Phase 2: Ensure default sites exist and legacy keys are rotated/hashed
         _ensure_default_sites(db)
 
         # Phase 3: Seed demo data if database is empty
         count = db.query(SessionRecord).count()
         if count == 0:
             from apps.api.dependencies import detection_engine
-            seed.seed_demo_data(count_per_class=10, db=db, engine=detection_engine)
+            seed._seed_demo_sessions(count_per_class=10, seed=42, db=db, engine=detection_engine)
             print("[WebSense] Demo dataset seeded.")
     finally:
         db.close()
@@ -127,21 +191,127 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+def _current_admin_cors_origins() -> list[str]:
+    """Resolves allowed CORS origins dynamically so env overrides apply immediately."""
+    raw = os.getenv("CORS_ORIGINS")
+    if raw is not None and raw.strip():
+        return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+    return [o.rstrip("/") for o in (settings.CORS_ORIGINS or []) if o]
+
+
+def _is_admin_origin_allowed(origin: str) -> bool:
+    if not origin:
+        return False
+    allowed = _current_admin_cors_origins()
+    if "*" in allowed:
+        return True
+    return origin.rstrip("/") in allowed
+
+
+def _is_ingest_origin_allowed(origin: str) -> bool:
+    """Checks whether an Origin is allowed to send SDK telemetry via POST /api/v1/sessions."""
+    if _is_admin_origin_allowed(origin):
+        return True
+    db = db_module.SessionLocal()
+    try:
+        active_sites = db.query(SiteRecord.allowed_origins).filter(SiteRecord.is_active.is_(True)).all()
+        return any(_origin_matches_allowed_origins(origin, row[0]) for row in active_sites)
+    except Exception:
+        return False
+    finally:
+        db.close()
+
+
+_PUBLIC_SDK_PATHS = frozenset({"/sentinel.js", "/collector.js", "/static/collector.js"})
+
+
 @app.middleware("http")
-async def log_request_timing(request: Request, call_next):
-    """Logs every request with method, path, status code, and wall-clock duration."""
+async def security_cors_and_timing_middleware(request: Request, call_next):
+    """
+    Applies path-aware CORS policy and logs request timing:
+    - Public SDK JS & cross-origin ingest respect per-site allowed_origins.
+    - Admin & analytics endpoints strictly enforce settings.CORS_ORIGINS (never '*' by default).
+    """
     start = time.perf_counter()
+    path = request.url.path
+    method = request.method.upper()
+    origin = (request.headers.get("origin") or "").strip()
+
+    is_sdk_script = path in _PUBLIC_SDK_PATHS
+    is_sdk_ingest = path == "/api/v1/sessions" and method in ("POST", "OPTIONS")
+
+    # Handle CORS preflight cleanly before FastAPI router sees it
+    if method == "OPTIONS" and origin and "access-control-request-method" in request.headers and not is_sdk_script:
+        if is_sdk_ingest:
+            if _is_ingest_origin_allowed(origin):
+                resp = PlainTextResponse(
+                    "",
+                    status_code=204,
+                    headers={
+                        "Access-Control-Allow-Origin": origin,
+                        "Access-Control-Allow-Methods": "POST, OPTIONS",
+                        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Sentinel-Site-ID",
+                        "Access-Control-Max-Age": "600",
+                        "Vary": "Origin",
+                    },
+                )
+            else:
+                resp = PlainTextResponse("Disallowed CORS origin", status_code=403)
+        else:
+            if _is_admin_origin_allowed(origin):
+                allowed = _current_admin_cors_origins()
+                allow_origin = "*" if "*" in allowed else origin
+                headers = {
+                    "Access-Control-Allow-Origin": allow_origin,
+                    "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
+                    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Key",
+                    "Access-Control-Max-Age": "600",
+                    "Vary": "Origin",
+                }
+                if allow_origin != "*":
+                    headers["Access-Control-Allow-Credentials"] = "true"
+                resp = PlainTextResponse("", status_code=204, headers=headers)
+            else:
+                resp = PlainTextResponse("Disallowed CORS origin", status_code=403)
+
+        metrics_registry.record_http(method, resp.status_code)
+        return resp
+
     response = await call_next(request)
+
+    if origin and not is_sdk_script:
+        if is_sdk_ingest:
+            if response.status_code < 400:
+                response.headers["Access-Control-Allow-Origin"] = origin
+                response.headers.setdefault("Vary", "Origin")
+        elif _is_admin_origin_allowed(origin):
+            allowed = _current_admin_cors_origins()
+            allow_origin = "*" if "*" in allowed else origin
+            response.headers["Access-Control-Allow-Origin"] = allow_origin
+            if allow_origin != "*":
+                response.headers["Access-Control-Allow-Credentials"] = "true"
+            response.headers.setdefault("Vary", "Origin")
+
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
     duration_ms = round((time.perf_counter() - start) * 1000, 1)
-    metrics_registry.record_http(request.method, response.status_code)
+    metrics_registry.record_http(method, response.status_code)
     http_logger.info(
         "%s %s -> %s duration_ms=%s",
-        request.method,
-        request.url.path,
+        method,
+        path,
         response.status_code,
         duration_ms,
     )
     return response
+
+
+@app.exception_handler(AdminLoginRedirectException)
+async def _handle_admin_login_redirect(_request: Request, exc: AdminLoginRedirectException):
+    return RedirectResponse(
+        url=f"/login?next={exc.next_path}",
+        status_code=302,
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
 
 
 @app.get("/metrics", tags=["Observability"])
@@ -153,20 +323,13 @@ def prometheus_metrics():
     )
 
 
-# CORS Middleware (Supports external embedded sites)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=("*" not in settings.CORS_ORIGINS),
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 # Mount Static Files & Templates
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 # Include API Routers
+app.include_router(auth_router)
+app.include_router(audit_router)
 app.include_router(sessions.router)
 app.include_router(stats.router)
 app.include_router(experiments.router)
@@ -282,14 +445,59 @@ def root():
     return RedirectResponse(url="/dashboard")
 
 
+def _safe_next_path(raw_next: str | None) -> str:
+    """Restricts post-login redirect target to local relative paths."""
+    if not raw_next:
+        return "/dashboard"
+    cleaned = raw_next.strip()
+    if cleaned.startswith("/") and not cleaned.startswith("//"):
+        return cleaned
+    return "/dashboard"
+
+
+@app.get("/login", response_class=HTMLResponse, tags=["Web"])
+def render_login(request: Request, next: str = "/dashboard"):
+    """Renders the WebSense Admin Login page, or redirects if already signed in."""
+    safe_next = _safe_next_path(next)
+    if authenticate_connection(request):
+        return RedirectResponse(
+            url=safe_next,
+            status_code=302,
+            headers={"Cache-Control": "no-store, max-age=0"},
+        )
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={
+            "request": request,
+            "next_path": safe_next,
+            "password_configured": password_login_configured(),
+        },
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "X-Frame-Options": "DENY",
+        },
+    )
+
+
 @app.get("/dashboard", response_class=HTMLResponse, tags=["Web"])
-def render_dashboard(request: Request):
-    """Renders the WebSense Behavioral Intelligence Dashboard."""
+def render_dashboard(
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin_page),
+):
+    """Renders the WebSense Behavioral Intelligence Dashboard (Admin Authenticated)."""
     return templates.TemplateResponse(
         request=request,
         name="dashboard.html",
-        context={"request": request},
-        headers={"Cache-Control": "no-store, max-age=0"},
+        context={
+            "request": request,
+            "admin_username": admin.username,
+            "admin_auth_method": admin.auth_method,
+        },
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "X-Frame-Options": "SAMEORIGIN",
+        },
     )
 
 

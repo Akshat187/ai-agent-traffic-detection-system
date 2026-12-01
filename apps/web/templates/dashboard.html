@@ -120,6 +120,12 @@
         </span>
         <span class="font-mono text-[10px] text-slate-500">v1.2.0</span>
       </div>
+      <div class="flex items-center justify-between text-[11px] bg-[#111a2b] border border-slate-800 rounded-lg px-2.5 py-1.5">
+        <span class="text-slate-300 font-mono truncate max-w-[110px]" title="Signed in administrator">{{ admin_username | default('admin') }}</span>
+        <button id="admin-logout-btn" type="button" onclick="logoutAdmin()" class="text-[11px] font-semibold text-rose-400 hover:text-rose-300 transition">
+          Sign Out
+        </button>
+      </div>
       <div class="flex items-center justify-between text-[11px] text-slate-400">
         <a href="/docs" target="_blank" class="hover:text-white transition flex items-center gap-1 font-mono">
           <span>API Docs</span>
@@ -1215,17 +1221,30 @@
                 <button id="copy-snippet-btn" type="button" class="absolute top-3 right-3 px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition">Copy Tag</button>
               </div>
 
+              <div id="one-time-key-banner" class="hidden p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/40 space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="text-xs font-bold text-emerald-300">New Site API Key Created (Shown Once)</span>
+                  <div class="flex items-center gap-2">
+                    <button id="copy-onetime-key-btn" type="button" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition">Copy Key</button>
+                    <button id="dismiss-onetime-key-btn" type="button" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold transition">Dismiss</button>
+                  </div>
+                </div>
+                <code id="one-time-key-value" class="block text-xs font-mono text-emerald-200 break-all bg-[#0c1322] p-2.5 rounded border border-emerald-500/20 select-all"></code>
+                <p class="text-[11px] text-emerald-200/80">
+                  Save this key securely now. SentinelTrace stores only a cryptographic SHA-256 hash and cannot display it again after you dismiss or reload.
+                </p>
+              </div>
+
               <div id="install-api-key-wrap" class="p-3.5 rounded-lg bg-[#111a2b] border border-slate-700/50 space-y-1.5">
                 <div class="flex items-center justify-between gap-2 flex-wrap">
                   <span class="text-[11px] font-bold text-slate-200">Server-to-Server API Key</span>
-                  <div class="flex items-center gap-2">
+                  <div class="flex items-center gap-2.5">
                     <code id="install-api-key-value" class="text-[11px] font-mono text-slate-300">ws_live_••••••••••••</code>
-                    <button id="toggle-api-key-btn" type="button" class="text-[11px] font-semibold text-blue-400 hover:text-blue-300">Reveal</button>
-                    <button id="copy-api-key-btn" type="button" class="text-[11px] font-semibold text-slate-400 hover:text-white">Copy</button>
+                    <button id="rotate-api-key-btn" type="button" class="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[11px] font-semibold transition">Rotate Key</button>
                   </div>
                 </div>
                 <p class="text-[11px] text-slate-400">
-                  Use <code class="font-mono text-slate-300">Authorization: Bearer &lt;api_key&gt;</code> only from backend services.
+                  Keys are hashed at rest. Use <code class="font-mono text-slate-300">Authorization: Bearer &lt;api_key&gt;</code> only from backend services or the Chrome Extension settings.
                 </p>
               </div>
             </div>
@@ -1255,6 +1274,34 @@
               </thead>
               <tbody id="sites-table-tbody" class="divide-y divide-slate-800 text-slate-300">
                 <tr><td colspan="6" class="py-8 text-center text-slate-500">Loading registered sites...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="soc-card p-6 space-y-4">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h3 class="text-sm font-semibold text-white">Security Audit Log</h3>
+              <p class="text-xs text-slate-400">Immutable record of admin logins, API key rotations, threshold updates, and site policy changes.</p>
+            </div>
+            <button type="button" onclick="fetchAuditLogs()" class="px-3 py-1.5 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-xs font-medium text-slate-200 transition">Refresh</button>
+          </div>
+
+          <div class="overflow-x-auto rounded-lg border border-slate-700/50">
+            <table class="w-full text-left text-xs saas-table">
+              <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
+                <tr>
+                  <th class="py-2.5 px-3">Timestamp (UTC)</th>
+                  <th class="py-2.5 px-3">Actor</th>
+                  <th class="py-2.5 px-3">Action</th>
+                  <th class="py-2.5 px-3">Target</th>
+                  <th class="py-2.5 px-3">Details</th>
+                  <th class="py-2.5 px-3">IP</th>
+                </tr>
+              </thead>
+              <tbody id="audit-logs-tbody" class="divide-y divide-slate-800 text-slate-300">
+                <tr><td colspan="6" class="py-6 text-center text-slate-500">Loading audit events...</td></tr>
               </tbody>
             </table>
           </div>
@@ -1629,7 +1676,7 @@
       const rows = [];
       for (const t of types) {
         try {
-          const res = await fetch('/api/adversarial/simulate', {
+          const res = await fetch('/api/v1/adversarial/simulate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ attack_type: t })
@@ -1658,6 +1705,6 @@
   </script>
 
   <!-- Dashboard JavaScript -->
-  <script src="/static/dashboard.js?v=20261201a"></script>
+  <script src="/static/dashboard.js?v=20261201b"></script>
 </body>
 </html>

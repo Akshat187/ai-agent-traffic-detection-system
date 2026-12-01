@@ -132,11 +132,21 @@ class SiteCreateRequest(BaseModel):
     enforcement_mode: Literal["monitor", "challenge", "block"] = "monitor"
 
 
+class SiteUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=128)
+    allowed_origins: Optional[str] = Field(default=None, max_length=512)
+    webhook_url: Optional[str] = Field(default=None, max_length=512)
+    risk_threshold: Optional[int] = Field(default=None, ge=0, le=100)
+    enforcement_mode: Optional[Literal["monitor", "challenge", "block"]] = None
+    is_active: Optional[bool] = None
+
+
 class SiteResponse(BaseModel):
     site_id: str
     name: str
     allowed_origins: str
     api_key: Optional[str] = None
+    api_key_preview: Optional[str] = None
     webhook_url: Optional[str] = None
     risk_threshold: int = 80
     enforcement_mode: str = "monitor"
@@ -144,6 +154,23 @@ class SiteResponse(BaseModel):
     created_at: str
     total_sessions: int = 0
     embed_snippet: str = ""
+
+
+class AuditLogEntryResponse(BaseModel):
+    id: int
+    actor: str
+    auth_method: str
+    action: str
+    target_type: Optional[str] = None
+    target_id: Optional[str] = None
+    details: Dict[str, Any] = Field(default_factory=dict)
+    client_ip: Optional[str] = None
+    created_at: str
+
+
+class AuditLogListResponse(BaseModel):
+    logs: List[AuditLogEntryResponse]
+    total: int
 
 
 class SessionFeedbackRequest(BaseModel):

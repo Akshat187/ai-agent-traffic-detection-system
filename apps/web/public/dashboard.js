@@ -16,11 +16,31 @@ let selectedSite = "ALL";
 let selectedSource = "ALL";
 let registeredSites = [];
 let selectedInstallSite = null;
-let apiKeyRevealed = false;
+let oneTimeMintedSiteKeys = {};
 
 let _syncingHistory = false;
 let pendingExplorerSessionId = null;
 let explorerLoadToken = 0;
+
+function redirectToLogin() {
+  const nextTarget = encodeURIComponent((window.location.pathname || "/dashboard") + (window.location.search || ""));
+  window.location.assign(`/login?next=${nextTarget}`);
+}
+
+async function apiFetch(url, options = {}) {
+  const res = await fetch(url, options);
+  if (res.status === 401) {
+    redirectToLogin();
+  }
+  return res;
+}
+
+async function logoutAdmin() {
+  try {
+    await fetch("/api/v1/auth/logout", { method: "POST" });
+  } catch (_) {}
+  window.location.assign("/login");
+}
 
 document.addEventListener("DOMContentLoaded", function () {
   initTabs();
@@ -31,6 +51,7 @@ document.addEventListener("DOMContentLoaded", function () {
   applyDashboardNavState(initialState, { refreshTabData: false });
 
   fetchSites();
+  fetchAuditLogs();
   fetchOverviewStats();
   fetchSessions();
   initWebSocket();
@@ -140,20 +161,31 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 
-  const toggleKeyBtn = document.getElementById("toggle-api-key-btn");
-  if (toggleKeyBtn) {
-    toggleKeyBtn.addEventListener("click", () => {
-      apiKeyRevealed = !apiKeyRevealed;
-      updateInstallApiKeyDisplay();
+  const rotateKeyBtn = document.getElementById("rotate-api-key-btn");
+  if (rotateKeyBtn) {
+    rotateKeyBtn.addEventListener("click", () => {
+      if (selectedInstallSite?.site_id) {
+        rotateSiteApiKey(selectedInstallSite.site_id);
+      }
     });
   }
 
-  const copyKeyBtn = document.getElementById("copy-api-key-btn");
-  if (copyKeyBtn) {
-    copyKeyBtn.addEventListener("click", () => {
-      if (selectedInstallSite?.api_key) {
-        copyTextToClipboard(selectedInstallSite.api_key, copyKeyBtn, "Copy");
+  const copyOneTimeBtn = document.getElementById("copy-onetime-key-btn");
+  if (copyOneTimeBtn) {
+    copyOneTimeBtn.addEventListener("click", () => {
+      const siteId = selectedInstallSite?.site_id;
+      const secret = siteId ? oneTimeMintedSiteKeys[siteId] : "";
+      if (secret) copyTextToClipboard(secret, copyOneTimeBtn, "Copy Key");
+    });
+  }
+
+  const dismissOneTimeBtn = document.getElementById("dismiss-onetime-key-btn");
+  if (dismissOneTimeBtn) {
+    dismissOneTimeBtn.addEventListener("click", () => {
+      if (selectedInstallSite?.site_id) {
+        delete oneTimeMintedSiteKeys[selectedInstallSite.site_id];
       }
+      updateInstallApiKeyDisplay();
     });
   }
 
@@ -197,7 +229,7 @@ function isDemoSession(s) {
 // Load Registered Sites
 async function fetchSites() {
   try {
-    const res = await fetch("/api/v1/sites");
+    const res = await apiFetch("/api/v1/sites");
     if (!res.ok) return;
     const data = await res.json();
     registeredSites = data.sites || [];
@@ -252,18 +284,95 @@ function buildSiteSnippet(site, taskOverride) {
 
 function updateInstallApiKeyDisplay() {
   const keyValEl = document.getElementById("install-api-key-value");
-  const toggleBtn = document.getElementById("toggle-api-key-btn");
   const wrapEl = document.getElementById("install-api-key-wrap");
+  const bannerEl = document.getElementById("one-time-key-banner");
+  const oneTimeValEl = document.getElementById("one-time-key-value");
   if (!keyValEl || !wrapEl) return;
 
-  const key = selectedInstallSite?.api_key || "";
-  if (!key) {
-    wrapEl.classList.add("hidden");
+  const siteId = selectedInstallSite?.site_id;
+  const oneTimeSecret = (siteId && oneTimeMintedSiteKeys[siteId]) || "";
+  const preview = selectedInstallSite?.api_key_preview || "ws_live_••••••••••••";
+
+  wrapEl.classList.remove("hidden");
+  keyValEl.textContent = preview;
+
+  if (bannerEl && oneTimeValEl) {
+    if (oneTimeSecret) {
+      oneTimeValEl.textContent = oneTimeSecret;
+      bannerEl.classList.remove("hidden");
+    } else {
+      oneTimeValEl.textContent = "";
+      bannerEl.classList.add("hidden");
+    }
+  }
+}
+
+async function rotateSiteApiKey(siteId) {
+  if (!siteId) return;
+  if (!confirm(`Rotate API key for site "${siteId}"? Any backend service using the previous key will immediately lose access.`)) {
     return;
   }
-  wrapEl.classList.remove("hidden");
-  keyValEl.textContent = apiKeyRevealed ? key : `${key.slice(0, 8)}••••••••••••`;
-  if (toggleBtn) toggleBtn.textContent = apiKeyRevealed ? "Hide" : "Reveal";
+  const btn = document.getElementById("rotate-api-key-btn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Rotating...";
+  }
+  try {
+    const res = await apiFetch(`/api/v1/sites/${encodeURIComponent(siteId)}/rotate-key`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      alert(`Failed to rotate key: ${errData.detail || res.statusText}`);
+      return;
+    }
+    const updated = await res.json();
+    if (updated.api_key) {
+      oneTimeMintedSiteKeys[siteId] = updated.api_key;
+    }
+    await Promise.all([fetchSites(), fetchAuditLogs()]);
+    showSiteInstallSnippet(updated, document.getElementById("install-snippet-task")?.value || "general");
+  } catch (err) {
+    alert(`Failed to rotate key: ${err}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Rotate Key";
+    }
+  }
+}
+
+async function fetchAuditLogs() {
+  const tbody = document.getElementById("audit-logs-tbody");
+  if (!tbody) return;
+  try {
+    const res = await apiFetch("/api/v1/audit-logs?limit=25");
+    if (!res.ok) return;
+    const data = await res.json();
+    const logs = data.logs || [];
+    if (logs.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">No audit events recorded yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = logs.map(entry => {
+      const targetStr = [entry.target_type, entry.target_id].filter(Boolean).join(":") || "—";
+      const detailsStr = entry.details && Object.keys(entry.details).length > 0
+        ? JSON.stringify(entry.details)
+        : "—";
+      return `
+        <tr class="hover:bg-white/[0.03] transition">
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(String(entry.created_at || ""))}</td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-200">${escapeHTML(String(entry.actor || ""))}</td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-blue-300">${escapeHTML(String(entry.action || ""))}</td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-300">${escapeHTML(targetStr)}</td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 max-w-[240px] truncate" title="${escapeHTML(detailsStr)}">${escapeHTML(detailsStr)}</td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-500">${escapeHTML(String(entry.client_ip || "—"))}</td>
+        </tr>
+      `;
+    }).join("");
+  } catch (err) {
+    console.warn("Failed to fetch audit logs:", err);
+  }
 }
 
 function showSiteInstallSnippet(site, taskOverride) {
@@ -312,7 +421,6 @@ function showSiteInstallSnippet(site, taskOverride) {
 function selectSiteForInstall(siteId) {
   const site = registeredSites.find(s => s.site_id === siteId);
   if (!site) return;
-  apiKeyRevealed = false;
   showSiteInstallSnippet(site, document.getElementById("install-snippet-task")?.value || "general");
   document.getElementById("install-snippet-active")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -401,7 +509,7 @@ async function handleRegisterSite(event) {
   }
 
   try {
-    const res = await fetch("/api/v1/sites", {
+    const res = await apiFetch("/api/v1/sites", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -423,8 +531,10 @@ async function handleRegisterSite(event) {
       return;
     }
 
-    apiKeyRevealed = false;
-    await fetchSites();
+    if (data.api_key && data.site_id) {
+      oneTimeMintedSiteKeys[data.site_id] = data.api_key;
+    }
+    await Promise.all([fetchSites(), fetchAuditLogs()]);
     showSiteInstallSnippet(data, defaultTask);
     if (nameInput) nameInput.value = "";
     if (originsInput) originsInput.value = "";
@@ -483,7 +593,7 @@ async function fetchOverviewStats() {
   try {
     const url = `/api/v1/stats/overview${buildFilterQuery()}`;
 
-    const res = await fetch(url);
+    const res = await apiFetch(url);
     if (!res.ok) return;
     const data = await res.json();
 
@@ -542,7 +652,7 @@ async function fetchOverviewStats() {
 
 async function fetchFeedbackStats() {
   try {
-    const res = await fetch("/api/v1/stats/feedback");
+    const res = await apiFetch("/api/v1/stats/feedback");
     if (!res.ok) return;
     const fb = await res.json();
     const el = document.getElementById("stat-live-accuracy");
@@ -638,7 +748,7 @@ function openCorrectionPicker(btn, sessionId, predictedLabel, includeAll) {
 
 async function submitVerification(sessionId, trueLabel, isCorrect) {
   try {
-    const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/feedback`, {
+    const res = await apiFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/feedback`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -695,7 +805,7 @@ function renderRecentOverviewTable(sessions) {
 async function fetchSessions() {
   try {
     const url = `/api/v1/sessions${buildFilterQuery({ limit: "100" })}`;
-    const res = await fetch(url);
+    const res = await apiFetch(url);
     if (!res.ok) return;
     allSessions = await res.json();
     applySessionFilters();
@@ -1285,7 +1395,7 @@ async function loadSessionDetails(sessionId) {
   if (!sessionId) return;
   const requestToken = ++explorerLoadToken;
   try {
-    const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}`);
+    const res = await apiFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}`);
     if (!res.ok) {
       if (requestToken === explorerLoadToken) pendingExplorerSessionId = null;
       return;
@@ -1546,11 +1656,12 @@ async function handleSeedDemo() {
     btn.classList.add("opacity-80", "cursor-not-allowed");
   }
   try {
-    const res = await fetch("/api/v1/seed/demo", { method: "POST" });
+    const res = await apiFetch("/api/v1/seed/demo", { method: "POST" });
     const data = await res.json();
     await fetchOverviewStats();
     await fetchSessions();
     await loadLabData();
+    fetchAuditLogs();
     
     // Quick notification banner/toast
     const notice = document.createElement("div");
@@ -1651,7 +1762,7 @@ function renderExperimentData(data) {
 // Automatically load latest lab benchmark metrics
 async function loadLabData() {
   try {
-    const res = await fetch("/api/v1/experiments/latest");
+    const res = await apiFetch("/api/v1/experiments/latest");
     if (!res.ok) return;
     const data = await res.json();
     renderExperimentData(data);
@@ -1674,7 +1785,7 @@ async function runBenchmark() {
     `;
   }
   try {
-    const res = await fetch("/api/v1/experiments/run", { method: "POST" });
+    const res = await apiFetch("/api/v1/experiments/run", { method: "POST" });
     if (!res.ok) {
       const errData = await res.json();
       alert(`Benchmark error: ${errData.detail?.message || res.statusText}`);
@@ -1715,7 +1826,7 @@ async function runAdversarialSimulation(attackType) {
   };
 
   try {
-    const res = await fetch("/api/v1/adversarial/simulate", {
+    const res = await apiFetch("/api/v1/adversarial/simulate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ attack_type: attackType })
@@ -1833,7 +1944,7 @@ async function loadExplorerFeedbackState(sessionId, predictedLabel) {
   statusEl.classList.add("hidden");
 
   try {
-    const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/feedback`);
+    const res = await apiFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/feedback`);
     if (res.ok) {
       const data = await res.json();
       if (selectedSession?.session?.session_id !== sessionId) return;
@@ -1875,7 +1986,7 @@ async function submitExplorerFeedback(analystLabel, isCorrect) {
   const sessionId = (selectedSession && selectedSession.session && selectedSession.session.session_id) || (sidEl ? sidEl.textContent.trim() : "");
   if (!sessionId || sessionId === "No session selected") return;
   try {
-    const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/feedback`, {
+    const res = await apiFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/feedback`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ analyst_label: analystLabel, is_correct: isCorrect, notes: "Dashboard Session Explorer verification" }),
@@ -1898,8 +2009,9 @@ async function triggerModelRetrain() {
     statusEl.classList.remove("hidden");
   }
   try {
-    const res = await fetch("/api/v1/model/retrain", { method: "POST" });
+    const res = await apiFetch("/api/v1/model/retrain", { method: "POST" });
     const data = await res.json();
+    fetchAuditLogs();
     if (statusEl) {
       const f1Info = typeof data.candidate_f1 === "number" ? ` (Candidate F1: ${data.candidate_f1.toFixed(4)})` : "";
       statusEl.textContent = data.promoted
@@ -1931,6 +2043,9 @@ window.openSitesTab = openSitesTab;
 window.selectSiteForInstall = selectSiteForInstall;
 window.filterDashboardBySite = filterDashboardBySite;
 window.fetchSites = fetchSites;
+window.fetchAuditLogs = fetchAuditLogs;
+window.rotateSiteApiKey = rotateSiteApiKey;
+window.logoutAdmin = logoutAdmin;
 
 
 
