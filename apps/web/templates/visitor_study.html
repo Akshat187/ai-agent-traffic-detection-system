@@ -165,17 +165,35 @@
         visitsList.innerHTML = '<p class="text-secondary">No recorded visits yet for this visitor ID.</p>';
         return;
       }
-      visitsList.innerHTML = rows.map((r) => `
+      visitsList.innerHTML = rows.map((r) => {
+        const trust = r.label_trust || 'UNVERIFIED';
+        const verifiedConsent = !!(r.consent_recorded || trust === 'VERIFIED');
+        const disputed = trust === 'DISPUTED';
+        const badgeStyle = verifiedConsent
+          ? 'color:#16a34a;font-weight:700;'
+          : disputed
+            ? 'color:#dc2626;font-weight:700;'
+            : 'color:#64748b;font-weight:600;';
+        const btnLabel = verifiedConsent
+          ? '✓ Verified Consent'
+          : disputed
+            ? '⚠ Disputed'
+            : 'Confirm HUMAN';
+        return `
         <div class="study-session-row">
           <div>
             <strong>${r.task}</strong> · <code>${r.session_id}</code> · ${r.page_path || '/'}<br>
-            <span class="text-secondary">Predicted: ${r.predicted_label} | Ground truth: ${r.ground_truth_label || 'unlabeled'} | Source: ${r.data_source}</span>
+            <span class="text-secondary">
+              Predicted: ${r.predicted_label} | Ground truth: ${r.ground_truth_label || 'unlabeled'} |
+              Trust: <span style="${badgeStyle}">${trust}</span> (${r.label_provenance || 'unlabeled'})
+            </span>
           </div>
-          <button class="btn btn-secondary btn-sm tag-btn" data-sid="${r.session_id}" ${r.ground_truth_label === 'HUMAN' ? 'disabled' : ''}>
-            ${r.ground_truth_label === 'HUMAN' ? '✓ Tagged HUMAN' : 'Confirm HUMAN'}
+          <button class="btn btn-secondary btn-sm tag-btn" data-sid="${r.session_id}" ${(verifiedConsent || disputed) ? 'disabled' : ''}>
+            ${btnLabel}
           </button>
         </div>
-      `).join('');
+      `;
+      }).join('');
     }
 
     async function tagSession(sid) {
@@ -183,9 +201,20 @@
       const resp = await fetch('/api/v1/sessions/' + encodeURIComponent(sid) + '/study-consent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ consent_granted: true, consent_timestamp: ts }),
+        body: JSON.stringify({
+          consent_granted: true,
+          visitor_id: getVisitorId() || null,
+          consent_timestamp: ts,
+          consent_form_version: 'study_consent_v1.0',
+        }),
       });
-      return resp.ok;
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        statusEl.textContent = err.detail || ('Consent verification failed (HTTP ' + resp.status + ').');
+        return false;
+      }
+      statusEl.textContent = 'Server-verified human consent recorded.';
+      return true;
     }
 
     document.addEventListener('click', async (e) => {

@@ -18,7 +18,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
 from packages.core.features import extract_all_features
-from packages.database.db import SessionLocal, init_db
+from packages.core.ground_truth import REAL_TRAINING_ELIGIBLE_TRUST
+import packages.database.db as db_module
 from packages.database.models import SessionFeedback, SessionRecord
 from packages.detection.dataset_splits import (
     DEV_DIR,
@@ -49,9 +50,12 @@ def _load_artifact(path: Path) -> Any:
 
 
 def _load_feedback_samples(clf: BehavioralClassifier) -> List[Tuple[List[float], str, str]]:
-    """Loads latest analyst/user-verified session labels from session_feedback (excluding dev/test eval splits)."""
-    init_db()
-    db = SessionLocal()
+    """
+    Loads latest VERIFIED / REVIEWED non-synthetic session labels from session_feedback
+    (strictly excluding UNVERIFIED, DISPUTED, SYNTHETIC, low_signal, and runner dev/test splits).
+    """
+    db_module.init_db()
+    db = db_module.SessionLocal()
     feedback_samples: List[Tuple[List[float], str, str]] = []
     real_dev_sids = (
         {tr.get("session_id") for tr in load_traces_from_dir(REAL_DEV_DIR)}
@@ -62,16 +66,27 @@ def _load_feedback_samples(clf: BehavioralClassifier) -> List[Tuple[List[float],
         rows = db.query(SessionFeedback).order_by(SessionFeedback.id.desc()).all()
         seen_sessions = set()
         for fb in rows:
-            if fb.session_id in seen_sessions or fb.analyst_label == "UNCERTAIN":
+            if fb.session_id in seen_sessions:
                 continue
             seen_sessions.add(fb.session_id)
+            if fb.analyst_label == "UNCERTAIN":
+                continue
             # Exclude collector-tagged runner sessions so dev/test real corpora stay leak-free
             if (fb.notes or "").startswith("certain_runner_label|"):
                 continue
             if fb.session_id in real_dev_sids:
                 continue
+            fb_trust = getattr(fb, "trust_status", None)
+            if fb_trust not in REAL_TRAINING_ELIGIBLE_TRUST:
+                continue
             sess = db.query(SessionRecord).filter(SessionRecord.session_id == fb.session_id).first()
-            if sess and sess.features and sess.features.all_features_json:
+            if not sess or sess.is_synthetic or (sess.data_source or "").lower().startswith("synthetic"):
+                continue
+            if getattr(sess, "label_trust", None) not in REAL_TRAINING_ELIGIBLE_TRUST:
+                continue
+            if getattr(sess, "data_quality", "standard") == "low_signal":
+                continue
+            if sess.features and sess.features.all_features_json:
                 vec = clf.extract_feature_vector(sess.features.all_features_json)
                 group = str(sess.visitor_id or sess.session_id)
                 feedback_samples.append((vec, fb.analyst_label, f"fb_{group}"))

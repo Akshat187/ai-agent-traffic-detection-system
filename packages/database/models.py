@@ -76,8 +76,43 @@ class SessionFeedback(Base):
     predicted_label = Column(String(32), nullable=True)
     analyst_label = Column(String(32), nullable=False)
     is_correct = Column(Boolean, nullable=True)
+    trust_status = Column(String(24), default="REVIEWED", index=True)  # VERIFIED | REVIEWED | UNVERIFIED | DISPUTED | SYNTHETIC
+    provenance = Column(String(64), default="analyst_review")
+    reviewer = Column(String(128), nullable=True)
+    label_confidence = Column(Float, default=0.9)
     notes = Column(Text, default="")
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class ConsentRecord(Base):
+    """
+    Server-authoritative record for consented real-human study submissions.
+    Unique per session_id to prevent duplicate consent tagging or replay forgery.
+    """
+
+    __tablename__ = "consent_records"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    session_id = Column(
+        String(64),
+        ForeignKey("sessions.session_id", ondelete="CASCADE"),
+        unique=True,
+        index=True,
+        nullable=False,
+    )
+    visitor_id = Column(String(64), index=True, nullable=True)
+    site_id = Column(String(64), nullable=False, index=True)
+    consent_granted = Column(Boolean, default=True, nullable=False)
+    consent_form_version = Column(String(32), nullable=False, default="study_consent_v1.0")
+    client_consent_timestamp = Column(String(64), nullable=True)
+    server_consented_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    verification_status = Column(String(24), nullable=False, default="VERIFIED", index=True)  # VERIFIED | DISPUTED
+    rejection_reason = Column(Text, nullable=True)
+    evidence_summary = Column(JSON, default=dict)
+    client_ip_hash = Column(String(64), nullable=True)
+    user_agent = Column(String(512), nullable=True)
+
+    session = relationship("SessionRecord", back_populates="consent_record")
 
 
 class SessionRecord(Base):
@@ -108,8 +143,12 @@ class SessionRecord(Base):
     # Provenance — always set so dashboard can label DEMO DATA vs LIVE SDK clearly
     data_source = Column(String(64), default="realtime_sdk", index=True)
 
-    # Ground truth (only set for synthetic/experiment sessions)
+    # Ground truth and verification provenance
     ground_truth_label = Column(String(32), nullable=True, index=True)
+    label_trust = Column(String(24), default="UNVERIFIED", index=True)  # VERIFIED | REVIEWED | UNVERIFIED | DISPUTED | SYNTHETIC
+    label_provenance = Column(String(64), default="unlabeled", index=True)
+    label_confidence = Column(Float, default=0.0)
+    label_verified_at = Column(DateTime, nullable=True)
     is_synthetic = Column(Boolean, default=False)
 
     # Final classification
@@ -178,6 +217,12 @@ class SessionRecord(Base):
         backref="session",
         cascade="all, delete-orphan",
         order_by="SessionFeedback.created_at.desc()",
+    )
+    consent_record = relationship(
+        "ConsentRecord",
+        back_populates="session",
+        uselist=False,
+        cascade="all, delete-orphan",
     )
 
 

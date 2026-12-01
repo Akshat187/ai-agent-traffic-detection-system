@@ -85,6 +85,12 @@ class Settings(BaseModel):
     DEFAULT_SITE_ID: str = "site_meridian_prod"
     EXTENSION_SITE_ID: str = "site_chrome_extension"
 
+    # Ground-Truth Integrity & Consented Study Verification Settings
+    STUDY_SITE_ID: str = os.getenv("STUDY_SITE_ID", "site_meridian_prod").strip() or "site_meridian_prod"
+    CONSENT_FORM_VERSION: str = os.getenv("CONSENT_FORM_VERSION", "study_consent_v1.0").strip() or "study_consent_v1.0"
+    STUDY_MIN_EVENTS: int = int(os.getenv("STUDY_MIN_EVENTS", "10"))
+    STUDY_MIN_DURATION_MS: float = float(os.getenv("STUDY_MIN_DURATION_MS", "2000.0"))
+
     # Ingest limits
     # Per-session throttle: a page visit normally sends one chunk every 5 s.
     INGEST_MAX_CHUNKS_PER_SESSION_PER_MIN: int = int(os.getenv("INGEST_MAX_CHUNKS_PER_SESSION_PER_MIN", "60"))

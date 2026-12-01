@@ -123,9 +123,11 @@ def test_consented_human_study_page_and_tagging_endpoint(client: TestClient):
     assert "Informed Consent" in res_page.text
     assert "I Consent" in res_page.text
 
+    from apps.api.config import settings
     sid = "st_study_" + uuid.uuid4().hex[:10]
     payload = {
         "session_id": sid,
+        "site_id": settings.STUDY_SITE_ID,
         "visitor_id": "vis_study_human_01",
         "task": "shopping",
         "seq": 1,
@@ -156,16 +158,32 @@ def test_consented_human_study_page_and_tagging_endpoint(client: TestClient):
     bad = client.post(f"/api/v1/sessions/{sid}/study-consent", json={"consent_granted": False})
     assert bad.status_code == 422
 
-    # Granted consent tags HUMAN + real_human_consent
+    # Granted consent tags HUMAN + real_human_consent with VERIFIED trust and server ConsentRecord
     ok = client.post(
         f"/api/v1/sessions/{sid}/study-consent",
-        json={"consent_granted": True, "consent_timestamp": "2026-11-28T18:00:00Z"},
+        json={
+            "consent_granted": True,
+            "visitor_id": "vis_study_human_01",
+            "consent_timestamp": "2026-11-28T18:00:00Z",
+        },
     )
     assert ok.status_code == 200
     body = ok.json()
     assert body["ground_truth_label"] == "HUMAN"
     assert body["data_source"] == "real_human_consent"
+    assert body["label_trust"] == "VERIFIED"
+    assert body["label_provenance"] == "study_consent_verified"
     assert body["consent_recorded"] is True
+    assert body["consent_id"] >= 1
+    assert body["server_consented_at"]
+    assert body["consent_form_version"] == settings.CONSENT_FORM_VERSION
+
+    # Duplicate consent for the same session must be rejected cleanly with 409
+    dup = client.post(
+        f"/api/v1/sessions/{sid}/study-consent",
+        json={"consent_granted": True, "visitor_id": "vis_study_human_01"},
+    )
+    assert dup.status_code == 409
 
 
 def test_sentinel_sdk_records_is_trusted_and_guards_programmatic_input():

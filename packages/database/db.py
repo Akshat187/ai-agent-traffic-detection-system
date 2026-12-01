@@ -88,7 +88,7 @@ def _add_missing_columns_and_indexes() -> None:
                     logger.exception("migration: failed to create index %s", idx.name)
                     raise
 
-        # Backfill protocol state for rows written before last_seq existed.
+        # Backfill protocol state and ground-truth integrity fields for legacy rows.
         if "sessions" in existing_tables:
             conn.execute(text(
                 "UPDATE sessions SET last_seq = COALESCE(transmission_seq, 1) "
@@ -96,6 +96,28 @@ def _add_missing_columns_and_indexes() -> None:
             ))
             conn.execute(text(
                 "UPDATE sessions SET updated_at = created_at WHERE updated_at IS NULL"
+            ))
+            synth_cond = "is_synthetic = 1" if IS_SQLITE else "is_synthetic IS TRUE"
+            conn.execute(text(
+                "UPDATE sessions "
+                "SET label_trust = 'SYNTHETIC', label_provenance = 'synthetic_generator', label_confidence = 1.0 "
+                f"WHERE (label_trust IS NULL OR label_trust = '') AND ({synth_cond} OR data_source LIKE 'synthetic%')"
+            ))
+            conn.execute(text(
+                "UPDATE sessions "
+                "SET label_trust = 'UNVERIFIED', "
+                "    label_provenance = CASE WHEN ground_truth_label IS NOT NULL THEN 'legacy_unverified' ELSE 'unlabeled' END, "
+                "    label_confidence = 0.0 "
+                "WHERE label_trust IS NULL OR label_trust = ''"
+            ))
+        if "session_feedback" in existing_tables:
+            conn.execute(text(
+                "UPDATE session_feedback "
+                "SET trust_status = CASE WHEN notes LIKE 'consented_human_study%' THEN 'UNVERIFIED' ELSE 'REVIEWED' END, "
+                "    provenance = CASE WHEN notes LIKE 'certain_runner_label|%' THEN 'external_benchmark' "
+                "                      WHEN notes LIKE 'consented_human_study%' THEN 'legacy_study_consent' "
+                "                      ELSE 'analyst_review' END "
+                "WHERE trust_status IS NULL OR trust_status = ''"
             ))
 
 

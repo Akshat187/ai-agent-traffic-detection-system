@@ -24,7 +24,8 @@ from packages.collectors.trace_store import (
     save_raw_real_trace,
     split_raw_real_traces,
 )
-from packages.database.db import SessionLocal, init_db
+from packages.core.ground_truth import REAL_TRAINING_ELIGIBLE_TRUST
+import packages.database.db as db_module
 from packages.database.models import SessionRecord
 from packages.detection.dataset_splits import normalize_class_label
 
@@ -34,10 +35,11 @@ def export_verified_real_sessions(
     do_split: bool = True,
     freeze_test: bool = False,
 ) -> dict:
-    init_db()
-    db = SessionLocal()
+    db_module.init_db()
+    db = db_module.SessionLocal()
     exported = 0
     counts = Counter()
+    skipped = Counter()
     try:
         query = db.query(SessionRecord).filter(
             SessionRecord.is_synthetic.isnot(True),
@@ -46,11 +48,31 @@ def export_verified_real_sessions(
         rows = query.all()
         for sess in rows:
             if not sess.telemetry:
+                skipped["no_telemetry"] += 1
                 continue
-            if consent_only and sess.data_source != "real_human_consent":
+            if (sess.data_source or "").lower().startswith("synthetic"):
+                skipped["synthetic_source"] += 1
                 continue
+            trust = getattr(sess, "label_trust", None) or "UNVERIFIED"
+            if trust not in REAL_TRAINING_ELIGIBLE_TRUST:
+                skipped[f"untrusted_{trust.lower()}"] += 1
+                continue
+            if getattr(sess, "data_quality", "standard") == "low_signal":
+                skipped["low_signal"] += 1
+                continue
+            if consent_only:
+                is_verified_study = (
+                    sess.data_source == "real_human_consent"
+                    and getattr(sess, "label_provenance", "") == "study_consent_verified"
+                    and sess.consent_record is not None
+                    and sess.consent_record.verification_status == "VERIFIED"
+                )
+                if not is_verified_study:
+                    skipped["not_verified_consent"] += 1
+                    continue
             lbl = normalize_class_label(sess.ground_truth_label)
             if lbl not in ("HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"):
+                skipped["invalid_label"] += 1
                 continue
 
             t = sess.telemetry
@@ -79,7 +101,10 @@ def export_verified_real_sessions(
                 data_source=src,
                 collector_metadata={
                     "captured_via": "db_export",
-                    "consent_recorded": src == "real_human_consent",
+                    "consent_recorded": bool(sess.consent_record is not None),
+                    "label_trust": trust,
+                    "label_provenance": getattr(sess, "label_provenance", "unlabeled"),
+                    "label_confidence": float(getattr(sess, "label_confidence", 0.0) or 0.0),
                     "page_path": sess.page_path,
                 },
                 verdict_at_capture={
@@ -95,7 +120,11 @@ def export_verified_real_sessions(
     finally:
         db.close()
 
-    result = {"exported": exported, "counts": {f"{k[0]}:{k[1]}": v for k, v in counts.items()}}
+    result = {
+        "exported": exported,
+        "counts": {f"{k[0]}:{k[1]}": v for k, v in counts.items()},
+        "skipped": dict(skipped),
+    }
     if do_split and exported > 0:
         result["split"] = split_raw_real_traces(freeze_test=freeze_test)
     print(f"Exported {exported} real verified traces from DB: {result}")

@@ -658,7 +658,8 @@ async function fetchFeedbackStats() {
     const el = document.getElementById("stat-live-accuracy");
     if (el) {
       const acc = fb.accuracy_pct !== null && fb.accuracy_pct !== undefined ? `${fb.accuracy_pct.toFixed(1)}%` : "--";
-      el.textContent = `Verified Accuracy: ${acc} (${fb.correct_count}/${fb.total_verified})`;
+      const disputedSuffix = fb.disputed_count > 0 ? ` · ${fb.disputed_count} disputed` : "";
+      el.textContent = `Verified Accuracy: ${acc} (${fb.correct_count}/${fb.total_verified})${disputedSuffix}`;
     }
   } catch (_) {}
 }
@@ -684,14 +685,38 @@ function shortActorLabel(label) {
   return "Uncertain";
 }
 
+function renderTrustBadge(trust, provenance) {
+  const status = String(trust || "UNVERIFIED").toUpperCase();
+  const titleAttr = escapeHTML(provenance ? `${status} (${provenance})` : status);
+  const style =
+    status === "VERIFIED" ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" :
+    status === "REVIEWED" ? "bg-blue-500/15 text-blue-300 border-blue-500/30" :
+    status === "DISPUTED" ? "bg-rose-500/15 text-rose-300 border-rose-500/30" :
+    status === "SYNTHETIC" ? "bg-violet-500/15 text-violet-300 border-violet-500/30" :
+    "bg-slate-700/40 text-slate-400 border-slate-600/50";
+  return `<span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border ${style}" title="${titleAttr}">${escapeHTML(status)}</span>`;
+}
+
 function renderVerifyCell(s) {
   const sid = escapeHTML(s.session_id);
   const pred = escapeHTML(s.predicted_label || "UNCERTAIN");
+  const trust = String(s.label_trust || "UNVERIFIED").toUpperCase();
+  const trustPill = renderTrustBadge(trust, s.label_provenance);
+
+  if (trust === "DISPUTED") {
+    return `
+      <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
+        ${trustPill}
+        <button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-blue-400 underline">Resolve</button>
+      </div>
+    `;
+  }
 
   if (s.feedback_is_correct === true) {
     return `
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-300 border border-emerald-200">✓ Correct</span>
+        ${trustPill}
         <button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>
       </div>
     `;
@@ -701,6 +726,7 @@ function renderVerifyCell(s) {
     return `
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-400 border border-rose-200">✗ Actually: ${shortActorLabel(s.feedback_label)}</span>
+        ${trustPill}
         <button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>
       </div>
     `;
@@ -718,6 +744,7 @@ function renderVerifyCell(s) {
               class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-400 border border-rose-200 text-[11px] font-bold transition">
         ✗
       </button>
+      ${trustPill}
     </div>
   `;
 }
@@ -1948,15 +1975,22 @@ async function loadExplorerFeedbackState(sessionId, predictedLabel) {
     if (res.ok) {
       const data = await res.json();
       if (selectedSession?.session?.session_id !== sessionId) return;
-      if (data.verified && data.feedback) {
+      const trustTag = data.label_trust ? ` [${data.label_trust}]` : "";
+      if (data.feedback && data.label_trust === "DISPUTED") {
+        promptEl.classList.add("hidden");
+        pickerEl.classList.add("hidden");
+        statusEl.textContent = `⚠ Label DISPUTED (${data.label_provenance || "conflict"})`;
+        statusEl.className = "text-[10px] font-bold text-rose-400 px-2";
+        statusEl.classList.remove("hidden");
+      } else if (data.verified && data.feedback) {
         promptEl.classList.add("hidden");
         pickerEl.classList.add("hidden");
         statusEl.textContent = data.feedback.is_correct
-          ? `✓ Confirmed as ${data.feedback.analyst_label}`
-          : `✓ Corrected to ${data.feedback.analyst_label}`;
+          ? `✓ Confirmed as ${data.feedback.analyst_label}${trustTag}`
+          : `✓ Corrected to ${data.feedback.analyst_label}${trustTag}`;
         statusEl.className = data.feedback.is_correct
           ? "text-[10px] font-bold text-emerald-300 px-2"
-          : "text-[10px] font-bold text-indigo-700 px-2";
+          : "text-[10px] font-bold text-blue-300 px-2";
         statusEl.classList.remove("hidden");
       }
     }

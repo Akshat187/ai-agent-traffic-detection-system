@@ -4,6 +4,7 @@ for Real Bot, Agent, and Human Collectors.
 """
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -68,7 +69,9 @@ def fetch_and_save_captured_trace(
     import httpx
 
     api_base = base_url.rstrip("/")
-    with httpx.Client(timeout=15.0) as client:
+    admin_key = os.getenv("ADMIN_API_KEY", "").strip()
+    auth_headers = {"X-Admin-Key": admin_key} if admin_key else {}
+    with httpx.Client(timeout=15.0, headers=auth_headers) as client:
         resp = None
         for attempt in range(5):
             resp = client.get(f"{api_base}/api/v1/sessions/{session_id}")

@@ -176,6 +176,7 @@ class AuditLogListResponse(BaseModel):
 class SessionFeedbackRequest(BaseModel):
     analyst_label: Optional[Literal["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI", "UNCERTAIN"]] = None
     is_correct: Optional[bool] = None
+    mark_disputed: bool = False
     notes: str = Field(default="", max_length=1000)
 
 
@@ -185,8 +186,36 @@ class SessionFeedbackResponse(BaseModel):
     predicted_label: Optional[str] = None
     analyst_label: str
     is_correct: Optional[bool] = None
+    trust_status: str = "REVIEWED"
+    provenance: str = "analyst_review"
+    reviewer: Optional[str] = None
+    label_confidence: float = 0.9
     notes: str
     created_at: str
+
+
+class StudyConsentRequest(BaseModel):
+    consent_granted: bool
+    visitor_id: Optional[str] = Field(default=None, max_length=64)
+    consent_timestamp: Optional[str] = Field(default=None, max_length=64)
+    consent_form_version: Optional[str] = Field(default=None, max_length=32)
+    notes: str = Field(default="", max_length=500)
+
+
+class StudyConsentResponse(BaseModel):
+    session_id: str
+    ground_truth_label: Optional[str] = None
+    data_source: str
+    label_trust: str
+    label_provenance: str
+    label_confidence: float
+    verification_status: str
+    consent_recorded: bool
+    consent_id: int
+    consent_form_version: str
+    server_consented_at: str
+    feedback_id: Optional[int] = None
+    evidence_summary: Dict[str, Any] = Field(default_factory=dict)
 
 
 class SiteListResponse(BaseModel):
@@ -303,6 +332,10 @@ class SessionSummary(BaseModel):
     duration_ms: float
     data_source: str = "realtime_sdk"
     ground_truth_label: Optional[str]
+    label_trust: str = "UNVERIFIED"
+    label_provenance: str = "unlabeled"
+    label_confidence: float = 0.0
+    label_verified_at: Optional[str] = None
     predicted_label: str
     confidence: float
     risk_score: float

@@ -14,6 +14,7 @@ import secrets
 import threading
 import time
 from collections import defaultdict, deque
+from datetime import datetime
 from typing import Deque, Dict, List, Optional
 from urllib.parse import urlparse
 
@@ -22,8 +23,16 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from packages.core.ground_truth import (
+    LABEL_TRUST_DISPUTED,
+    LABEL_TRUST_REVIEWED,
+    LABEL_TRUST_SYNTHETIC,
+    LABEL_TRUST_UNVERIFIED,
+    LABEL_TRUST_VERIFIED,
+    evaluate_study_consent_evidence,
+)
 from packages.database.db import get_db
-from packages.database.models import SessionRecord, SiteRecord, VerdictHistory, SessionFeedback
+from packages.database.models import ConsentRecord, SessionRecord, SiteRecord, VerdictHistory, SessionFeedback
 from packages.database.schemas import (
     IngestSessionRequest,
     ClassificationResponse,
@@ -31,6 +40,8 @@ from packages.database.schemas import (
     SessionDetailResponse,
     SessionFeedbackRequest,
     SessionFeedbackResponse,
+    StudyConsentRequest,
+    StudyConsentResponse,
 )
 from apps.api.auth import (
     AdminPrincipal,
@@ -317,13 +328,13 @@ def list_study_visits(
 ):
     """
     Visitor-scoped lookup for /visitor/study returning non-synthetic page visits
-    on the honey-suite without exposing cross-tenant analytics or telemetry.
+    on the designated study site without exposing cross-tenant analytics or telemetry.
     """
     rows = (
         db.query(SessionRecord)
         .filter(
             SessionRecord.visitor_id == visitor_id,
-            SessionRecord.site_id == settings.DEFAULT_SITE_ID,
+            SessionRecord.site_id == settings.STUDY_SITE_ID,
             SessionRecord.is_synthetic.is_(False),
         )
         .order_by(SessionRecord.created_at.desc())
@@ -338,6 +349,10 @@ def list_study_visits(
             "predicted_label": s.predicted_label,
             "ground_truth_label": s.ground_truth_label,
             "data_source": s.data_source,
+            "data_quality": s.data_quality,
+            "label_trust": s.label_trust or LABEL_TRUST_UNVERIFIED,
+            "label_provenance": s.label_provenance or "unlabeled",
+            "consent_recorded": bool(s.consent_record is not None),
         }
         for s in rows
     ]
@@ -545,15 +560,57 @@ def submit_session_feedback(
         raise HTTPException(status_code=422, detail="analyst_label is required when is_correct is not True")
 
     is_correct = payload.is_correct if payload.is_correct is not None else (analyst_label == predicted)
+    now = datetime.utcnow()
+    notes_str = payload.notes or ""
+
+    if payload.mark_disputed or analyst_label == "UNCERTAIN":
+        trust_status = LABEL_TRUST_DISPUTED if payload.mark_disputed else LABEL_TRUST_UNVERIFIED
+        provenance = "disputed_conflict" if payload.mark_disputed else "analyst_review"
+        label_conf = 0.0
+        session.ground_truth_label = analyst_label if (payload.mark_disputed and analyst_label != "UNCERTAIN") else None
+        session.label_trust = trust_status
+        session.label_provenance = provenance
+        session.label_confidence = 0.0
+        session.label_verified_at = now
+    elif session.is_synthetic or (session.data_source or "").lower().startswith("synthetic"):
+        trust_status = LABEL_TRUST_SYNTHETIC
+        provenance = "synthetic_generator"
+        label_conf = 1.0
+        session.ground_truth_label = analyst_label
+        session.label_trust = LABEL_TRUST_SYNTHETIC
+        session.label_provenance = "synthetic_generator"
+        session.label_confidence = 1.0
+        session.label_verified_at = now
+    elif notes_str.startswith("certain_runner_label|"):
+        trust_status = LABEL_TRUST_VERIFIED
+        provenance = "external_benchmark"
+        label_conf = 1.0
+        session.ground_truth_label = analyst_label
+        session.label_trust = LABEL_TRUST_VERIFIED
+        session.label_provenance = "external_benchmark"
+        session.label_confidence = 1.0
+        session.label_verified_at = now
+    else:
+        trust_status = LABEL_TRUST_REVIEWED
+        provenance = "analyst_review"
+        label_conf = 0.90
+        session.ground_truth_label = analyst_label
+        session.label_trust = LABEL_TRUST_REVIEWED
+        session.label_provenance = "analyst_review"
+        session.label_confidence = 0.90
+        session.label_verified_at = now
 
     feedback = SessionFeedback(
         session_id=session_id,
         predicted_label=predicted,
         analyst_label=analyst_label,
         is_correct=is_correct,
-        notes=payload.notes,
+        trust_status=trust_status,
+        provenance=provenance,
+        reviewer=admin.username,
+        label_confidence=label_conf,
+        notes=notes_str,
     )
-    session.ground_truth_label = analyst_label
     db.add(feedback)
     record_audit_log(
         db,
@@ -566,6 +623,8 @@ def submit_session_feedback(
             "predicted_label": predicted,
             "analyst_label": analyst_label,
             "is_correct": is_correct,
+            "trust_status": trust_status,
+            "provenance": provenance,
         },
         client_ip=extract_client_ip(request),
     )
@@ -578,29 +637,26 @@ def submit_session_feedback(
         predicted_label=feedback.predicted_label,
         analyst_label=feedback.analyst_label,
         is_correct=feedback.is_correct,
+        trust_status=feedback.trust_status or trust_status,
+        provenance=feedback.provenance or provenance,
+        reviewer=feedback.reviewer,
+        label_confidence=float(feedback.label_confidence if feedback.label_confidence is not None else label_conf),
         notes=feedback.notes or "",
         created_at=feedback.created_at.isoformat() if feedback.created_at else "",
     )
 
 
-from pydantic import BaseModel
-
-
-class StudyConsentRequest(BaseModel):
-    consent_granted: bool
-    consent_timestamp: Optional[str] = None
-    notes: str = ""
-
-
-@router.post("/{session_id}/study-consent")
+@router.post("/{session_id}/study-consent", response_model=StudyConsentResponse)
 def record_human_study_consent(
     session_id: str,
     payload: StudyConsentRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """
-    Tags a real browser session recorded on the honey suite as a consented HUMAN trace.
-    Refuses if consent_granted is False or if the session is marked synthetic.
+    Ground-Truth Verification Gate for consented real-human study submissions.
+    Validates designated study site, prevents duplicate submissions, enforces
+    behavioral/environmental quality evidence, and writes a server-side ConsentRecord.
     """
     if not payload.consent_granted:
         raise HTTPException(status_code=422, detail="Explicit consent_granted=true is required.")
@@ -608,30 +664,154 @@ def record_human_study_consent(
     session = db.query(SessionRecord).filter(SessionRecord.session_id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if session.is_synthetic:
-        raise HTTPException(status_code=422, detail="Synthetic sessions cannot be tagged as consented human traces.")
 
+    if session.site_id != settings.STUDY_SITE_ID:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Study consent is restricted to designated study site '{settings.STUDY_SITE_ID}'.",
+        )
+
+    if payload.visitor_id and session.visitor_id and payload.visitor_id != session.visitor_id:
+        raise HTTPException(status_code=403, detail="visitor_id does not match the recorded session.")
+
+    existing_consent = db.query(ConsentRecord).filter(ConsentRecord.session_id == session_id).first()
+    if existing_consent is not None or (
+        session.data_source == "real_human_consent"
+        and session.label_trust in (LABEL_TRUST_VERIFIED, LABEL_TRUST_DISPUTED)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Study consent has already been recorded for this session.",
+        )
+
+    telem = session.telemetry
+    feats = session.features
+    verdict = session.verdict
+    evidence_result = evaluate_study_consent_evidence(
+        is_synthetic=bool(session.is_synthetic),
+        data_source=session.data_source,
+        data_quality=session.data_quality,
+        duration_ms=float(session.duration_ms or 0.0),
+        active_ms=session.active_ms,
+        mouse_events=(telem.mouse_events if telem else []) or [],
+        keyboard_events=(telem.keyboard_events if telem else []) or [],
+        scroll_events=(telem.scroll_events if telem else []) or [],
+        click_events=(telem.click_events if telem else []) or [],
+        task_actions=(telem.task_actions if telem else []) or [],
+        browser_signals=(telem.browser_signals if telem else {}) or {},
+        webdriver_feature_flag=bool(feats.webdriver_flag) if feats else False,
+        l1_flags=(verdict.l1_flags if verdict else []) or [],
+        min_events=settings.STUDY_MIN_EVENTS,
+        min_duration_ms=settings.STUDY_MIN_DURATION_MS,
+    )
+
+    server_now = datetime.utcnow()
+    form_version = settings.CONSENT_FORM_VERSION
+    client_ip = _client_ip(request)
+    ip_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest() if client_ip and client_ip != "unknown" else None
+    user_agent = (request.headers.get("user-agent") or "")[:512] or None
+
+    if evidence_result.status == LABEL_TRUST_DISPUTED:
+        consent_rec = ConsentRecord(
+            session_id=session_id,
+            visitor_id=session.visitor_id,
+            site_id=session.site_id,
+            consent_granted=True,
+            consent_form_version=form_version,
+            client_consent_timestamp=(payload.consent_timestamp or "")[:64] or None,
+            server_consented_at=server_now,
+            verification_status=LABEL_TRUST_DISPUTED,
+            rejection_reason=evidence_result.reason,
+            evidence_summary=evidence_result.evidence_summary,
+            client_ip_hash=ip_hash,
+            user_agent=user_agent,
+        )
+        session.label_trust = LABEL_TRUST_DISPUTED
+        session.label_provenance = "disputed_conflict"
+        session.label_confidence = 0.0
+        session.ground_truth_label = None
+        session.label_verified_at = server_now
+        db.add(consent_rec)
+        db.add(
+            SessionFeedback(
+                session_id=session_id,
+                predicted_label=session.predicted_label or "UNCERTAIN",
+                analyst_label="UNCERTAIN",
+                is_correct=False,
+                trust_status=LABEL_TRUST_DISPUTED,
+                provenance="study_consent_disputed",
+                reviewer=session.visitor_id or "participant",
+                label_confidence=0.0,
+                notes=f"disputed_study_consent|{evidence_result.reason or ''}"[:1000],
+            )
+        )
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Study consent has already been recorded for this session.")
+        raise HTTPException(status_code=422, detail=evidence_result.reason)
+
+    if evidence_result.status != LABEL_TRUST_VERIFIED:
+        raise HTTPException(status_code=422, detail=evidence_result.reason or "Session does not qualify for study consent.")
+
+    consent_rec = ConsentRecord(
+        session_id=session_id,
+        visitor_id=session.visitor_id,
+        site_id=session.site_id,
+        consent_granted=True,
+        consent_form_version=form_version,
+        client_consent_timestamp=(payload.consent_timestamp or "")[:64] or None,
+        server_consented_at=server_now,
+        verification_status=LABEL_TRUST_VERIFIED,
+        rejection_reason=None,
+        evidence_summary=evidence_result.evidence_summary,
+        client_ip_hash=ip_hash,
+        user_agent=user_agent,
+    )
     session.ground_truth_label = "HUMAN"
     session.data_source = "real_human_consent"
+    session.label_trust = LABEL_TRUST_VERIFIED
+    session.label_provenance = "study_consent_verified"
+    session.label_confidence = 0.95
+    session.label_verified_at = server_now
 
     feedback = SessionFeedback(
         session_id=session_id,
         predicted_label=session.predicted_label or "UNCERTAIN",
         analyst_label="HUMAN",
         is_correct=(session.predicted_label == "HUMAN"),
-        notes=f"consented_human_study|ts={payload.consent_timestamp or ''}|{payload.notes}"[:1000],
+        trust_status=LABEL_TRUST_VERIFIED,
+        provenance="study_consent_verified",
+        reviewer=session.visitor_id or "participant",
+        label_confidence=0.95,
+        notes=f"verified_study_consent|v={form_version}|server_ts={server_now.isoformat()}|{payload.notes}"[:1000],
     )
+    db.add(consent_rec)
     db.add(feedback)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Study consent has already been recorded for this session.")
+    db.refresh(consent_rec)
     db.refresh(feedback)
 
-    return {
-        "session_id": session_id,
-        "ground_truth_label": session.ground_truth_label,
-        "data_source": session.data_source,
-        "consent_recorded": True,
-        "feedback_id": feedback.id,
-    }
+    return StudyConsentResponse(
+        session_id=session_id,
+        ground_truth_label=session.ground_truth_label,
+        data_source=session.data_source,
+        label_trust=session.label_trust,
+        label_provenance=session.label_provenance,
+        label_confidence=float(session.label_confidence or 0.95),
+        verification_status=consent_rec.verification_status,
+        consent_recorded=True,
+        consent_id=consent_rec.id,
+        consent_form_version=consent_rec.consent_form_version,
+        server_consented_at=consent_rec.server_consented_at.isoformat(),
+        feedback_id=feedback.id,
+        evidence_summary=consent_rec.evidence_summary or {},
+    )
 
 
 @router.get("/{session_id}/feedback")
@@ -641,7 +821,7 @@ def get_session_feedback(
     db: Session = Depends(get_db),
 ):
     """Returns whether a session has been verified by an analyst/user and the latest feedback record."""
-    session = db.query(SessionRecord.session_id).filter(SessionRecord.session_id == session_id).first()
+    session = db.query(SessionRecord).filter(SessionRecord.session_id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
@@ -652,16 +832,27 @@ def get_session_feedback(
         .first()
     )
     if not latest:
-        return {"verified": False, "feedback": None}
+        return {
+            "verified": False,
+            "label_trust": session.label_trust or LABEL_TRUST_UNVERIFIED,
+            "label_provenance": session.label_provenance or "unlabeled",
+            "feedback": None,
+        }
 
     return {
-        "verified": True,
+        "verified": (latest.trust_status or LABEL_TRUST_REVIEWED) in (LABEL_TRUST_VERIFIED, LABEL_TRUST_REVIEWED, LABEL_TRUST_SYNTHETIC),
+        "label_trust": session.label_trust or latest.trust_status or LABEL_TRUST_UNVERIFIED,
+        "label_provenance": session.label_provenance or latest.provenance or "unlabeled",
         "feedback": SessionFeedbackResponse(
             id=latest.id,
             session_id=latest.session_id,
             predicted_label=latest.predicted_label,
             analyst_label=latest.analyst_label,
             is_correct=latest.is_correct,
+            trust_status=latest.trust_status or LABEL_TRUST_REVIEWED,
+            provenance=latest.provenance or "analyst_review",
+            reviewer=latest.reviewer,
+            label_confidence=float(latest.label_confidence if latest.label_confidence is not None else 0.9),
             notes=latest.notes or "",
             created_at=latest.created_at.isoformat() if latest.created_at else "",
         ),

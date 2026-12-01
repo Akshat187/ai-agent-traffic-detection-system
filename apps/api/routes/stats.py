@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
+from packages.core.ground_truth import EXPERIMENT_ELIGIBLE_TRUST, LABEL_TRUST_DISPUTED, LABEL_TRUST_UNVERIFIED, VALID_LABEL_TRUST_STATUSES
 from packages.database.db import get_db
 from packages.database.models import SessionRecord, SessionFeedback
 from packages.database.schemas import OverviewStatsResponse, SessionSummary
@@ -156,7 +157,8 @@ def get_feedback_stats(
 ):
     """
     Computes live real-world accuracy and 3x3 confusion matrix from verified
-    user/analyst feedback (latest feedback per unique session_id).
+    user/analyst feedback (latest trusted feedback per unique session_id),
+    quarantining UNVERIFIED and DISPUTED records from accuracy calculation.
     """
     classes = ["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"]
     rows = db.query(SessionFeedback).order_by(SessionFeedback.id.desc()).all()
@@ -165,12 +167,32 @@ def get_feedback_stats(
         if fb.session_id not in latest_by_session:
             latest_by_session[fb.session_id] = fb
 
-    total_verified = len(latest_by_session)
+    trusted_feedbacks = []
+    disputed_count = 0
+    unverified_count = 0
+    trusted_real_verified = 0
+
+    for fb in latest_by_session.values():
+        trust = getattr(fb, "trust_status", None) or "REVIEWED"
+        if trust == LABEL_TRUST_DISPUTED:
+            disputed_count += 1
+            continue
+        if trust == LABEL_TRUST_UNVERIFIED:
+            unverified_count += 1
+            continue
+        if trust not in EXPERIMENT_ELIGIBLE_TRUST:
+            unverified_count += 1
+            continue
+        trusted_feedbacks.append(fb)
+        if trust in ("VERIFIED", "REVIEWED"):
+            trusted_real_verified += 1
+
+    total_verified = len(trusted_feedbacks)
     correct_count = 0
     cm = {pred: {true_cls: 0 for true_cls in classes} for pred in classes}
     class_counts = {c: 0 for c in classes}
 
-    for fb in latest_by_session.values():
+    for fb in trusted_feedbacks:
         pred = fb.predicted_label
         if not pred:
             sess = db.query(SessionRecord.predicted_label).filter(SessionRecord.session_id == fb.session_id).first()
@@ -184,13 +206,27 @@ def get_feedback_stats(
         if pred in cm and true_lbl in cm[pred]:
             cm[pred][true_lbl] += 1
 
+    trust_rows = (
+        db.query(SessionRecord.label_trust, func.count(SessionRecord.session_id))
+        .group_by(SessionRecord.label_trust)
+        .all()
+    )
+    trust_breakdown = {status: 0 for status in sorted(VALID_LABEL_TRUST_STATUSES)}
+    for status, cnt in trust_rows:
+        key = status if status in trust_breakdown else LABEL_TRUST_UNVERIFIED
+        trust_breakdown[key] += int(cnt or 0)
+
     accuracy = round((correct_count / total_verified) * 100.0, 2) if total_verified > 0 else None
     return {
         "total_verified": total_verified,
+        "trusted_real_verified": trusted_real_verified,
+        "disputed_count": disputed_count,
+        "unverified_count": unverified_count,
         "correct_count": correct_count,
         "incorrect_count": total_verified - correct_count,
         "accuracy_pct": accuracy,
         "classes": classes,
         "confusion_matrix": cm,
         "verified_class_counts": class_counts,
+        "label_trust_breakdown": trust_breakdown,
     }

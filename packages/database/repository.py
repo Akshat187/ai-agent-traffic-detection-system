@@ -33,6 +33,7 @@ from packages.database.models import (
 )
 from packages.database.schemas import SessionSummary, IngestSessionRequest
 from packages.core.features import extract_all_features
+from packages.core.ground_truth import resolve_ingest_ground_truth_metadata
 from packages.version import MODEL_VERSION, FEATURE_SCHEMA_VERSION
 
 logger = logging.getLogger("websense.ingest")
@@ -107,6 +108,10 @@ def build_session_summary(s: SessionRecord) -> SessionSummary:
         duration_ms=s.duration_ms or 0.0,
         data_source=s.data_source or "realtime_sdk",
         ground_truth_label=s.ground_truth_label,
+        label_trust=getattr(s, "label_trust", None) or "UNVERIFIED",
+        label_provenance=getattr(s, "label_provenance", None) or "unlabeled",
+        label_confidence=float(getattr(s, "label_confidence", 0.0) or 0.0),
+        label_verified_at=_fmt_dt(getattr(s, "label_verified_at", None)),
         predicted_label=s.predicted_label or "UNCERTAIN",
         confidence=s.confidence or 0.0,
         risk_score=s.risk_score or 0.0,
@@ -261,6 +266,11 @@ def create_session(
 
     now = datetime.utcnow()
     events = {k: session_dict.get(k, []) for k in _EVENT_KEYS}
+    gt_meta = resolve_ingest_ground_truth_metadata(
+        ground_truth_label=ground_truth_label,
+        is_synthetic=is_synthetic,
+        data_source=data_source,
+    )
     session_rec = SessionRecord(
         session_id=session_dict["session_id"],
         visitor_id=session_dict.get("visitor_id"),
@@ -269,8 +279,12 @@ def create_session(
         end_time=session_dict.get("end_time"),
         duration_ms=session_dict.get("duration_ms", 0.0),
         active_ms=session_dict.get("active_duration_ms"),
-        data_source=data_source,
-        ground_truth_label=ground_truth_label,
+        data_source=gt_meta["data_source"],
+        ground_truth_label=gt_meta["ground_truth_label"],
+        label_trust=gt_meta["label_trust"],
+        label_provenance=gt_meta["label_provenance"],
+        label_confidence=gt_meta["label_confidence"],
+        label_verified_at=now if gt_meta["label_trust"] == "SYNTHETIC" else None,
         is_synthetic=is_synthetic,
         predicted_label=verdict["final_verdict"],
         confidence=verdict["confidence"],
@@ -410,6 +424,12 @@ def ingest_chunk(
     ctx = payload.client_context
     now = datetime.utcnow()
 
+    gt_meta = resolve_ingest_ground_truth_metadata(
+        ground_truth_label=payload.ground_truth_label,
+        is_synthetic=payload.is_synthetic,
+        data_source=payload.data_source,
+    )
+
     # 1. Get-or-create the page-visit row atomically.
     _insert_ignore(db, SessionRecord, dict(
         session_id=sid,
@@ -421,8 +441,11 @@ def ingest_chunk(
         end_time=payload.end_time,
         duration_ms=payload.duration_ms,
         active_ms=payload.active_duration_ms,
-        data_source=payload.data_source or "realtime_sdk",
-        ground_truth_label=payload.ground_truth_label,
+        data_source=gt_meta["data_source"],
+        ground_truth_label=gt_meta["ground_truth_label"],
+        label_trust=gt_meta["label_trust"],
+        label_provenance=gt_meta["label_provenance"],
+        label_confidence=gt_meta["label_confidence"],
         is_synthetic=payload.is_synthetic,
         journey_id=payload.journey_id,
         previous_visit_id=payload.previous_visit_id,

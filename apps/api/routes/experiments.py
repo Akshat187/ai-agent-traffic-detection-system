@@ -21,6 +21,7 @@ from typing import Dict, Any, List, Tuple, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from packages.core.ground_truth import EXPERIMENT_ELIGIBLE_TRUST
 from packages.database.db import get_db
 from packages.database.models import SessionRecord, FeatureRecord
 from packages.detection.ml_classifier import BehavioralClassifier, CLASS_LABELS
@@ -247,10 +248,13 @@ def _run_experiments_impl(random_seed: int, db: Session) -> Dict[str, Any]:
     """Internal implementation running six visitor-grouped ablation experiments."""
     min_per_class = settings.MIN_EXPERIMENT_SAMPLES_PER_CLASS
 
-    # ── Load labeled sessions and features ────────────────────────────────────
+    # ── Load labeled sessions and features (excluding UNVERIFIED and DISPUTED) ─
     sessions = (
         db.query(SessionRecord)
-        .filter(SessionRecord.ground_truth_label.isnot(None))
+        .filter(
+            SessionRecord.ground_truth_label.isnot(None),
+            SessionRecord.label_trust.in_(tuple(EXPERIMENT_ELIGIBLE_TRUST)),
+        )
         .all()
     )
 
