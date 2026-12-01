@@ -43,7 +43,8 @@ def test_frozen_manifest_handles_crlf_lf_consistently_and_detects_tampering(tmp_
 
     # Simulate Windows CRLF checkout of identical trace content
     import os, stat
-    os.chmod(trace_file, stat.S_IWRITE)
+    rw_mode = stat.S_IREAD | stat.S_IWRITE
+    os.chmod(trace_file, rw_mode)
     trace_file.write_bytes(b'{\r\n  "session_id": "s1"\r\n}\r\n')
     assert verify_frozen_manifest(tmp_path / "frozen_sample")["verified"] is True
 
@@ -51,7 +52,7 @@ def test_frozen_manifest_handles_crlf_lf_consistently_and_detects_tampering(tmp_
     trace_file.write_bytes(b'{\n  "session_id": "s2"\n}\n')
     with pytest.raises(FrozenTestViolationError):
         verify_frozen_manifest(tmp_path / "frozen_sample")
-    os.chmod(manifest_path, stat.S_IWRITE)
+    os.chmod(manifest_path, rw_mode)
 
 
 def test_dev_and_test_splits_have_zero_visitor_or_session_overlap():
