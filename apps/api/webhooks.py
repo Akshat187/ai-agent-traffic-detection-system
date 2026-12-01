@@ -19,18 +19,19 @@ import hashlib
 import logging
 import os
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 import packages.database.db as db_module
 from apps.api.config import settings
 from apps.api.security import deliver_safe_webhook, redact_url_for_log
-from packages.database.models import SiteRecord, WebhookDelivery
-from packages.database.schemas import WebhookDeliverySummary
+from packages.database.models import SiteRecord, WebhookDelivery, WebhookDeliveryAttempt
+from packages.database.schemas import WebhookAttemptSummary, WebhookDeliverySummary
 
 logger = logging.getLogger("sentineltrace.webhooks")
 
@@ -70,11 +71,30 @@ def build_webhook_event_id(
     return f"wh_{hashlib.sha256(raw).hexdigest()[:24]}"
 
 
+def serialize_webhook_attempt(att: WebhookDeliveryAttempt) -> WebhookAttemptSummary:
+    """Serializes an individual webhook delivery attempt audit record."""
+    return WebhookAttemptSummary(
+        id=int(att.id),
+        attempt_number=int(att.attempt_number or 1),
+        worker_id=att.worker_id,
+        success=bool(att.success),
+        http_status=att.http_status,
+        error_code=att.error_code,
+        error_message=att.error_message,
+        response_snippet=att.response_snippet,
+        duration_ms=float(att.duration_ms or 0.0),
+        started_at=att.started_at.isoformat() if att.started_at else "",
+        finished_at=att.finished_at.isoformat() if att.finished_at else "",
+    )
+
+
 def serialize_webhook_delivery(
     row: WebhookDelivery,
     site_name: Optional[str] = None,
+    attempts: Optional[List[WebhookDeliveryAttempt]] = None,
 ) -> WebhookDeliverySummary:
     """Serializes a WebhookDelivery row while never exposing unredacted URL credentials."""
+    attempt_rows = attempts if attempts is not None else (getattr(row, "attempts", None) or [])
     return WebhookDeliverySummary(
         id=int(row.id),
         event_id=row.event_id,
@@ -93,6 +113,7 @@ def serialize_webhook_delivery(
         last_attempt_at=row.last_attempt_at.isoformat() if row.last_attempt_at else None,
         delivered_at=row.delivered_at.isoformat() if row.delivered_at else None,
         created_at=row.created_at.isoformat() if row.created_at else "",
+        attempts=[serialize_webhook_attempt(a) for a in attempt_rows],
     )
 
 
@@ -244,25 +265,58 @@ def _execute_claimed_delivery(
         target_url = row.target_url
         event_id = row.event_id
         payload = dict(row.payload or {})
-        next_attempt_num = int(row.attempt_count or 0) + 1
+        max_logged_attempt = (
+            db.query(func.max(WebhookDeliveryAttempt.attempt_number))
+            .filter(WebhookDeliveryAttempt.delivery_id == delivery_id)
+            .scalar()
+            or 0
+        )
+        attempt_number = max(int(row.attempt_count or 0) + 1, int(max_logged_attempt) + 1)
     finally:
         db.close()
 
+    started_at = now or _utcnow()
+    t0 = time.perf_counter()
     attempt_res = deliver_safe_webhook(
         target_url,
         secret_key,
         payload,
         event_id=event_id,
         delivery_id=delivery_id,
-        attempt=next_attempt_num,
+        attempt=attempt_number,
     )
-
+    duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     finish_now = now or _utcnow()
+
     db2 = db_module.SessionLocal()
     try:
         row = db2.query(WebhookDelivery).filter(WebhookDelivery.id == delivery_id).first()
         if not row:
             return None
+
+        attempt_error = None
+        if not attempt_res.success:
+            attempt_error = (
+                attempt_res.error_message
+                or attempt_res.error_code
+                or (f"HTTP {attempt_res.status_code}" if attempt_res.status_code else "Delivery failed")
+            )
+
+        db2.add(
+            WebhookDeliveryAttempt(
+                delivery_id=delivery_id,
+                attempt_number=attempt_number,
+                worker_id=_WORKER_ID,
+                started_at=started_at,
+                finished_at=finish_now,
+                duration_ms=duration_ms,
+                success=bool(attempt_res.success),
+                http_status=attempt_res.status_code,
+                error_code=attempt_res.error_code,
+                error_message=attempt_error,
+                response_snippet=attempt_res.response_snippet,
+            )
+        )
 
         row.attempt_count = int(row.attempt_count or 0) + 1
         row.last_attempt_at = finish_now
@@ -278,11 +332,7 @@ def _execute_claimed_delivery(
             row.next_attempt_at = None
             row.last_error = None
         else:
-            row.last_error = (
-                attempt_res.error_message
-                or attempt_res.error_code
-                or (f"HTTP {attempt_res.status_code}" if attempt_res.status_code else "Delivery failed")
-            )
+            row.last_error = attempt_error
             max_attempts = max(1, int(row.max_attempts or settings.WEBHOOK_MAX_ATTEMPTS))
             if (not attempt_res.retryable) or (row.attempt_count >= max_attempts):
                 row.status = "failed"
@@ -297,8 +347,13 @@ def _execute_claimed_delivery(
                 row.next_attempt_at = finish_now + timedelta(seconds=delay_sec)
 
         db2.commit()
-        db2.refresh(row)
-        return row
+        refreshed = (
+            db2.query(WebhookDelivery)
+            .options(selectinload(WebhookDelivery.attempts))
+            .filter(WebhookDelivery.id == delivery_id)
+            .first()
+        )
+        return refreshed or row
     finally:
         db2.close()
 

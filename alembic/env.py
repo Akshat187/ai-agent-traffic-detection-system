@@ -17,8 +17,10 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Wire Alembic to DATABASE_URL from environment / .env
-db_url = os.getenv("DATABASE_URL", DATABASE_URL)
+# Wire Alembic to explicit programmatic URL first, then env DATABASE_URL / default
+configured_url = (config.get_main_option("sqlalchemy.url") or "").strip()
+env_url = os.getenv("DATABASE_URL", "").strip()
+db_url = configured_url or env_url or DATABASE_URL
 config.set_main_option("sqlalchemy.url", db_url)
 
 target_metadata = Base.metadata

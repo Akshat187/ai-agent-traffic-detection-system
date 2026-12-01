@@ -7,12 +7,13 @@ Provides multi-worker shared implementations for:
   - Layer-4 DTW replay trajectory cache
   - Runtime detection threshold configuration synchronization
 
-Backend selection:
-  - Uses Redis (atomic Lua / sorted sets / TTL keys) whenever ``REDIS_URL`` is
-    configured and healthy (or a test Redis client is injected).
-  - Automatically falls back to shared SQLAlchemy database tables (SQLite WAL /
-    PostgreSQL) when ``REDIS_URL`` is unset or temporarily unreachable, so multi-worker
-    deployments still share state safely without requiring Redis upfront.
+Reliability & failover guarantees:
+  - Rate limiting: Atomic Lua script on Redis when active; per-bucket serialized lock
+    (PostgreSQL ``SELECT ... FOR UPDATE`` / SQLite immediate ``UPDATE``) on DB fallback so
+    concurrent workers cannot overshoot limits; DB hits reconcile back into Redis upon recovery.
+  - Security-critical login lockout & cookie revocation dual-write to both Redis and DB.
+  - Replay cache: Dual-writes trajectory summaries to DB so failover never loses history,
+    and automatically rehydrates a cold/restarted Redis ring from the DB.
 """
 
 from __future__ import annotations
@@ -27,9 +28,11 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func
+from sqlalchemy.exc import OperationalError
 
 import packages.database.db as db_module
 from packages.database.models import (
+    RateLimitBucket,
     RateLimitEntry,
     ReplayTrajectoryRecord,
     RevokedSessionNonce,
@@ -41,7 +44,7 @@ logger = logging.getLogger("sentineltrace.distributed")
 try:
     import redis  # type: ignore
     from redis.exceptions import RedisError  # type: ignore
-except ImportError:  # pragma: no cover - optional at import time before pip install
+except ImportError:  # pragma: no cover - optional before install
     redis = None  # type: ignore
 
     class RedisError(Exception):  # type: ignore
@@ -54,10 +57,13 @@ _CACHED_REDIS_CLIENT: Optional[Any] = None
 _REDIS_UNHEALTHY_UNTIL: float = 0.0
 _TEST_REDIS_CLIENT: Optional[Any] = None
 _REDIS_RETRY_COOLDOWN_SEC = 15.0
+_RL_RECONCILE_NEEDED: bool = False
+_RECONCILE_LOCK = threading.Lock()
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
 
 _SLIDING_WINDOW_HIT_LUA = """
 local key = KEYS[1]
@@ -79,17 +85,28 @@ return 1
 
 def set_redis_client_for_tests(client: Optional[Any]) -> None:
     """Injects (or clears when None) a test Redis client for deterministic unit tests."""
-    global _TEST_REDIS_CLIENT
+    global _TEST_REDIS_CLIENT, _REDIS_UNHEALTHY_UNTIL, _RL_RECONCILE_NEEDED
     with _REDIS_LOCK:
         _TEST_REDIS_CLIENT = client
+        _REDIS_UNHEALTHY_UNTIL = 0.0
+        if client is None:
+            _RL_RECONCILE_NEEDED = False
+
+
+def mark_redis_failover_recovery_for_tests() -> None:
+    """Resets unhealthy cooldown immediately (useful for failover recovery tests)."""
+    global _REDIS_UNHEALTHY_UNTIL
+    with _REDIS_LOCK:
+        _REDIS_UNHEALTHY_UNTIL = 0.0
 
 
 def _mark_redis_unhealthy(reason: str) -> None:
-    global _REDIS_UNHEALTHY_UNTIL
+    global _REDIS_UNHEALTHY_UNTIL, _RL_RECONCILE_NEEDED
     now = time.monotonic()
     with _REDIS_LOCK:
         was_healthy = now >= _REDIS_UNHEALTHY_UNTIL
         _REDIS_UNHEALTHY_UNTIL = now + _REDIS_RETRY_COOLDOWN_SEC
+        _RL_RECONCILE_NEEDED = True
     if was_healthy:
         logger.warning("redis_backend_fallback reason=%s", reason)
 
@@ -99,10 +116,12 @@ def active_redis_client() -> Optional[Any]:
     Returns an active Redis client if injected for tests or ``REDIS_URL`` is
     configured and healthy; otherwise returns None cleanly.
     """
-    global _CACHED_REDIS_URL, _CACHED_REDIS_CLIENT
+    global _CACHED_REDIS_URL, _CACHED_REDIS_CLIENT, _REDIS_UNHEALTHY_UNTIL
 
     with _REDIS_LOCK:
         if _TEST_REDIS_CLIENT is not None:
+            if time.monotonic() < _REDIS_UNHEALTHY_UNTIL:
+                return None
             return _TEST_REDIS_CLIENT
 
         url = os.getenv("REDIS_URL", "").strip()
@@ -138,6 +157,54 @@ def current_shared_backend_name() -> str:
     return "redis" if active_redis_client() is not None else "database"
 
 
+def _reconcile_db_rate_limits_to_redis(client: Any, *, window_ms: float = 3600_000.0) -> int:
+    """
+    Transfers recent DB fallback hits back into Redis Sorted Sets after Redis recovers
+    so rate-limit budgets remain consistent across backend failovers.
+    """
+    global _RL_RECONCILE_NEEDED
+    with _RECONCILE_LOCK:
+        if not _RL_RECONCILE_NEEDED:
+            return 0
+        now_ms = time.time() * 1000.0
+        cutoff_ms = now_ms - max(60_000.0, window_ms)
+        db = db_module.SessionLocal()
+        migrated = 0
+        try:
+            rows = (
+                db.query(RateLimitEntry)
+                .filter(RateLimitEntry.created_at_ms > cutoff_ms)
+                .order_by(RateLimitEntry.created_at_ms.asc())
+                .all()
+            )
+            if not rows:
+                _RL_RECONCILE_NEEDED = False
+                return 0
+            pipe = client.pipeline(transaction=True)
+            for idx, r in enumerate(rows):
+                rkey = f"st:rl:{r.namespace}:{r.bucket_key}"
+                member = f"reconcile:{float(r.created_at_ms):.3f}:{r.id}:{idx}"
+                pipe.zadd(rkey, {member: float(r.created_at_ms)})
+                pipe.pexpire(rkey, int(window_ms) + 5000)
+                migrated += 1
+            pipe.execute()
+
+            migrated_ids = [r.id for r in rows]
+            db.query(RateLimitEntry).filter(RateLimitEntry.id.in_(migrated_ids)).delete(
+                synchronize_session=False
+            )
+            db.commit()
+            _RL_RECONCILE_NEEDED = False
+            logger.info("rate_limit_reconciled_to_redis count=%d", migrated)
+            return migrated
+        except Exception as exc:
+            db.rollback()
+            _mark_redis_unhealthy(f"reconcile_rl:{type(exc).__name__}")
+            return 0
+        finally:
+            db.close()
+
+
 class SharedSlidingWindowLimiter:
     """
     Shared sliding-window rate limiter supporting both:
@@ -145,14 +212,23 @@ class SharedSlidingWindowLimiter:
       - ``is_limited(key, max_attempts)`` / ``record_failure(key)`` / ``clear(key)``
         (for admin login attempt rate limiting)
 
-    Uses Redis Sorted Sets atomically when available, and falls back to the
-    ``rate_limit_entries`` SQL table so multiple workers share state reliably.
+    Uses atomic Lua on Redis when available and strict serialized per-bucket locks
+    in SQLAlchemy (PostgreSQL ``SELECT ... FOR UPDATE`` / SQLite immediate ``UPDATE``)
+    for database fallback.
     """
 
-    def __init__(self, namespace: str, limit: Optional[int] = None, window_sec: float = 60.0) -> None:
+    def __init__(
+        self,
+        namespace: str,
+        limit: Optional[int] = None,
+        window_sec: float = 60.0,
+        *,
+        mirror_to_db: bool = False,
+    ) -> None:
         self.namespace = namespace
         self.limit = limit
         self.window_sec = float(window_sec)
+        self.mirror_to_db = mirror_to_db
         self._prune_lock = threading.Lock()
         self._last_prune_ms = 0.0
 
@@ -163,8 +239,101 @@ class SharedSlidingWindowLimiter:
     def _redis_key(self, bucket_key: str) -> str:
         return f"st:rl:{self.namespace}:{bucket_key}"
 
+    def _acquire_bucket_lock(self, db, key: str, now_ms: float) -> None:
+        """
+        Acquires an exclusive transaction lock for ``(self.namespace, key)`` BEFORE any
+        read of ``rate_limit_entries`` occurs, preventing TOCTOU count-then-insert races.
+        """
+        bind = db.get_bind()
+        dialect = bind.dialect.name if bind is not None else "sqlite"
+        if dialect == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            stmt = (
+                pg_insert(RateLimitBucket.__table__)
+                .values(namespace=self.namespace, bucket_key=key, updated_at_ms=now_ms)
+                .on_conflict_do_nothing()
+            )
+            db.execute(stmt)
+            (
+                db.query(RateLimitBucket.updated_at_ms)
+                .filter(
+                    RateLimitBucket.namespace == self.namespace,
+                    RateLimitBucket.bucket_key == key,
+                )
+                .with_for_update()
+                .one()
+            )
+        elif dialect == "sqlite":
+            from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+            # Start transaction with a write statement so SQLite takes a RESERVED lock
+            # immediately instead of upgrading from a stale DEFERRED read snapshot.
+            upd = (
+                db.query(RateLimitBucket)
+                .filter(
+                    RateLimitBucket.namespace == self.namespace,
+                    RateLimitBucket.bucket_key == key,
+                )
+                .update({RateLimitBucket.updated_at_ms: now_ms}, synchronize_session=False)
+            )
+            if not upd:
+                stmt = (
+                    sqlite_insert(RateLimitBucket.__table__)
+                    .values(namespace=self.namespace, bucket_key=key, updated_at_ms=now_ms)
+                    .on_conflict_do_nothing()
+                )
+                db.execute(stmt)
+        else:
+            existing = (
+                db.query(RateLimitBucket)
+                .filter(
+                    RateLimitBucket.namespace == self.namespace,
+                    RateLimitBucket.bucket_key == key,
+                )
+                .first()
+            )
+            if not existing:
+                db.add(
+                    RateLimitBucket(
+                        namespace=self.namespace,
+                        bucket_key=key,
+                        updated_at_ms=now_ms,
+                    )
+                )
+                db.flush()
+
+    def _run_serialized_db(self, fn):
+        last_exc: Optional[Exception] = None
+        for attempt in range(6):
+            db = db_module.SessionLocal()
+            try:
+                result = fn(db)
+                db.commit()
+                return result
+            except OperationalError as exc:
+                db.rollback()
+                last_exc = exc
+                if "locked" not in str(exc).lower() and "deadlock" not in str(exc).lower():
+                    raise
+                time.sleep(0.008 * (attempt + 1))
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.close()
+        if last_exc is not None:
+            raise last_exc
+
+    def _active_redis_reconciled(self) -> Optional[Any]:
+        client = active_redis_client()
+        if client is not None and _RL_RECONCILE_NEEDED:
+            _reconcile_db_rate_limits_to_redis(client, window_ms=max(self.window_sec * 1000.0, 3600_000.0))
+            client = active_redis_client()
+        return client
+
     def hit(self, key: str, max_hits: Optional[int] = None) -> bool:
-        """Records one hit if under limit; returns False when rate-limited."""
+        """Atomically checks limit and records one hit if allowed."""
         effective_limit = self.limit if max_hits is None else max_hits
         if effective_limit is None or effective_limit <= 0:
             return True
@@ -174,7 +343,7 @@ class SharedSlidingWindowLimiter:
         cutoff_ms = now_ms - window_ms
         ttl_ms = int(window_ms) + 5000
 
-        client = active_redis_client()
+        client = self._active_redis_reconciled()
         if client is not None:
             rkey = self._redis_key(key)
             member = f"{now_ms:.3f}:{secrets.token_hex(4)}"
@@ -189,7 +358,10 @@ class SharedSlidingWindowLimiter:
                     member,
                     str(ttl_ms),
                 )
-                return bool(int(allowed))
+                ok = bool(int(allowed))
+                if ok and self.mirror_to_db:
+                    self._db_record_only(key, now_ms, cutoff_ms)
+                return ok
             except NotImplementedError:
                 try:
                     pipe = client.pipeline(transaction=True)
@@ -202,17 +374,22 @@ class SharedSlidingWindowLimiter:
                     pipe2.zadd(rkey, {member: now_ms})
                     pipe2.pexpire(rkey, ttl_ms)
                     pipe2.execute()
+                    if self.mirror_to_db:
+                        self._db_record_only(key, now_ms, cutoff_ms)
                     return True
                 except Exception as exc:
                     _mark_redis_unhealthy(f"hit_pipeline:{type(exc).__name__}")
             except Exception as exc:
                 _mark_redis_unhealthy(f"hit:{type(exc).__name__}")
 
+        global _RL_RECONCILE_NEEDED
+        if os.getenv("REDIS_URL", "").strip() or _TEST_REDIS_CLIENT is not None:
+            _RL_RECONCILE_NEEDED = True
         return self._db_hit(key, int(effective_limit), now_ms, cutoff_ms)
 
     def _db_hit(self, key: str, limit: int, now_ms: float, cutoff_ms: float) -> bool:
-        db = db_module.SessionLocal()
-        try:
+        def _op(db) -> bool:
+            self._acquire_bucket_lock(db, key, now_ms)
             db.query(RateLimitEntry).filter(
                 RateLimitEntry.namespace == self.namespace,
                 RateLimitEntry.bucket_key == key,
@@ -230,7 +407,6 @@ class SharedSlidingWindowLimiter:
                 or 0
             )
             if int(count) >= limit:
-                db.commit()
                 return False
 
             db.add(
@@ -241,10 +417,31 @@ class SharedSlidingWindowLimiter:
                 )
             )
             self._maybe_prune_db(db, now_ms, cutoff_ms)
-            db.commit()
             return True
-        finally:
-            db.close()
+
+        return bool(self._run_serialized_db(_op))
+
+    def _db_record_only(self, key: str, now_ms: float, cutoff_ms: float) -> None:
+        def _op(db) -> None:
+            self._acquire_bucket_lock(db, key, now_ms)
+            db.query(RateLimitEntry).filter(
+                RateLimitEntry.namespace == self.namespace,
+                RateLimitEntry.bucket_key == key,
+                RateLimitEntry.created_at_ms <= cutoff_ms,
+            ).delete(synchronize_session=False)
+            db.add(
+                RateLimitEntry(
+                    namespace=self.namespace,
+                    bucket_key=key,
+                    created_at_ms=now_ms,
+                )
+            )
+            self._maybe_prune_db(db, now_ms, cutoff_ms)
+
+        try:
+            self._run_serialized_db(_op)
+        except Exception:
+            pass
 
     def is_limited(self, key: str, max_attempts: int) -> bool:
         """Checks whether ``key`` has reached ``max_attempts`` failures without adding a hit."""
@@ -253,18 +450,20 @@ class SharedSlidingWindowLimiter:
         now_ms = time.time() * 1000.0
         cutoff_ms = now_ms - (self.window_sec * 1000.0)
 
-        client = active_redis_client()
+        client = self._active_redis_reconciled()
         if client is not None:
             rkey = self._redis_key(key)
             try:
                 client.zremrangebyscore(rkey, "-inf", cutoff_ms)
                 count = int(client.zcard(rkey) or 0)
-                return count >= max_attempts
+                if count >= max_attempts:
+                    return True
+                if not self.mirror_to_db:
+                    return False
             except Exception as exc:
                 _mark_redis_unhealthy(f"is_limited:{type(exc).__name__}")
 
-        db = db_module.SessionLocal()
-        try:
+        def _op(db) -> bool:
             db.query(RateLimitEntry).filter(
                 RateLimitEntry.namespace == self.namespace,
                 RateLimitEntry.bucket_key == key,
@@ -280,19 +479,19 @@ class SharedSlidingWindowLimiter:
                 .scalar()
                 or 0
             )
-            db.commit()
             return int(count) >= max_attempts
-        finally:
-            db.close()
+
+        return bool(self._run_serialized_db(_op))
 
     def record_failure(self, key: str) -> None:
-        """Unconditionally appends one failure timestamp within the window."""
+        """Appends one failure timestamp (dual-written when ``mirror_to_db=True``)."""
         now_ms = time.time() * 1000.0
         window_ms = self.window_sec * 1000.0
         cutoff_ms = now_ms - window_ms
         ttl_ms = int(window_ms) + 5000
 
-        client = active_redis_client()
+        wrote_redis = False
+        client = self._active_redis_reconciled()
         if client is not None:
             rkey = self._redis_key(key)
             member = f"{now_ms:.3f}:{secrets.token_hex(4)}"
@@ -300,31 +499,19 @@ class SharedSlidingWindowLimiter:
                 client.zremrangebyscore(rkey, "-inf", cutoff_ms)
                 client.zadd(rkey, {member: now_ms})
                 client.pexpire(rkey, ttl_ms)
-                return
+                wrote_redis = True
             except Exception as exc:
                 _mark_redis_unhealthy(f"record_failure:{type(exc).__name__}")
 
-        db = db_module.SessionLocal()
-        try:
-            db.query(RateLimitEntry).filter(
-                RateLimitEntry.namespace == self.namespace,
-                RateLimitEntry.bucket_key == key,
-                RateLimitEntry.created_at_ms <= cutoff_ms,
-            ).delete(synchronize_session=False)
-            db.add(
-                RateLimitEntry(
-                    namespace=self.namespace,
-                    bucket_key=key,
-                    created_at_ms=now_ms,
-                )
-            )
-            self._maybe_prune_db(db, now_ms, cutoff_ms)
-            db.commit()
-        finally:
-            db.close()
+        if not wrote_redis and (os.getenv("REDIS_URL", "").strip() or _TEST_REDIS_CLIENT is not None):
+            global _RL_RECONCILE_NEEDED
+            _RL_RECONCILE_NEEDED = True
+
+        if (not wrote_redis) or self.mirror_to_db:
+            self._db_record_only(key, now_ms, cutoff_ms)
 
     def clear(self, key: str) -> None:
-        """Clears rate-limit history for a single bucket key."""
+        """Clears rate-limit history for a single bucket key across all active backends."""
         client = active_redis_client()
         if client is not None:
             try:
@@ -332,15 +519,17 @@ class SharedSlidingWindowLimiter:
             except Exception as exc:
                 _mark_redis_unhealthy(f"clear:{type(exc).__name__}")
 
-        db = db_module.SessionLocal()
-        try:
+        def _op(db) -> None:
             db.query(RateLimitEntry).filter(
                 RateLimitEntry.namespace == self.namespace,
                 RateLimitEntry.bucket_key == key,
             ).delete(synchronize_session=False)
-            db.commit()
-        finally:
-            db.close()
+            db.query(RateLimitBucket).filter(
+                RateLimitBucket.namespace == self.namespace,
+                RateLimitBucket.bucket_key == key,
+            ).delete(synchronize_session=False)
+
+        self._run_serialized_db(_op)
 
     def reset(self) -> None:
         """Clears all buckets for this namespace (used by test fixtures)."""
@@ -361,6 +550,9 @@ class SharedSlidingWindowLimiter:
         try:
             db.query(RateLimitEntry).filter(
                 RateLimitEntry.namespace == self.namespace
+            ).delete(synchronize_session=False)
+            db.query(RateLimitBucket).filter(
+                RateLimitBucket.namespace == self.namespace
             ).delete(synchronize_session=False)
             db.commit()
         except Exception:
@@ -439,8 +631,11 @@ class SharedNonceRevocationStore:
 
 class SharedReplayStore:
     """
-    Shared Layer-4 trajectory replay cache backed by Redis (Hash + ZSET ring)
-    or SQLite/PostgreSQL ``replay_trajectories`` table when Redis is unset/down.
+    Shared Layer-4 trajectory replay cache with consistent dual-write durability.
+
+    Always persists compact trajectory records to ``replay_trajectories`` in DB so
+    Redis outages never drop history, mirrors writes to Redis (Hash + ZSET ring) when
+    active, and automatically hydrates cold Redis rings from DB upon recovery.
     """
 
     def __init__(self, ttl_seconds: int = 86400) -> None:
@@ -450,9 +645,42 @@ class SharedReplayStore:
     def backend_name(self) -> str:
         return current_shared_backend_name()
 
-    def _redis_keys(self, scope: str) -> tuple[str, str]:
+    def _redis_keys(self, scope: str) -> tuple[str, str, str]:
         clean = (scope or "global").strip() or "global"
-        return f"st:replay:items:{clean}", f"st:replay:order:{clean}"
+        return (
+            f"st:replay:items:{clean}",
+            f"st:replay:order:{clean}",
+            f"st:replay:warm:{clean}",
+        )
+
+    def _write_redis_ring(
+        self,
+        client: Any,
+        scope: str,
+        entries: List[Dict[str, Any]],
+        max_history_size: int,
+    ) -> None:
+        items_key, order_key, warm_key = self._redis_keys(scope)
+        pipe = client.pipeline(transaction=True)
+        base_score = time.time() * 1000.0
+        for idx, compact in enumerate(entries):
+            score_ms = float(compact.pop("_score_ms", base_score + idx))
+            pipe.hset(items_key, compact["session_id"], json.dumps(compact, separators=(",", ":")))
+            pipe.zadd(order_key, {compact["session_id"]: score_ms})
+        pipe.setex(warm_key, self.ttl_seconds, "1")
+        pipe.expire(items_key, self.ttl_seconds)
+        pipe.expire(order_key, self.ttl_seconds)
+        pipe.zcard(order_key)
+        res = pipe.execute()
+        total = int(res[-1] or 0)
+        if total > max_history_size:
+            overflow = total - max_history_size
+            evict_ids = list(client.zrange(order_key, 0, overflow - 1))
+            if evict_ids:
+                p2 = client.pipeline(transaction=True)
+                p2.zrem(order_key, *evict_ids)
+                p2.hdel(items_key, *evict_ids)
+                p2.execute()
 
     def save_entry(
         self,
@@ -471,31 +699,7 @@ class SharedReplayStore:
             "resampled": list(item.get("resampled") or []),
         }
 
-        client = active_redis_client()
-        if client is not None:
-            items_key, order_key = self._redis_keys(clean_scope)
-            score_ms = time.time() * 1000.0
-            try:
-                pipe = client.pipeline(transaction=True)
-                pipe.hset(items_key, compact["session_id"], json.dumps(compact, separators=(",", ":")))
-                pipe.zadd(order_key, {compact["session_id"]: score_ms})
-                pipe.expire(items_key, self.ttl_seconds)
-                pipe.expire(order_key, self.ttl_seconds)
-                pipe.zcard(order_key)
-                res = pipe.execute()
-                total = int(res[-1] or 0)
-                if total > max_history_size:
-                    overflow = total - max_history_size
-                    evict_ids = list(client.zrange(order_key, 0, overflow - 1))
-                    if evict_ids:
-                        p2 = client.pipeline(transaction=True)
-                        p2.zrem(order_key, *evict_ids)
-                        p2.hdel(items_key, *evict_ids)
-                        p2.execute()
-                return
-            except Exception as exc:
-                _mark_redis_unhealthy(f"replay_save:{type(exc).__name__}")
-
+        # 1. Always persist durably to the database first (reusing caller tx if open).
         owns_session = db is None
         session = db if db is not None else db_module.SessionLocal()
         try:
@@ -551,36 +755,20 @@ class SharedReplayStore:
             if owns_session:
                 session.close()
 
-    def load_candidates(
-        self,
-        scope: str,
-        limit: int,
-        db: Optional[Any] = None,
-    ) -> List[Dict[str, Any]]:
-        """Returns candidates ordered oldest -> newest so callers can scan newest first."""
-        clean_scope = (scope or "global").strip() or "global"
-        cap = max(1, int(limit))
-
+        # 2. Mirror into Redis ring when healthy (best-effort; DB remains authoritative backup).
         client = active_redis_client()
         if client is not None:
-            items_key, order_key = self._redis_keys(clean_scope)
             try:
-                ids = list(client.zrange(order_key, -cap, -1))
-                if not ids:
-                    return []
-                raw_items = client.hmget(items_key, ids)
-                parsed: List[Dict[str, Any]] = []
-                for raw in raw_items:
-                    if not raw:
-                        continue
-                    try:
-                        parsed.append(json.loads(raw))
-                    except Exception:
-                        continue
-                return parsed
+                self._write_redis_ring(client, clean_scope, [dict(compact)], max_history_size)
             except Exception as exc:
-                _mark_redis_unhealthy(f"replay_load:{type(exc).__name__}")
+                _mark_redis_unhealthy(f"replay_save:{type(exc).__name__}")
 
+    def _load_candidates_from_db(
+        self,
+        clean_scope: str,
+        cap: int,
+        db: Optional[Any] = None,
+    ) -> List[Dict[str, Any]]:
         owns_session = db is None
         session = db if db is not None else db_module.SessionLocal()
         try:
@@ -598,7 +786,7 @@ class SharedReplayStore:
                     "aspect_ratio": float(r.aspect_ratio or 1.0),
                     "event_count": int(r.event_count or 0),
                     "straightness": float(r.straightness or 0.0),
-                    "endpoints": tuple(r.endpoints or [0.0, 0.0, 0.0, 0.0]),
+                    "endpoints": list(r.endpoints or [0.0, 0.0, 0.0, 0.0]),
                     "resampled": list(r.resampled or []),
                 }
                 for r in rows
@@ -609,20 +797,56 @@ class SharedReplayStore:
             if owns_session:
                 session.close()
 
-    def count(self, scope: Optional[str] = None) -> int:
+    def load_candidates(
+        self,
+        scope: str,
+        limit: int,
+        db: Optional[Any] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Returns candidates ordered oldest -> newest.
+        Automatically rehydrates cold Redis rings from DB after restarts or outages.
+        """
+        clean_scope = (scope or "global").strip() or "global"
+        cap = max(1, int(limit))
+
         client = active_redis_client()
         if client is not None:
+            items_key, order_key, warm_key = self._redis_keys(clean_scope)
             try:
-                if scope:
-                    _, order_key = self._redis_keys(scope)
-                    return int(client.zcard(order_key) or 0)
-                total = 0
-                for key in client.scan_iter(match="st:replay:order:*"):
-                    total += int(client.zcard(key) or 0)
-                return total
-            except Exception as exc:
-                _mark_redis_unhealthy(f"replay_count:{type(exc).__name__}")
+                is_warm = bool(client.get(warm_key))
+                if not is_warm:
+                    db_entries = self._load_candidates_from_db(clean_scope, max(cap, 25), db=db)
+                    if db_entries:
+                        self._write_redis_ring(
+                            client,
+                            clean_scope,
+                            [dict(e) for e in db_entries],
+                            max(cap, 25),
+                        )
+                        return db_entries[-cap:]
+                    client.setex(warm_key, self.ttl_seconds, "1")
+                    return []
 
+                ids = list(client.zrange(order_key, -cap, -1))
+                if not ids:
+                    return []
+                raw_items = client.hmget(items_key, ids)
+                parsed: List[Dict[str, Any]] = []
+                for raw in raw_items:
+                    if not raw:
+                        continue
+                    try:
+                        parsed.append(json.loads(raw))
+                    except Exception:
+                        continue
+                return parsed
+            except Exception as exc:
+                _mark_redis_unhealthy(f"replay_load:{type(exc).__name__}")
+
+        return self._load_candidates_from_db(clean_scope, cap, db=db)
+
+    def count(self, scope: Optional[str] = None) -> int:
         db = db_module.SessionLocal()
         try:
             q = db.query(func.count(ReplayTrajectoryRecord.session_id))
@@ -639,8 +863,8 @@ class SharedReplayStore:
         if client is not None:
             try:
                 if scope:
-                    items_key, order_key = self._redis_keys(scope)
-                    client.delete(items_key, order_key)
+                    items_key, order_key, warm_key = self._redis_keys(scope)
+                    client.delete(items_key, order_key, warm_key)
                 else:
                     keys = list(client.scan_iter(match="st:replay:*"))
                     if keys:

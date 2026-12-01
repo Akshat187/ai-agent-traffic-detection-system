@@ -402,6 +402,20 @@ class OverviewStatsResponse(BaseModel):
     synthetic_session_count: int = 0
 
 
+class WebhookAttemptSummary(BaseModel):
+    id: int
+    attempt_number: int
+    worker_id: Optional[str] = None
+    success: bool
+    http_status: Optional[int] = None
+    error_code: Optional[str] = None
+    error_message: Optional[str] = None
+    response_snippet: Optional[str] = None
+    duration_ms: float = 0.0
+    started_at: str
+    finished_at: str
+
+
 class WebhookDeliverySummary(BaseModel):
     id: int
     event_id: str
@@ -420,6 +434,13 @@ class WebhookDeliverySummary(BaseModel):
     last_attempt_at: Optional[str] = None
     delivered_at: Optional[str] = None
     created_at: str
+    attempts: List[WebhookAttemptSummary] = Field(default_factory=list)
+
+
+class WebhookAttemptListResponse(BaseModel):
+    delivery_id: int
+    event_id: str
+    attempts: List[WebhookAttemptSummary] = Field(default_factory=list)
 
 
 class WebhookDeliveryListResponse(BaseModel):

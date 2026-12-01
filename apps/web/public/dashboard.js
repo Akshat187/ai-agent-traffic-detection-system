@@ -388,6 +388,9 @@ async function fetchWebhookDeliveries() {
         "bg-blue-500/15 text-blue-300 border-blue-500/30";
       const httpStr = d.last_http_status != null ? `HTTP ${d.last_http_status}` : "Pending";
       const attemptsStr = `${d.attempt_count ?? 0}/${d.max_attempts ?? 5}`;
+      const attemptTrail = Array.isArray(d.attempts) && d.attempts.length > 0
+        ? d.attempts.map(a => `#${a.attempt_number}:${a.http_status != null ? a.http_status : (a.error_code || "ERR")}(${Math.round(a.duration_ms || 0)}ms)`).join(" -> ")
+        : "";
       const detailStr = d.last_error || (d.next_attempt_at && st === "retrying" ? `Next retry: ${d.next_attempt_at}` : (d.target_url || "—"));
       const tsStr = d.last_attempt_at || d.created_at || "—";
       const sessionLabel = d.session_id ? `${d.session_id.slice(0, 14)}…` : d.event_type;
@@ -401,7 +404,10 @@ async function fetchWebhookDeliveries() {
           <td class="py-2.5 px-3">
             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeCls}">${escapeHTML(st.toUpperCase())}</span>
           </td>
-          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-300 whitespace-nowrap">${escapeHTML(httpStr)} <span class="text-slate-500">(${escapeHTML(attemptsStr)})</span></td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-300 whitespace-nowrap">
+            <div>${escapeHTML(httpStr)} <span class="text-slate-500">(${escapeHTML(attemptsStr)})</span></div>
+            ${attemptTrail ? `<div class="text-[10px] text-slate-400 max-w-[200px] truncate" title="${escapeHTML(attemptTrail)}">${escapeHTML(attemptTrail)}</div>` : ""}
+          </td>
           <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 max-w-[240px] truncate" title="${escapeHTML(String(detailStr))}">${escapeHTML(String(detailStr))}</td>
           <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(String(tsStr))}</td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap">

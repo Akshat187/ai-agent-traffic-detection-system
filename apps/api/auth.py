@@ -60,7 +60,11 @@ class AdminLoginRedirectException(Exception):
         self.next_path = next_path or "/dashboard"
 
 
-_login_failure_limiter = SharedSlidingWindowLimiter(namespace="admin_login_fail", window_sec=300.0)
+_login_failure_limiter = SharedSlidingWindowLimiter(
+    namespace="admin_login_fail",
+    window_sec=300.0,
+    mirror_to_db=True,
+)
 
 
 # ─── Site API Key Helpers ────────────────────────────────────────────────────

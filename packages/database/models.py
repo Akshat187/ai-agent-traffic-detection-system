@@ -466,6 +466,60 @@ class WebhookDelivery(Base):
         Index("ix_wh_site_created", "site_id", "created_at"),
     )
 
+    attempts = relationship(
+        "WebhookDeliveryAttempt",
+        back_populates="delivery",
+        cascade="all, delete-orphan",
+        order_by="WebhookDeliveryAttempt.attempt_number.asc()",
+    )
+
+
+class WebhookDeliveryAttempt(Base):
+    """Per-attempt audit record for each outbound webhook delivery try."""
+
+    __tablename__ = "webhook_delivery_attempts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    delivery_id = Column(
+        Integer,
+        ForeignKey("webhook_deliveries.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    attempt_number = Column(Integer, nullable=False)
+    worker_id = Column(String(64), nullable=True)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    finished_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    duration_ms = Column(Float, nullable=False, default=0.0)
+    success = Column(Boolean, nullable=False, default=False)
+    http_status = Column(Integer, nullable=True)
+    error_code = Column(String(64), nullable=True)
+    error_message = Column(Text, nullable=True)
+    response_snippet = Column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("ix_wh_attempts_delivery_num", "delivery_id", "attempt_number"),
+    )
+
+    delivery = relationship("WebhookDelivery", back_populates="attempts")
+
+
+class RateLimitBucket(Base):
+    """
+    Coordination row per (namespace, bucket_key) so DB-backed sliding-window checks
+    serialize atomically via row lock (SELECT ... FOR UPDATE on Postgres; immediate UPDATE on SQLite).
+    """
+
+    __tablename__ = "rate_limit_buckets"
+
+    namespace = Column(String(48), nullable=False)
+    bucket_key = Column(String(160), nullable=False)
+    updated_at_ms = Column(Float, nullable=False, default=0.0)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("namespace", "bucket_key", name="pk_rate_limit_buckets"),
+    )
+
 
 class RateLimitEntry(Base):
     """

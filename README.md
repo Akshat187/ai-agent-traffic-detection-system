@@ -107,6 +107,16 @@ make lint          # Strict flake8 syntax/undefined-name check
 make format-check  # Verify Black formatting
 ```
 
+### Database Migrations, Backup & Recovery
+
+```bash
+alembic upgrade head                        # Apply versioned migrations up to head (0002_distributed_reliability)
+alembic downgrade 0001_initial_schema       # Roll back PR #2/PR #3 reliability tables safely
+python scripts/db_ops.py backup --output backups/sentinel.db   # WAL-safe snapshot + SHA-256 manifest
+python scripts/db_ops.py verify --backup backups/sentinel.db   # Checksum + PRAGMA integrity_check
+python scripts/db_ops.py restore --backup backups/sentinel.db --yes  # Verified restore with pre-restore rollback snapshot
+```
+
 ---
 
 ## 📁 Repository Structure

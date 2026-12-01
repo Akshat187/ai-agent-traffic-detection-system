@@ -30,3 +30,57 @@ jobs:
     - name: Seed Demo & Validate DB Pipeline
       run: |
         python demo_seed.py
+
+  postgres-redis-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sentineltrace
+          POSTGRES_PASSWORD: sentineltrace_ci_pass
+          POSTGRES_DB: sentineltrace_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install Dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+
+    - name: Verify Alembic Upgrade, Rollback, and Re-Upgrade on PostgreSQL
+      env:
+        DATABASE_URL: postgresql://sentineltrace:sentineltrace_ci_pass@localhost:5432/sentineltrace_test
+      run: |
+        alembic upgrade head
+        alembic downgrade 0001_initial_schema
+        alembic upgrade head
+
+    - name: Run Multi-Worker PostgreSQL & Redis Integration Tests
+      env:
+        TEST_POSTGRES_URL: postgresql://sentineltrace:sentineltrace_ci_pass@localhost:5432/sentineltrace_test
+        TEST_REDIS_URL: redis://localhost:6379/0
+      run: |
+        python -m pytest tests/test_production_reliability_pr3.py -v --tb=short

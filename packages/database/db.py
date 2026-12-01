@@ -5,7 +5,10 @@ Supports both SQLite (local development/demo) and PostgreSQL (production deploym
 
 import logging
 import os
+import time
+from contextlib import contextmanager
 from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker, declarative_base
 
 logger = logging.getLogger("websense.db")
@@ -170,9 +173,100 @@ def _add_missing_columns_and_indexes() -> None:
                 ))
 
 
-def init_db():
-    """Create all database tables and apply incremental, additive schema migrations."""
+EXPECTED_SCHEMA_REVISION = "0002_distributed_reliability"
+
+
+def get_schema_revision(bind=None) -> str:
+    """Returns the recorded Alembic schema revision, or 'unversioned' if unset."""
+    target_bind = bind or engine
+    try:
+        insp = inspect(target_bind)
+        if "alembic_version" not in insp.get_table_names():
+            return "unversioned"
+        with target_bind.connect() as conn:
+            row = conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).first()
+            return str(row[0]) if row and row[0] else "unversioned"
+    except Exception:
+        return "unknown"
+
+
+def _stamp_schema_revision(revision: str = EXPECTED_SCHEMA_REVISION, bind=None) -> None:
+    """Stamps alembic_version if unset or updates after additive startup init."""
+    target_bind = bind or engine
+    insp = inspect(target_bind)
+    with target_bind.begin() as conn:
+        if "alembic_version" not in insp.get_table_names():
+            conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
+            conn.execute(text("INSERT INTO alembic_version (version_num) VALUES (:rev)"), {"rev": revision})
+            return
+        row = conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).first()
+        if row is None:
+            conn.execute(text("INSERT INTO alembic_version (version_num) VALUES (:rev)"), {"rev": revision})
+        elif str(row[0]) != revision:
+            conn.execute(text("UPDATE alembic_version SET version_num = :rev"), {"rev": revision})
+
+
+@contextmanager
+def _startup_migration_lock(target_bind):
+    """
+    Serializes concurrent ``init_db()`` runs across multi-worker processes so two
+    workers booting simultaneously never race inside ``CREATE TABLE`` / ``alembic_version``.
+    """
+    dialect = target_bind.dialect.name if target_bind is not None else "sqlite"
+    if dialect == "postgresql":
+        with target_bind.connect() as conn:
+            conn.execute(text("SELECT pg_advisory_lock(8842101)"))
+            try:
+                yield
+            finally:
+                try:
+                    conn.execute(text("SELECT pg_advisory_unlock(8842101)"))
+                except Exception:
+                    pass
+        return
+
+    url_str = str(getattr(target_bind, "url", "") or DATABASE_URL)
+    if dialect == "sqlite" and not url_str.endswith(":memory:"):
+        raw_path = url_str.split("sqlite:///", 1)[-1]
+        lock_path = f"{os.path.abspath(raw_path)}.init.lock"
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        acquired = False
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            try:
+                fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+                os.write(fd, str(os.getpid()).encode("ascii"))
+                os.close(fd)
+                acquired = True
+                break
+            except FileExistsError:
+                try:
+                    if time.time() - os.path.getmtime(lock_path) > 30.0:
+                        os.unlink(lock_path)
+                        continue
+                except OSError:
+                    pass
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            if acquired:
+                try:
+                    os.unlink(lock_path)
+                except OSError:
+                    pass
+        return
+
+    yield
+
+
+def init_db(stamp_alembic: bool = True):
+    """Create all database tables, apply additive migrations, and stamp Alembic revision."""
     import packages.database.models  # noqa: F401 - ensure models are registered
-    Base.metadata.create_all(bind=engine)
-    _add_missing_columns_and_indexes()
+
+    with _startup_migration_lock(engine):
+        Base.metadata.create_all(bind=engine, checkfirst=True)
+        _add_missing_columns_and_indexes()
+        if stamp_alembic:
+            _stamp_schema_revision(EXPECTED_SCHEMA_REVISION, bind=engine)
 

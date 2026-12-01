@@ -117,18 +117,24 @@ def _ensure_default_sites(db):
         existing = db.query(SiteRecord).filter(SiteRecord.site_id == site_data["site_id"]).first()
         if not existing:
             raw_key = generate_site_api_key()
-            db.add(
-                SiteRecord(
-                    site_id=site_data["site_id"],
-                    name=site_data["name"],
-                    allowed_origins=site_data["allowed_origins"],
-                    api_key=None,
-                    api_key_hash=hash_site_api_key(raw_key),
-                    api_key_prefix=mask_site_api_key(raw_key),
-                    is_active=site_data["is_active"],
-                )
-            )
-        elif enforce_existing_tightening and (existing.allowed_origins or "").strip() in ("", "*"):
+            try:
+                with db.begin_nested():
+                    db.add(
+                        SiteRecord(
+                            site_id=site_data["site_id"],
+                            name=site_data["name"],
+                            allowed_origins=site_data["allowed_origins"],
+                            api_key=None,
+                            api_key_hash=hash_site_api_key(raw_key),
+                            api_key_prefix=mask_site_api_key(raw_key),
+                            is_active=site_data["is_active"],
+                        )
+                    )
+                    db.flush()
+            except Exception:
+                # Sibling worker provisioned this default site concurrently; reload and continue.
+                existing = db.query(SiteRecord).filter(SiteRecord.site_id == site_data["site_id"]).first()
+        if existing and enforce_existing_tightening and (existing.allowed_origins or "").strip() in ("", "*"):
             existing.allowed_origins = site_data["allowed_origins"]
             record_audit_log(
                 db,
@@ -485,8 +491,10 @@ def readiness_check():
         dialect = db.get_bind().dialect.name if db.get_bind() is not None else "unknown"
         db_backend = "PostgreSQL" if "postgres" in dialect else ("SQLite" if "sqlite" in dialect else dialect.title())
         webhook_counts = summarize_webhook_counts(db)
+        schema_version = db_module.get_schema_revision(db.get_bind())
     except Exception:
         db_status = "error"
+        schema_version = "unknown"
     finally:
         db.close()
 
@@ -507,6 +515,7 @@ def readiness_check():
         "status": "ready" if db_status == "connected" else "degraded",
         "database": db_status,
         "database_backend": db_backend,
+        "schema_version": schema_version,
         "rate_limit_backend": current_shared_backend_name(),
         "replay_backend": getattr(detection_engine.replay, "backend_name", "memory"),
         "model_version": settings.MODEL_VERSION,

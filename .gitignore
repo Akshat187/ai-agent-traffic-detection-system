@@ -18,6 +18,11 @@ htmlcov/
 *.sqlite
 *.sqlite3
 *.db-journal
+*.db-wal
+*.db-shm
+*.init.lock
+*.pre_restore.bak
+backups/
 sentineltrace.db
 WebSense.db
 
