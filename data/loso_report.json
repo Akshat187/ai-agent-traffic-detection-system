@@ -13,22 +13,12 @@
     "keyboard_focused",
     "mobile_touch",
     "organic_mouse",
-    "playwright_humanizer",
-    "playwright_stealth",
-    "playwright_stealth_humanizer",
-    "playwright_vanilla",
     "prompt_typing",
     "randomized",
-    "selenium_humanizer",
-    "selenium_stealth",
-    "selenium_stealth_humanizer",
-    "selenium_vanilla",
     "slow_network_lag",
     "stealth_humanized_bot",
     "straight_mouse_human",
-    "trajectory_agent",
-    "undetected_chromedriver",
-    "undetected_chromedriver_humanizer"
+    "trajectory_agent"
   ],
   "results": [
     {
@@ -60,9 +50,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 362,
-        "layer2_ml_accuracy": 0.9807,
-        "full_engine_accuracy": 0.9972
+        "count": 346,
+        "layer2_ml_accuracy": 0.9827,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": [
         {
@@ -137,9 +127,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 363,
-        "layer2_ml_accuracy": 0.9835,
-        "full_engine_accuracy": 0.9972
+        "count": 347,
+        "layer2_ml_accuracy": 0.9856,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -169,9 +159,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 352,
-        "layer2_ml_accuracy": 0.9744,
-        "full_engine_accuracy": 0.9943
+        "count": 336,
+        "layer2_ml_accuracy": 0.9792,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -202,9 +192,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 346,
-        "layer2_ml_accuracy": 0.9971,
-        "full_engine_accuracy": 0.9971
+        "count": 330,
+        "layer2_ml_accuracy": 1.0,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -236,9 +226,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 352,
-        "layer2_ml_accuracy": 0.9744,
-        "full_engine_accuracy": 0.9943
+        "count": 336,
+        "layer2_ml_accuracy": 0.9792,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": [
         {
@@ -279,9 +269,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 346,
-        "layer2_ml_accuracy": 0.9711,
-        "full_engine_accuracy": 0.9942
+        "count": 330,
+        "layer2_ml_accuracy": 0.9758,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": [
         {
@@ -336,9 +326,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 363,
-        "layer2_ml_accuracy": 0.9835,
-        "full_engine_accuracy": 0.9945
+        "count": 347,
+        "layer2_ml_accuracy": 0.9885,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -369,9 +359,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 352,
-        "layer2_ml_accuracy": 0.9858,
-        "full_engine_accuracy": 0.9972
+        "count": 336,
+        "layer2_ml_accuracy": 0.9851,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -405,9 +395,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 346,
-        "layer2_ml_accuracy": 0.9798,
-        "full_engine_accuracy": 0.9971
+        "count": 330,
+        "layer2_ml_accuracy": 0.9818,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": [
         {
@@ -492,9 +482,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 362,
-        "layer2_ml_accuracy": 0.9862,
-        "full_engine_accuracy": 0.9972
+        "count": 346,
+        "layer2_ml_accuracy": 0.9855,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -525,9 +515,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 363,
-        "layer2_ml_accuracy": 0.9972,
-        "full_engine_accuracy": 0.9972
+        "count": 347,
+        "layer2_ml_accuracy": 1.0,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -557,149 +547,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 362,
-        "layer2_ml_accuracy": 0.9807,
-        "full_engine_accuracy": 0.9972
-      },
-      "sample_engine_errors": []
-    },
-    {
-      "subtype": "playwright_humanizer",
-      "true_class": "TRADITIONAL_AUTOMATION",
-      "heldout_count": 2,
-      "train_size": 486,
-      "val_size": 162,
-      "layer2_ml": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 86.21,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "full_engine": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 81.8,
-        "mean_risk_score": 57.5,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "seen_subtypes_dev": {
-        "count": 374,
-        "layer2_ml_accuracy": 0.9866,
-        "full_engine_accuracy": 0.9973
-      },
-      "sample_engine_errors": []
-    },
-    {
-      "subtype": "playwright_stealth",
-      "true_class": "TRADITIONAL_AUTOMATION",
-      "heldout_count": 1,
-      "train_size": 486,
-      "val_size": 162,
-      "layer2_ml": {
-        "accuracy": 1.0,
-        "correct": 1,
-        "total": 1,
-        "mean_confidence": 99.94,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 1
-        }
-      },
-      "full_engine": {
-        "accuracy": 1.0,
-        "correct": 1,
-        "total": 1,
-        "mean_confidence": 83.4,
-        "mean_risk_score": 50.0,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 1
-        }
-      },
-      "seen_subtypes_dev": {
-        "count": 375,
-        "layer2_ml_accuracy": 0.9867,
-        "full_engine_accuracy": 0.9973
-      },
-      "sample_engine_errors": []
-    },
-    {
-      "subtype": "playwright_stealth_humanizer",
-      "true_class": "TRADITIONAL_AUTOMATION",
-      "heldout_count": 2,
-      "train_size": 486,
-      "val_size": 162,
-      "layer2_ml": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 75.37,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "full_engine": {
-        "accuracy": 0.5,
-        "correct": 1,
-        "total": 2,
-        "mean_confidence": 74.7,
-        "mean_risk_score": 30.0,
-        "pred_distribution": {
-          "UNCERTAIN": 1,
-          "TRADITIONAL_AUTOMATION": 1
-        }
-      },
-      "seen_subtypes_dev": {
-        "count": 374,
-        "layer2_ml_accuracy": 0.9866,
+        "count": 346,
+        "layer2_ml_accuracy": 0.9827,
         "full_engine_accuracy": 1.0
-      },
-      "sample_engine_errors": [
-        {
-          "session_id": "st_mx1nnj40_5m3y0tq",
-          "ml_pred": "TRADITIONAL_AUTOMATION",
-          "ml_conf": 50.81,
-          "engine_pred": "UNCERTAIN",
-          "risk_score": 0.0,
-          "l1_flags": [
-            "PLANNING_PAUSE_DELIBERATION_PATTERN"
-          ]
-        }
-      ]
-    },
-    {
-      "subtype": "playwright_vanilla",
-      "true_class": "TRADITIONAL_AUTOMATION",
-      "heldout_count": 2,
-      "train_size": 486,
-      "val_size": 162,
-      "layer2_ml": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 76.41,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "full_engine": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 78.5,
-        "mean_risk_score": 75.0,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "seen_subtypes_dev": {
-        "count": 374,
-        "layer2_ml_accuracy": 0.9866,
-        "full_engine_accuracy": 0.9973
       },
       "sample_engine_errors": []
     },
@@ -729,9 +579,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 363,
-        "layer2_ml_accuracy": 0.9862,
-        "full_engine_accuracy": 0.9972
+        "count": 347,
+        "layer2_ml_accuracy": 0.9856,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -761,137 +611,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 352,
-        "layer2_ml_accuracy": 0.983,
-        "full_engine_accuracy": 0.9943
-      },
-      "sample_engine_errors": []
-    },
-    {
-      "subtype": "selenium_humanizer",
-      "true_class": "TRADITIONAL_AUTOMATION",
-      "heldout_count": 1,
-      "train_size": 486,
-      "val_size": 162,
-      "layer2_ml": {
-        "accuracy": 1.0,
-        "correct": 1,
-        "total": 1,
-        "mean_confidence": 99.29,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 1
-        }
-      },
-      "full_engine": {
-        "accuracy": 1.0,
-        "correct": 1,
-        "total": 1,
-        "mean_confidence": 97.1,
-        "mean_risk_score": 53.8,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 1
-        }
-      },
-      "seen_subtypes_dev": {
-        "count": 375,
-        "layer2_ml_accuracy": 0.9867,
-        "full_engine_accuracy": 0.9973
-      },
-      "sample_engine_errors": []
-    },
-    {
-      "subtype": "selenium_stealth",
-      "true_class": "TRADITIONAL_AUTOMATION",
-      "heldout_count": 2,
-      "train_size": 486,
-      "val_size": 162,
-      "layer2_ml": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 94.96,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "full_engine": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 87.8,
-        "mean_risk_score": 59.4,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "seen_subtypes_dev": {
-        "count": 374,
-        "layer2_ml_accuracy": 0.9866,
-        "full_engine_accuracy": 0.9973
-      },
-      "sample_engine_errors": []
-    },
-    {
-      "subtype": "selenium_stealth_humanizer",
-      "true_class": "TRADITIONAL_AUTOMATION",
-      "heldout_count": 1,
-      "train_size": 486,
-      "val_size": 162,
-      "layer2_ml": {
-        "accuracy": 1.0,
-        "correct": 1,
-        "total": 1,
-        "mean_confidence": 96.18,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 1
-        }
-      },
-      "full_engine": {
-        "accuracy": 1.0,
-        "correct": 1,
-        "total": 1,
-        "mean_confidence": 93.4,
-        "mean_risk_score": 50.0,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 1
-        }
-      },
-      "seen_subtypes_dev": {
-        "count": 375,
-        "layer2_ml_accuracy": 0.9867,
-        "full_engine_accuracy": 0.9973
-      },
-      "sample_engine_errors": []
-    },
-    {
-      "subtype": "selenium_vanilla",
-      "true_class": "TRADITIONAL_AUTOMATION",
-      "heldout_count": 2,
-      "train_size": 486,
-      "val_size": 162,
-      "layer2_ml": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 98.38,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "full_engine": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 90.05,
-        "mean_risk_score": 54.4,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "seen_subtypes_dev": {
-        "count": 374,
-        "layer2_ml_accuracy": 0.9866,
-        "full_engine_accuracy": 0.9973
+        "count": 336,
+        "layer2_ml_accuracy": 0.9881,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -921,9 +643,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 363,
-        "layer2_ml_accuracy": 0.9807,
-        "full_engine_accuracy": 0.9945
+        "count": 347,
+        "layer2_ml_accuracy": 0.9856,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -953,9 +675,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 352,
-        "layer2_ml_accuracy": 0.9773,
-        "full_engine_accuracy": 0.9943
+        "count": 336,
+        "layer2_ml_accuracy": 0.9851,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -985,9 +707,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 363,
-        "layer2_ml_accuracy": 0.9807,
-        "full_engine_accuracy": 0.9972
+        "count": 347,
+        "layer2_ml_accuracy": 0.9798,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": []
     },
@@ -1018,9 +740,9 @@
         }
       },
       "seen_subtypes_dev": {
-        "count": 346,
-        "layer2_ml_accuracy": 0.9769,
-        "full_engine_accuracy": 0.9971
+        "count": 330,
+        "layer2_ml_accuracy": 0.9758,
+        "full_engine_accuracy": 1.0
       },
       "sample_engine_errors": [
         {
@@ -1032,70 +754,6 @@
           "l1_flags": []
         }
       ]
-    },
-    {
-      "subtype": "undetected_chromedriver",
-      "true_class": "TRADITIONAL_AUTOMATION",
-      "heldout_count": 1,
-      "train_size": 486,
-      "val_size": 162,
-      "layer2_ml": {
-        "accuracy": 1.0,
-        "correct": 1,
-        "total": 1,
-        "mean_confidence": 99.43,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 1
-        }
-      },
-      "full_engine": {
-        "accuracy": 1.0,
-        "correct": 1,
-        "total": 1,
-        "mean_confidence": 99.0,
-        "mean_risk_score": 100.0,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 1
-        }
-      },
-      "seen_subtypes_dev": {
-        "count": 375,
-        "layer2_ml_accuracy": 0.9867,
-        "full_engine_accuracy": 0.9973
-      },
-      "sample_engine_errors": []
-    },
-    {
-      "subtype": "undetected_chromedriver_humanizer",
-      "true_class": "TRADITIONAL_AUTOMATION",
-      "heldout_count": 2,
-      "train_size": 486,
-      "val_size": 162,
-      "layer2_ml": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 96.51,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "full_engine": {
-        "accuracy": 1.0,
-        "correct": 2,
-        "total": 2,
-        "mean_confidence": 86.95,
-        "mean_risk_score": 50.0,
-        "pred_distribution": {
-          "TRADITIONAL_AUTOMATION": 2
-        }
-      },
-      "seen_subtypes_dev": {
-        "count": 374,
-        "layer2_ml_accuracy": 0.9866,
-        "full_engine_accuracy": 0.9973
-      },
-      "sample_engine_errors": []
     }
   ]
 }

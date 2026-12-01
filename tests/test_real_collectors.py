@@ -147,3 +147,13 @@ def test_real_trace_store_builds_saves_and_splits_without_visitor_leakage(tmp_pa
     test_traces = load_traces_from_dir(test_dir)
     assert not ({t["visitor_id"] for t in dev_traces} & {t["visitor_id"] for t in test_traces})
     assert verify_frozen_manifest(test_dir)["verified"] is True
+
+
+def test_agent_collector_admin_headers_include_x_admin_key(monkeypatch):
+    from scripts.collectors import run_agent_collectors
+
+    monkeypatch.setenv("ADMIN_API_KEY", "st_test_collector_admin_key")
+    assert run_agent_collectors._admin_headers() == {"X-Admin-Key": "st_test_collector_admin_key"}
+
+    monkeypatch.delenv("ADMIN_API_KEY", raising=False)
+    assert run_agent_collectors._admin_headers() == {}

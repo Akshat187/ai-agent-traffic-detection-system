@@ -158,3 +158,20 @@ def test_decline_consent_clears_buffers_and_session_detail_exposes_conflict_anal
     assert "layer_evidence" in verdict
     assert "conflict_analysis" in verdict
     assert verdict["decision_status"] == verdict["final_verdict"]
+
+
+def test_serialized_model_loads_without_sklearn_version_warning():
+    """Phase 1 CI guard: serialized artifact loads under pinned scikit-learn with zero InconsistentVersionWarning."""
+    import warnings
+    import joblib
+    from sklearn.exceptions import InconsistentVersionWarning
+
+    model_path = BASE_DIR / "models" / "behavioral_v1.2.joblib"
+    assert model_path.exists()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", InconsistentVersionWarning)
+        artifact = joblib.load(model_path)
+
+    version_warnings = [w for w in caught if issubclass(w.category, InconsistentVersionWarning)]
+    assert not version_warnings, f"Unexpected sklearn version mismatch warnings: {[str(w.message) for w in version_warnings]}"
+    assert artifact["classifier"].is_trained is True

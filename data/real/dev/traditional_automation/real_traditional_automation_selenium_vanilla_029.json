@@ -1,0 +1,242 @@
+{
+  "session_id": "st_mx4f0xd6_2g4owtq",
+  "site_id": "site_meridian_prod",
+  "visitor_id": "vis_mx4f0xd4_uh60zxl",
+  "task": "shopping",
+  "start_time": 1796112529387.0,
+  "end_time": 1796112537908.0,
+  "duration_ms": 8521.0,
+  "active_duration_ms": 3719.0,
+  "browser_signals": {
+    "webdriver": true,
+    "pointer_type": "mouse",
+    "screen_width": 800,
+    "screen_height": 600,
+    "viewport_width": 1348,
+    "viewport_height": 688,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "timezone_offset": -330
+  },
+  "mouse_events": [
+    {
+      "x": 1197.0,
+      "y": 214.0,
+      "t": 4703.0,
+      "type": "move"
+    },
+    {
+      "x": 1027.0,
+      "y": 30.0,
+      "t": 4891.0,
+      "type": "move"
+    },
+    {
+      "x": 303.0,
+      "y": 344.0,
+      "t": 5176.0,
+      "type": "move"
+    },
+    {
+      "x": 1193.0,
+      "y": 30.0,
+      "t": 5379.0,
+      "type": "move"
+    },
+    {
+      "x": 1132.0,
+      "y": 648.0,
+      "t": 8419.0,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 5000.0,
+      "interval": 0.0,
+      "hold": 8.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 5002.0,
+      "interval": 2.0,
+      "hold": 5.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 5007.0,
+      "interval": 6.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 5010.0,
+      "interval": 3.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 5012.0,
+      "interval": 2.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 5014.0,
+      "interval": 2.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 5015.0,
+      "interval": 2.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 5017.0,
+      "interval": 2.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 4780.0,
+      "scroll_y": 220.0,
+      "delta_y": 0.0
+    },
+    {
+      "t": 5108.0,
+      "scroll_y": 556.0,
+      "delta_y": 0.0
+    },
+    {
+      "t": 5303.0,
+      "scroll_y": 242.0,
+      "delta_y": -314.0
+    }
+  ],
+  "click_events": [
+    {
+      "x": 1197.0,
+      "y": 214.0,
+      "t": 4706.0,
+      "target_category": "general",
+      "is_trusted": true
+    },
+    {
+      "x": 1027.0,
+      "y": 30.0,
+      "t": 4897.0,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 303.0,
+      "y": 344.0,
+      "t": 5179.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 1193.0,
+      "y": 30.0,
+      "t": 5381.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 1132.0,
+      "y": 648.0,
+      "t": 8421.0,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "filter_applied",
+      "t": 4706.0,
+      "details": {
+        "filter": "tech"
+      }
+    },
+    {
+      "action": "add_to_cart",
+      "t": 5200.0,
+      "details": {
+        "product": "Wireless Earbuds Pro",
+        "price": 3999
+      }
+    },
+    {
+      "action": "cart_opened",
+      "t": 5382.0,
+      "details": {
+        "item_count": 1
+      }
+    },
+    {
+      "action": "product_search",
+      "t": 5526.0,
+      "details": {
+        "query_length": 7
+      }
+    },
+    {
+      "action": "checkout_complete",
+      "t": 8422.0,
+      "details": {
+        "item_count": 1,
+        "total": 3999
+      }
+    }
+  ],
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "selenium_vanilla",
+  "data_source": "real_bot_selenium_vanilla",
+  "is_synthetic": false,
+  "collector_metadata": {
+    "runner": "selenium_vanilla",
+    "engine": "selenium",
+    "stealth": false,
+    "humanizer": false,
+    "uc": false,
+    "headless": true,
+    "task": "shopping"
+  },
+  "engine_verdict_at_capture": {
+    "predicted_label": "TRADITIONAL_AUTOMATION",
+    "confidence": 98.3,
+    "risk_score": 100.0,
+    "l1_flags": [
+      "SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE",
+      "ARTIFICIAL_GAUSSIAN_JITTER_DETECTED",
+      "AUTOMATION_BROWSER_ENV_DETECTED",
+      "NOTE_ENV_SIGNAL_SUPPORTING_ONLY"
+    ],
+    "l2_ml_pred": "TRADITIONAL_AUTOMATION",
+    "model_version": "v1.2.1-actor-inference"
+  }
+}

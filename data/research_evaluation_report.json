@@ -1,0 +1,4958 @@
+{
+  "splits": {
+    "synth_dev": {
+      "total": 360,
+      "class_distribution": {
+        "HUMAN": 120,
+        "TRADITIONAL_AUTOMATION": 120,
+        "AGENTIC_AI": 120
+      },
+      "layer1_rules": {
+        "total": 360,
+        "correct": 219,
+        "accuracy": 0.6083,
+        "macro_f1": 0.5695,
+        "macro_f1_3class": 0.5695,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.2083,
+        "human_not_human_rate": 0.2083,
+        "agentic_missed_as_human_fnr": 0.1,
+        "agentic_overall_fnr": 0.8,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.748,
+            "recall": 0.7917,
+            "f1": 0.7692,
+            "support": 120
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 0.5208,
+            "recall": 0.8333,
+            "f1": 0.641,
+            "support": 120
+          },
+          "AGENTIC_AI": {
+            "precision": 0.5854,
+            "recall": 0.2,
+            "f1": 0.2981,
+            "support": 120
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            95,
+            8,
+            17,
+            0
+          ],
+          [
+            20,
+            100,
+            0,
+            0
+          ],
+          [
+            12,
+            84,
+            24,
+            0
+          ]
+        ]
+      },
+      "layer2_ml": {
+        "total": 360,
+        "correct": 352,
+        "accuracy": 0.9778,
+        "macro_f1": 0.9778,
+        "macro_f1_3class": 0.9778,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.0667,
+        "human_not_human_rate": 0.0667,
+        "agentic_missed_as_human_fnr": 0.0,
+        "agentic_overall_fnr": 0.0,
+        "per_class": {
+          "HUMAN": {
+            "precision": 1.0,
+            "recall": 0.9333,
+            "f1": 0.9655,
+            "support": 120
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 120
+          },
+          "AGENTIC_AI": {
+            "precision": 0.9375,
+            "recall": 1.0,
+            "f1": 0.9677,
+            "support": 120
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            112,
+            0,
+            8,
+            0
+          ],
+          [
+            0,
+            120,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            120,
+            0
+          ]
+        ],
+        "ece": 0.017,
+        "brier": 0.0321,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 360,
+            "coverage": 1.0,
+            "accuracy": 0.9778
+          },
+          "0.70": {
+            "count": 356,
+            "coverage": 0.9889,
+            "accuracy": 0.986
+          },
+          "0.85": {
+            "count": 355,
+            "coverage": 0.9861,
+            "accuracy": 0.9887
+          },
+          "0.90": {
+            "count": 354,
+            "coverage": 0.9833,
+            "accuracy": 0.9915
+          }
+        }
+      },
+      "hybrid_5layer": {
+        "total": 360,
+        "correct": 360,
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "macro_f1_3class": 1.0,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.0,
+        "human_not_human_rate": 0.0,
+        "agentic_missed_as_human_fnr": 0.0,
+        "agentic_overall_fnr": 0.0,
+        "per_class": {
+          "HUMAN": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 120
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 120
+          },
+          "AGENTIC_AI": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 120
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            120,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            120,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            120,
+            0
+          ]
+        ]
+      },
+      "ml_engine_conflicts": 8,
+      "override_outcomes": {
+        "HELPED": 8
+      },
+      "latency_mean_ms": 13.42,
+      "latency_p95_ms": 18.12,
+      "by_subtype": {
+        "AGENTIC_AI:dom_agent": {
+          "total": 30,
+          "l1_acc": 0.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "AGENTIC_AI:fast_agent": {
+          "total": 30,
+          "l1_acc": 0.0667,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "AGENTIC_AI:hybrid_agent": {
+          "total": 30,
+          "l1_acc": 0.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "AGENTIC_AI:trajectory_agent": {
+          "total": 30,
+          "l1_acc": 0.7333,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:browsing_human": {
+          "total": 14,
+          "l1_acc": 0.7143,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:copy_paste_filler": {
+          "total": 13,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:fast_power_user": {
+          "total": 13,
+          "l1_acc": 0.9231,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:keyboard_focused": {
+          "total": 14,
+          "l1_acc": 0.7143,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:mobile_touch": {
+          "total": 13,
+          "l1_acc": 0.0769,
+          "l2_acc": 0.3846,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:organic_mouse": {
+          "total": 14,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:prompt_typing": {
+          "total": 13,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:slow_network_lag": {
+          "total": 13,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:straight_mouse_human": {
+          "total": 13,
+          "l1_acc": 0.6923,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:deterministic": {
+          "total": 24,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:evasive": {
+          "total": 24,
+          "l1_acc": 0.75,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:headless_dom": {
+          "total": 24,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:randomized": {
+          "total": 24,
+          "l1_acc": 0.8333,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:stealth_humanized_bot": {
+          "total": 24,
+          "l1_acc": 0.5833,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        }
+      }
+    },
+    "real_dev": {
+      "total": 46,
+      "class_distribution": {
+        "TRADITIONAL_AUTOMATION": 46
+      },
+      "layer1_rules": {
+        "total": 46,
+        "correct": 36,
+        "accuracy": 0.7826,
+        "macro_f1": 0.878,
+        "macro_f1_3class": 0.2927,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.7826,
+            "f1": 0.878,
+            "support": 46
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            36,
+            10,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      "layer2_ml": {
+        "total": 46,
+        "correct": 43,
+        "accuracy": 0.9348,
+        "macro_f1": 0.9663,
+        "macro_f1_3class": 0.3221,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.9348,
+            "f1": 0.9663,
+            "support": 46
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            3,
+            43,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "ece": 0.1376,
+        "brier": 0.1486,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 41,
+            "coverage": 0.8913,
+            "accuracy": 0.9268
+          },
+          "0.70": {
+            "count": 37,
+            "coverage": 0.8043,
+            "accuracy": 0.9189
+          },
+          "0.85": {
+            "count": 31,
+            "coverage": 0.6739,
+            "accuracy": 1.0
+          },
+          "0.90": {
+            "count": 31,
+            "coverage": 0.6739,
+            "accuracy": 1.0
+          }
+        }
+      },
+      "hybrid_5layer": {
+        "total": 46,
+        "correct": 43,
+        "accuracy": 0.9348,
+        "macro_f1": 0.9663,
+        "macro_f1_3class": 0.3221,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.9348,
+            "f1": 0.9663,
+            "support": 46
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            3,
+            43,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      "ml_engine_conflicts": 0,
+      "override_outcomes": {},
+      "latency_mean_ms": 15.13,
+      "latency_p95_ms": 20.4,
+      "by_subtype": {
+        "TRADITIONAL_AUTOMATION:playwright_humanizer": {
+          "total": 5,
+          "l1_acc": 0.4,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:playwright_stealth": {
+          "total": 4,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:playwright_stealth_humanizer": {
+          "total": 5,
+          "l1_acc": 0.4,
+          "l2_acc": 0.4,
+          "hybrid_acc": 0.4
+        },
+        "TRADITIONAL_AUTOMATION:playwright_vanilla": {
+          "total": 5,
+          "l1_acc": 0.8,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:selenium_humanizer": {
+          "total": 4,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:selenium_stealth": {
+          "total": 5,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:selenium_stealth_humanizer": {
+          "total": 4,
+          "l1_acc": 0.75,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:selenium_vanilla": {
+          "total": 5,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:undetected_chromedriver": {
+          "total": 4,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:undetected_chromedriver_humanizer": {
+          "total": 5,
+          "l1_acc": 0.6,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        }
+      }
+    },
+    "synth_test": {
+      "total": 300,
+      "class_distribution": {
+        "HUMAN": 100,
+        "TRADITIONAL_AUTOMATION": 100,
+        "AGENTIC_AI": 100
+      },
+      "layer1_rules": {
+        "total": 300,
+        "correct": 205,
+        "accuracy": 0.6833,
+        "macro_f1": 0.6492,
+        "macro_f1_3class": 0.6492,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.15,
+        "human_not_human_rate": 0.15,
+        "agentic_missed_as_human_fnr": 0.04,
+        "agentic_overall_fnr": 0.75,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.9043,
+            "recall": 0.85,
+            "f1": 0.8763,
+            "support": 100
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 0.5689,
+            "recall": 0.95,
+            "f1": 0.7116,
+            "support": 100
+          },
+          "AGENTIC_AI": {
+            "precision": 0.641,
+            "recall": 0.25,
+            "f1": 0.3597,
+            "support": 100
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            85,
+            1,
+            14,
+            0
+          ],
+          [
+            5,
+            95,
+            0,
+            0
+          ],
+          [
+            4,
+            71,
+            25,
+            0
+          ]
+        ]
+      },
+      "layer2_ml": {
+        "total": 300,
+        "correct": 300,
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "macro_f1_3class": 1.0,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.0,
+        "human_not_human_rate": 0.0,
+        "agentic_missed_as_human_fnr": 0.0,
+        "agentic_overall_fnr": 0.0,
+        "per_class": {
+          "HUMAN": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 100
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 100
+          },
+          "AGENTIC_AI": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 100
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            100,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            100,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            100,
+            0
+          ]
+        ],
+        "ece": 0.0032,
+        "brier": 0.0002,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 300,
+            "coverage": 1.0,
+            "accuracy": 1.0
+          },
+          "0.70": {
+            "count": 300,
+            "coverage": 1.0,
+            "accuracy": 1.0
+          },
+          "0.85": {
+            "count": 300,
+            "coverage": 1.0,
+            "accuracy": 1.0
+          },
+          "0.90": {
+            "count": 300,
+            "coverage": 1.0,
+            "accuracy": 1.0
+          }
+        }
+      },
+      "hybrid_5layer": {
+        "total": 300,
+        "correct": 300,
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "macro_f1_3class": 1.0,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.0,
+        "human_not_human_rate": 0.0,
+        "agentic_missed_as_human_fnr": 0.0,
+        "agentic_overall_fnr": 0.0,
+        "per_class": {
+          "HUMAN": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 100
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 100
+          },
+          "AGENTIC_AI": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 100
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            100,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            100,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            100,
+            0
+          ]
+        ]
+      },
+      "ml_engine_conflicts": 0,
+      "override_outcomes": {},
+      "latency_mean_ms": 13.55,
+      "latency_p95_ms": 19.48,
+      "by_subtype": {
+        "AGENTIC_AI:dom_agent": {
+          "total": 33,
+          "l1_acc": 0.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "AGENTIC_AI:hybrid_agent": {
+          "total": 34,
+          "l1_acc": 0.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "AGENTIC_AI:trajectory_agent": {
+          "total": 33,
+          "l1_acc": 0.7576,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:copy_paste_filler": {
+          "total": 14,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:fast_power_user": {
+          "total": 14,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:keyboard_focused": {
+          "total": 15,
+          "l1_acc": 0.8667,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:mobile_touch": {
+          "total": 14,
+          "l1_acc": 0.1429,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:organic_mouse": {
+          "total": 14,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:prompt_typing": {
+          "total": 15,
+          "l1_acc": 0.9333,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "HUMAN:slow_network_lag": {
+          "total": 14,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:deterministic": {
+          "total": 25,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:evasive": {
+          "total": 25,
+          "l1_acc": 0.88,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:headless_dom": {
+          "total": 25,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:randomized": {
+          "total": 25,
+          "l1_acc": 0.92,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        }
+      }
+    },
+    "real_test": {
+      "total": 15,
+      "class_distribution": {
+        "TRADITIONAL_AUTOMATION": 15
+      },
+      "layer1_rules": {
+        "total": 15,
+        "correct": 12,
+        "accuracy": 0.8,
+        "macro_f1": 0.8889,
+        "macro_f1_3class": 0.2963,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.8,
+            "f1": 0.8889,
+            "support": 15
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            12,
+            3,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      "layer2_ml": {
+        "total": 15,
+        "correct": 14,
+        "accuracy": 0.9333,
+        "macro_f1": 0.9655,
+        "macro_f1_3class": 0.3218,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.9333,
+            "f1": 0.9655,
+            "support": 15
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            14,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "ece": 0.1277,
+        "brier": 0.099,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 15,
+            "coverage": 1.0,
+            "accuracy": 0.9333
+          },
+          "0.70": {
+            "count": 13,
+            "coverage": 0.8667,
+            "accuracy": 1.0
+          },
+          "0.85": {
+            "count": 11,
+            "coverage": 0.7333,
+            "accuracy": 1.0
+          },
+          "0.90": {
+            "count": 10,
+            "coverage": 0.6667,
+            "accuracy": 1.0
+          }
+        }
+      },
+      "hybrid_5layer": {
+        "total": 15,
+        "correct": 14,
+        "accuracy": 0.9333,
+        "macro_f1": 0.9655,
+        "macro_f1_3class": 0.3218,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.9333,
+            "f1": 0.9655,
+            "support": 15
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            14,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      "ml_engine_conflicts": 0,
+      "override_outcomes": {},
+      "latency_mean_ms": 14.08,
+      "latency_p95_ms": 19.01,
+      "by_subtype": {
+        "TRADITIONAL_AUTOMATION:playwright_humanizer": {
+          "total": 1,
+          "l1_acc": 0.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:playwright_stealth": {
+          "total": 2,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:playwright_stealth_humanizer": {
+          "total": 1,
+          "l1_acc": 0.0,
+          "l2_acc": 0.0,
+          "hybrid_acc": 0.0
+        },
+        "TRADITIONAL_AUTOMATION:playwright_vanilla": {
+          "total": 2,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:selenium_humanizer": {
+          "total": 2,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:selenium_stealth": {
+          "total": 1,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:selenium_stealth_humanizer": {
+          "total": 2,
+          "l1_acc": 0.5,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:selenium_vanilla": {
+          "total": 1,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:undetected_chromedriver": {
+          "total": 2,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        },
+        "TRADITIONAL_AUTOMATION:undetected_chromedriver_humanizer": {
+          "total": 1,
+          "l1_acc": 1.0,
+          "l2_acc": 1.0,
+          "hybrid_acc": 1.0
+        }
+      }
+    }
+  },
+  "leave_one_subtype_out": {
+    "subtypes_evaluated": 18,
+    "mean_layer2_ml_accuracy": 0.8914,
+    "mean_hybrid_accuracy": 0.9464,
+    "results": [
+      {
+        "subtype": "browsing_human",
+        "true_class": "HUMAN",
+        "heldout_count": 14,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 0.7143,
+          "correct": 10,
+          "total": 14,
+          "mean_confidence": 86.32,
+          "pred_distribution": {
+            "HUMAN": 10,
+            "TRADITIONAL_AUTOMATION": 4
+          }
+        },
+        "full_engine": {
+          "accuracy": 0.6429,
+          "correct": 9,
+          "total": 14,
+          "mean_confidence": 84.08,
+          "mean_risk_score": 10.71,
+          "pred_distribution": {
+            "HUMAN": 9,
+            "TRADITIONAL_AUTOMATION": 3,
+            "UNCERTAIN": 2
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 346,
+          "layer2_ml_accuracy": 0.9827,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": [
+          {
+            "session_id": "dev_human_browsing_human_travel_020",
+            "ml_pred": "TRADITIONAL_AUTOMATION",
+            "ml_conf": 96.26,
+            "engine_pred": "TRADITIONAL_AUTOMATION",
+            "risk_score": 50.0,
+            "l1_flags": []
+          },
+          {
+            "session_id": "dev_human_browsing_human_travel_038",
+            "ml_pred": "HUMAN",
+            "ml_conf": 51.41,
+            "engine_pred": "UNCERTAIN",
+            "risk_score": 0.0,
+            "l1_flags": [
+              "ABNORMAL_LINEAR_MOUSE_PATH"
+            ]
+          },
+          {
+            "session_id": "dev_human_browsing_human_travel_047",
+            "ml_pred": "TRADITIONAL_AUTOMATION",
+            "ml_conf": 96.05,
+            "engine_pred": "TRADITIONAL_AUTOMATION",
+            "risk_score": 50.0,
+            "l1_flags": []
+          },
+          {
+            "session_id": "dev_human_browsing_human_travel_065",
+            "ml_pred": "TRADITIONAL_AUTOMATION",
+            "ml_conf": 70.72,
+            "engine_pred": "TRADITIONAL_AUTOMATION",
+            "risk_score": 50.0,
+            "l1_flags": [
+              "ABNORMAL_LINEAR_MOUSE_PATH"
+            ]
+          },
+          {
+            "session_id": "dev_human_browsing_human_travel_110",
+            "ml_pred": "TRADITIONAL_AUTOMATION",
+            "ml_conf": 51.15,
+            "engine_pred": "UNCERTAIN",
+            "risk_score": 0.0,
+            "l1_flags": []
+          }
+        ]
+      },
+      {
+        "subtype": "copy_paste_filler",
+        "true_class": "HUMAN",
+        "heldout_count": 13,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 99.99,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 98.0,
+          "mean_risk_score": 0.38,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 347,
+          "layer2_ml_accuracy": 0.9856,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "deterministic",
+        "true_class": "TRADITIONAL_AUTOMATION",
+        "heldout_count": 24,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 24,
+          "total": 24,
+          "mean_confidence": 99.9,
+          "pred_distribution": {
+            "TRADITIONAL_AUTOMATION": 24
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 24,
+          "total": 24,
+          "mean_confidence": 96.93,
+          "mean_risk_score": 87.34,
+          "pred_distribution": {
+            "TRADITIONAL_AUTOMATION": 24
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 336,
+          "layer2_ml_accuracy": 0.9792,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "dom_agent",
+        "true_class": "AGENTIC_AI",
+        "heldout_count": 30,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 0.7,
+          "correct": 21,
+          "total": 30,
+          "mean_confidence": 64.92,
+          "pred_distribution": {
+            "AGENTIC_AI": 21,
+            "HUMAN": 9
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 30,
+          "total": 30,
+          "mean_confidence": 64.29,
+          "mean_risk_score": 35.0,
+          "pred_distribution": {
+            "AGENTIC_AI": 30
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 330,
+          "layer2_ml_accuracy": 1.0,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "evasive",
+        "true_class": "TRADITIONAL_AUTOMATION",
+        "heldout_count": 24,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 0.9167,
+          "correct": 22,
+          "total": 24,
+          "mean_confidence": 85.26,
+          "pred_distribution": {
+            "TRADITIONAL_AUTOMATION": 22,
+            "HUMAN": 2
+          }
+        },
+        "full_engine": {
+          "accuracy": 0.9583,
+          "correct": 23,
+          "total": 24,
+          "mean_confidence": 80.82,
+          "mean_risk_score": 62.92,
+          "pred_distribution": {
+            "TRADITIONAL_AUTOMATION": 23,
+            "HUMAN": 1
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 336,
+          "layer2_ml_accuracy": 0.9792,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": [
+          {
+            "session_id": "dev_traditional_automation_evasive_shopping_118",
+            "ml_pred": "HUMAN",
+            "ml_conf": 64.06,
+            "engine_pred": "HUMAN",
+            "risk_score": 0.0,
+            "l1_flags": []
+          }
+        ]
+      },
+      {
+        "subtype": "fast_agent",
+        "true_class": "AGENTIC_AI",
+        "heldout_count": 30,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 30,
+          "total": 30,
+          "mean_confidence": 90.95,
+          "pred_distribution": {
+            "AGENTIC_AI": 30
+          }
+        },
+        "full_engine": {
+          "accuracy": 0.9333,
+          "correct": 28,
+          "total": 30,
+          "mean_confidence": 81.78,
+          "mean_risk_score": 38.54,
+          "pred_distribution": {
+            "AGENTIC_AI": 28,
+            "TRADITIONAL_AUTOMATION": 1,
+            "UNCERTAIN": 1
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 330,
+          "layer2_ml_accuracy": 0.9758,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": [
+          {
+            "session_id": "dev_agentic_ai_fast_agent_shopping_028",
+            "ml_pred": "AGENTIC_AI",
+            "ml_conf": 54.63,
+            "engine_pred": "TRADITIONAL_AUTOMATION",
+            "risk_score": 50.0,
+            "l1_flags": [
+              "ABNORMAL_LINEAR_MOUSE_PATH",
+              "AUTOMATION_BROWSER_ENV_DETECTED",
+              "NOTE_ENV_SIGNAL_SUPPORTING_ONLY"
+            ]
+          },
+          {
+            "session_id": "dev_agentic_ai_fast_agent_shopping_040",
+            "ml_pred": "AGENTIC_AI",
+            "ml_conf": 54.59,
+            "engine_pred": "UNCERTAIN",
+            "risk_score": 32.5,
+            "l1_flags": [
+              "ABNORMAL_LINEAR_MOUSE_PATH",
+              "AUTOMATION_BROWSER_ENV_DETECTED",
+              "NOTE_ENV_SIGNAL_SUPPORTING_ONLY"
+            ]
+          }
+        ]
+      },
+      {
+        "subtype": "fast_power_user",
+        "true_class": "HUMAN",
+        "heldout_count": 13,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 99.84,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 97.99,
+          "mean_risk_score": 0.38,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 347,
+          "layer2_ml_accuracy": 0.9885,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "headless_dom",
+        "true_class": "TRADITIONAL_AUTOMATION",
+        "heldout_count": 24,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 0.375,
+          "correct": 9,
+          "total": 24,
+          "mean_confidence": 93.72,
+          "pred_distribution": {
+            "AGENTIC_AI": 15,
+            "TRADITIONAL_AUTOMATION": 9
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 24,
+          "total": 24,
+          "mean_confidence": 62.59,
+          "mean_risk_score": 50.0,
+          "pred_distribution": {
+            "TRADITIONAL_AUTOMATION": 24
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 336,
+          "layer2_ml_accuracy": 0.9851,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "hybrid_agent",
+        "true_class": "AGENTIC_AI",
+        "heldout_count": 30,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 0.8,
+          "correct": 24,
+          "total": 30,
+          "mean_confidence": 71.47,
+          "pred_distribution": {
+            "AGENTIC_AI": 24,
+            "TRADITIONAL_AUTOMATION": 5,
+            "HUMAN": 1
+          }
+        },
+        "full_engine": {
+          "accuracy": 0.5333,
+          "correct": 16,
+          "total": 30,
+          "mean_confidence": 73.09,
+          "mean_risk_score": 51.0,
+          "pred_distribution": {
+            "AGENTIC_AI": 16,
+            "TRADITIONAL_AUTOMATION": 13,
+            "UNCERTAIN": 1
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 330,
+          "layer2_ml_accuracy": 0.9818,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": [
+          {
+            "session_id": "dev_agentic_ai_hybrid_agent_shopping_010",
+            "ml_pred": "AGENTIC_AI",
+            "ml_conf": 64.53,
+            "engine_pred": "TRADITIONAL_AUTOMATION",
+            "risk_score": 50.0,
+            "l1_flags": [
+              "ABNORMAL_LINEAR_MOUSE_PATH"
+            ]
+          },
+          {
+            "session_id": "dev_agentic_ai_hybrid_agent_travel_014",
+            "ml_pred": "AGENTIC_AI",
+            "ml_conf": 49.38,
+            "engine_pred": "TRADITIONAL_AUTOMATION",
+            "risk_score": 52.5,
+            "l1_flags": [
+              "ABNORMAL_LINEAR_MOUSE_PATH",
+              "AUTOMATION_BROWSER_ENV_DETECTED",
+              "NOTE_ENV_SIGNAL_SUPPORTING_ONLY"
+            ]
+          },
+          {
+            "session_id": "dev_agentic_ai_hybrid_agent_forum_030",
+            "ml_pred": "AGENTIC_AI",
+            "ml_conf": 59.91,
+            "engine_pred": "TRADITIONAL_AUTOMATION",
+            "risk_score": 50.0,
+            "l1_flags": [
+              "ABNORMAL_LINEAR_MOUSE_PATH"
+            ]
+          },
+          {
+            "session_id": "dev_agentic_ai_hybrid_agent_shopping_034",
+            "ml_pred": "AGENTIC_AI",
+            "ml_conf": 46.05,
+            "engine_pred": "TRADITIONAL_AUTOMATION",
+            "risk_score": 50.0,
+            "l1_flags": [
+              "ABNORMAL_LINEAR_MOUSE_PATH"
+            ]
+          },
+          {
+            "session_id": "dev_agentic_ai_hybrid_agent_travel_038",
+            "ml_pred": "TRADITIONAL_AUTOMATION",
+            "ml_conf": 50.28,
+            "engine_pred": "TRADITIONAL_AUTOMATION",
+            "risk_score": 52.5,
+            "l1_flags": [
+              "ABNORMAL_LINEAR_MOUSE_PATH",
+              "AUTOMATION_BROWSER_ENV_DETECTED",
+              "NOTE_ENV_SIGNAL_SUPPORTING_ONLY"
+            ]
+          }
+        ]
+      },
+      {
+        "subtype": "keyboard_focused",
+        "true_class": "HUMAN",
+        "heldout_count": 14,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 14,
+          "total": 14,
+          "mean_confidence": 100.0,
+          "pred_distribution": {
+            "HUMAN": 14
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 14,
+          "total": 14,
+          "mean_confidence": 98.0,
+          "mean_risk_score": 0.0,
+          "pred_distribution": {
+            "HUMAN": 14
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 346,
+          "layer2_ml_accuracy": 0.9855,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "mobile_touch",
+        "true_class": "HUMAN",
+        "heldout_count": 13,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 0.5385,
+          "correct": 7,
+          "total": 13,
+          "mean_confidence": 81.36,
+          "pred_distribution": {
+            "HUMAN": 7,
+            "AGENTIC_AI": 6
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 78.65,
+          "mean_risk_score": 0.0,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 347,
+          "layer2_ml_accuracy": 1.0,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "organic_mouse",
+        "true_class": "HUMAN",
+        "heldout_count": 14,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 14,
+          "total": 14,
+          "mean_confidence": 95.94,
+          "pred_distribution": {
+            "HUMAN": 14
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 14,
+          "total": 14,
+          "mean_confidence": 95.58,
+          "mean_risk_score": 1.43,
+          "pred_distribution": {
+            "HUMAN": 14
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 346,
+          "layer2_ml_accuracy": 0.9827,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "prompt_typing",
+        "true_class": "HUMAN",
+        "heldout_count": 13,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 83.42,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 83.04,
+          "mean_risk_score": 17.69,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 347,
+          "layer2_ml_accuracy": 0.9856,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "randomized",
+        "true_class": "TRADITIONAL_AUTOMATION",
+        "heldout_count": 24,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 24,
+          "total": 24,
+          "mean_confidence": 99.26,
+          "pred_distribution": {
+            "TRADITIONAL_AUTOMATION": 24
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 24,
+          "total": 24,
+          "mean_confidence": 91.5,
+          "mean_risk_score": 68.55,
+          "pred_distribution": {
+            "TRADITIONAL_AUTOMATION": 24
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 336,
+          "layer2_ml_accuracy": 0.9881,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "slow_network_lag",
+        "true_class": "HUMAN",
+        "heldout_count": 13,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 100.0,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 98.0,
+          "mean_risk_score": 1.15,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 347,
+          "layer2_ml_accuracy": 0.9856,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "stealth_humanized_bot",
+        "true_class": "TRADITIONAL_AUTOMATION",
+        "heldout_count": 24,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 24,
+          "total": 24,
+          "mean_confidence": 97.5,
+          "pred_distribution": {
+            "TRADITIONAL_AUTOMATION": 24
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 24,
+          "total": 24,
+          "mean_confidence": 84.51,
+          "mean_risk_score": 55.62,
+          "pred_distribution": {
+            "TRADITIONAL_AUTOMATION": 24
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 336,
+          "layer2_ml_accuracy": 0.9851,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "straight_mouse_human",
+        "true_class": "HUMAN",
+        "heldout_count": 13,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 97.68,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "full_engine": {
+          "accuracy": 1.0,
+          "correct": 13,
+          "total": 13,
+          "mean_confidence": 87.3,
+          "mean_risk_score": 46.35,
+          "pred_distribution": {
+            "HUMAN": 13
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 347,
+          "layer2_ml_accuracy": 0.9798,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": []
+      },
+      {
+        "subtype": "trajectory_agent",
+        "true_class": "AGENTIC_AI",
+        "heldout_count": 30,
+        "train_size": 459,
+        "val_size": 153,
+        "layer2_ml": {
+          "accuracy": 1.0,
+          "correct": 30,
+          "total": 30,
+          "mean_confidence": 89.14,
+          "pred_distribution": {
+            "AGENTIC_AI": 30
+          }
+        },
+        "full_engine": {
+          "accuracy": 0.9667,
+          "correct": 29,
+          "total": 30,
+          "mean_confidence": 77.97,
+          "mean_risk_score": 33.83,
+          "pred_distribution": {
+            "AGENTIC_AI": 29,
+            "UNCERTAIN": 1
+          }
+        },
+        "seen_subtypes_dev": {
+          "count": 330,
+          "layer2_ml_accuracy": 0.9758,
+          "full_engine_accuracy": 1.0
+        },
+        "sample_engine_errors": [
+          {
+            "session_id": "dev_agentic_ai_trajectory_agent_travel_095",
+            "ml_pred": "AGENTIC_AI",
+            "ml_conf": 49.4,
+            "engine_pred": "UNCERTAIN",
+            "risk_score": 0.0,
+            "l1_flags": []
+          }
+        ]
+      }
+    ]
+  },
+  "leave_one_task_out": {
+    "tasks_evaluated": [
+      "shopping",
+      "travel",
+      "forum"
+    ],
+    "mean_synth_l2_accuracy": 0.9806,
+    "mean_synth_hybrid_accuracy": 1.0,
+    "mean_synth_hybrid_macro_f1": 1.0,
+    "by_task": {
+      "shopping": {
+        "train_size": 378,
+        "val_size": 126,
+        "synth_dev_heldout": {
+          "total": 120,
+          "class_distribution": {
+            "HUMAN": 40,
+            "TRADITIONAL_AUTOMATION": 40,
+            "AGENTIC_AI": 40
+          },
+          "layer1_rules": {
+            "total": 120,
+            "correct": 79,
+            "accuracy": 0.6583,
+            "macro_f1": 0.6155,
+            "macro_f1_3class": 0.6155,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": 0.0,
+            "human_not_human_rate": 0.0,
+            "agentic_missed_as_human_fnr": 0.025,
+            "agentic_overall_fnr": 0.775,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.7843,
+                "recall": 1.0,
+                "f1": 0.8791,
+                "support": 40
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 0.5,
+                "recall": 0.75,
+                "f1": 0.6,
+                "support": 40
+              },
+              "AGENTIC_AI": {
+                "precision": 1.0,
+                "recall": 0.225,
+                "f1": 0.3673,
+                "support": 40
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                40,
+                0,
+                0,
+                0
+              ],
+              [
+                10,
+                30,
+                0,
+                0
+              ],
+              [
+                1,
+                30,
+                9,
+                0
+              ]
+            ]
+          },
+          "layer2_ml": {
+            "total": 120,
+            "correct": 120,
+            "accuracy": 1.0,
+            "macro_f1": 1.0,
+            "macro_f1_3class": 1.0,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": 0.0,
+            "human_not_human_rate": 0.0,
+            "agentic_missed_as_human_fnr": 0.0,
+            "agentic_overall_fnr": 0.0,
+            "per_class": {
+              "HUMAN": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "AGENTIC_AI": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                40,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                40,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                40,
+                0
+              ]
+            ],
+            "ece": 0.0004,
+            "brier": 0.0,
+            "threshold_accuracy": {
+              "0.50": {
+                "count": 120,
+                "coverage": 1.0,
+                "accuracy": 1.0
+              },
+              "0.70": {
+                "count": 120,
+                "coverage": 1.0,
+                "accuracy": 1.0
+              },
+              "0.85": {
+                "count": 120,
+                "coverage": 1.0,
+                "accuracy": 1.0
+              },
+              "0.90": {
+                "count": 120,
+                "coverage": 1.0,
+                "accuracy": 1.0
+              }
+            }
+          },
+          "hybrid_5layer": {
+            "total": 120,
+            "correct": 120,
+            "accuracy": 1.0,
+            "macro_f1": 1.0,
+            "macro_f1_3class": 1.0,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": 0.0,
+            "human_not_human_rate": 0.0,
+            "agentic_missed_as_human_fnr": 0.0,
+            "agentic_overall_fnr": 0.0,
+            "per_class": {
+              "HUMAN": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "AGENTIC_AI": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                40,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                40,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                40,
+                0
+              ]
+            ]
+          },
+          "ml_engine_conflicts": 0,
+          "override_outcomes": {},
+          "latency_mean_ms": 12.42,
+          "latency_p95_ms": 16.95,
+          "by_subtype": {
+            "AGENTIC_AI:dom_agent": {
+              "total": 10,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "AGENTIC_AI:fast_agent": {
+              "total": 10,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "AGENTIC_AI:hybrid_agent": {
+              "total": 10,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "AGENTIC_AI:trajectory_agent": {
+              "total": 10,
+              "l1_acc": 0.9,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "HUMAN:copy_paste_filler": {
+              "total": 13,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "HUMAN:organic_mouse": {
+              "total": 14,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "HUMAN:prompt_typing": {
+              "total": 13,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:deterministic": {
+              "total": 8,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:evasive": {
+              "total": 8,
+              "l1_acc": 0.375,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:headless_dom": {
+              "total": 8,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:randomized": {
+              "total": 8,
+              "l1_acc": 0.75,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:stealth_humanized_bot": {
+              "total": 8,
+              "l1_acc": 0.625,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            }
+          }
+        },
+        "real_dev_heldout": {
+          "total": 15,
+          "class_distribution": {
+            "TRADITIONAL_AUTOMATION": 15
+          },
+          "layer1_rules": {
+            "total": 15,
+            "correct": 12,
+            "accuracy": 0.8,
+            "macro_f1": 0.8889,
+            "macro_f1_3class": 0.2963,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": null,
+            "human_not_human_rate": null,
+            "agentic_missed_as_human_fnr": null,
+            "agentic_overall_fnr": null,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 0.8,
+                "f1": 0.8889,
+                "support": 15
+              },
+              "AGENTIC_AI": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                12,
+                3,
+                0
+              ],
+              [
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "layer2_ml": {
+            "total": 15,
+            "correct": 13,
+            "accuracy": 0.8667,
+            "macro_f1": 0.9286,
+            "macro_f1_3class": 0.3095,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": null,
+            "human_not_human_rate": null,
+            "agentic_missed_as_human_fnr": null,
+            "agentic_overall_fnr": null,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 0.8667,
+                "f1": 0.9286,
+                "support": 15
+              },
+              "AGENTIC_AI": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                2,
+                13,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                0,
+                0
+              ]
+            ],
+            "ece": 0.11,
+            "brier": 0.1579,
+            "threshold_accuracy": {
+              "0.50": {
+                "count": 14,
+                "coverage": 0.9333,
+                "accuracy": 0.9286
+              },
+              "0.70": {
+                "count": 14,
+                "coverage": 0.9333,
+                "accuracy": 0.9286
+              },
+              "0.85": {
+                "count": 14,
+                "coverage": 0.9333,
+                "accuracy": 0.9286
+              },
+              "0.90": {
+                "count": 12,
+                "coverage": 0.8,
+                "accuracy": 1.0
+              }
+            }
+          },
+          "hybrid_5layer": {
+            "total": 15,
+            "correct": 13,
+            "accuracy": 0.8667,
+            "macro_f1": 0.9286,
+            "macro_f1_3class": 0.3095,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": null,
+            "human_not_human_rate": null,
+            "agentic_missed_as_human_fnr": null,
+            "agentic_overall_fnr": null,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 0.8667,
+                "f1": 0.9286,
+                "support": 15
+              },
+              "AGENTIC_AI": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                1,
+                13,
+                1,
+                0
+              ],
+              [
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "ml_engine_conflicts": 1,
+          "override_outcomes": {
+            "NEUTRAL": 1
+          },
+          "latency_mean_ms": 11.91,
+          "latency_p95_ms": 13.03,
+          "by_subtype": {
+            "TRADITIONAL_AUTOMATION:playwright_humanizer": {
+              "total": 1,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:playwright_stealth": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:playwright_stealth_humanizer": {
+              "total": 1,
+              "l1_acc": 0.0,
+              "l2_acc": 0.0,
+              "hybrid_acc": 0.0
+            },
+            "TRADITIONAL_AUTOMATION:playwright_vanilla": {
+              "total": 2,
+              "l1_acc": 0.5,
+              "l2_acc": 0.5,
+              "hybrid_acc": 0.5
+            },
+            "TRADITIONAL_AUTOMATION:selenium_humanizer": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_stealth": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_stealth_humanizer": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_vanilla": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:undetected_chromedriver": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:undetected_chromedriver_humanizer": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            }
+          }
+        }
+      },
+      "travel": {
+        "train_size": 378,
+        "val_size": 126,
+        "synth_dev_heldout": {
+          "total": 120,
+          "class_distribution": {
+            "HUMAN": 40,
+            "TRADITIONAL_AUTOMATION": 40,
+            "AGENTIC_AI": 40
+          },
+          "layer1_rules": {
+            "total": 120,
+            "correct": 78,
+            "accuracy": 0.65,
+            "macro_f1": 0.5905,
+            "macro_f1_3class": 0.5905,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": 0.125,
+            "human_not_human_rate": 0.125,
+            "agentic_missed_as_human_fnr": 0.125,
+            "agentic_overall_fnr": 0.85,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.814,
+                "recall": 0.875,
+                "f1": 0.8434,
+                "support": 40
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 0.5286,
+                "recall": 0.925,
+                "f1": 0.6727,
+                "support": 40
+              },
+              "AGENTIC_AI": {
+                "precision": 0.8571,
+                "recall": 0.15,
+                "f1": 0.2553,
+                "support": 40
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                35,
+                4,
+                1,
+                0
+              ],
+              [
+                3,
+                37,
+                0,
+                0
+              ],
+              [
+                5,
+                29,
+                6,
+                0
+              ]
+            ]
+          },
+          "layer2_ml": {
+            "total": 120,
+            "correct": 120,
+            "accuracy": 1.0,
+            "macro_f1": 1.0,
+            "macro_f1_3class": 1.0,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": 0.0,
+            "human_not_human_rate": 0.0,
+            "agentic_missed_as_human_fnr": 0.0,
+            "agentic_overall_fnr": 0.0,
+            "per_class": {
+              "HUMAN": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "AGENTIC_AI": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                40,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                40,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                40,
+                0
+              ]
+            ],
+            "ece": 0.0018,
+            "brier": 0.0005,
+            "threshold_accuracy": {
+              "0.50": {
+                "count": 120,
+                "coverage": 1.0,
+                "accuracy": 1.0
+              },
+              "0.70": {
+                "count": 120,
+                "coverage": 1.0,
+                "accuracy": 1.0
+              },
+              "0.85": {
+                "count": 119,
+                "coverage": 0.9917,
+                "accuracy": 1.0
+              },
+              "0.90": {
+                "count": 119,
+                "coverage": 0.9917,
+                "accuracy": 1.0
+              }
+            }
+          },
+          "hybrid_5layer": {
+            "total": 120,
+            "correct": 120,
+            "accuracy": 1.0,
+            "macro_f1": 1.0,
+            "macro_f1_3class": 1.0,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": 0.0,
+            "human_not_human_rate": 0.0,
+            "agentic_missed_as_human_fnr": 0.0,
+            "agentic_overall_fnr": 0.0,
+            "per_class": {
+              "HUMAN": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "AGENTIC_AI": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                40,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                40,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                40,
+                0
+              ]
+            ]
+          },
+          "ml_engine_conflicts": 0,
+          "override_outcomes": {},
+          "latency_mean_ms": 14.74,
+          "latency_p95_ms": 18.68,
+          "by_subtype": {
+            "AGENTIC_AI:dom_agent": {
+              "total": 10,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "AGENTIC_AI:fast_agent": {
+              "total": 10,
+              "l1_acc": 0.1,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "AGENTIC_AI:hybrid_agent": {
+              "total": 10,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "AGENTIC_AI:trajectory_agent": {
+              "total": 10,
+              "l1_acc": 0.5,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "HUMAN:browsing_human": {
+              "total": 14,
+              "l1_acc": 0.7143,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "HUMAN:fast_power_user": {
+              "total": 13,
+              "l1_acc": 0.9231,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "HUMAN:slow_network_lag": {
+              "total": 13,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:deterministic": {
+              "total": 8,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:evasive": {
+              "total": 8,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:headless_dom": {
+              "total": 8,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:randomized": {
+              "total": 8,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:stealth_humanized_bot": {
+              "total": 8,
+              "l1_acc": 0.625,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            }
+          }
+        },
+        "real_dev_heldout": {
+          "total": 16,
+          "class_distribution": {
+            "TRADITIONAL_AUTOMATION": 16
+          },
+          "layer1_rules": {
+            "total": 16,
+            "correct": 13,
+            "accuracy": 0.8125,
+            "macro_f1": 0.8966,
+            "macro_f1_3class": 0.2989,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": null,
+            "human_not_human_rate": null,
+            "agentic_missed_as_human_fnr": null,
+            "agentic_overall_fnr": null,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 0.8125,
+                "f1": 0.8966,
+                "support": 16
+              },
+              "AGENTIC_AI": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                13,
+                3,
+                0
+              ],
+              [
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "layer2_ml": {
+            "total": 16,
+            "correct": 16,
+            "accuracy": 1.0,
+            "macro_f1": 1.0,
+            "macro_f1_3class": 0.3333,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": null,
+            "human_not_human_rate": null,
+            "agentic_missed_as_human_fnr": null,
+            "agentic_overall_fnr": null,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 16
+              },
+              "AGENTIC_AI": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                16,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                0,
+                0
+              ]
+            ],
+            "ece": 0.0302,
+            "brier": 0.0108,
+            "threshold_accuracy": {
+              "0.50": {
+                "count": 16,
+                "coverage": 1.0,
+                "accuracy": 1.0
+              },
+              "0.70": {
+                "count": 16,
+                "coverage": 1.0,
+                "accuracy": 1.0
+              },
+              "0.85": {
+                "count": 14,
+                "coverage": 0.875,
+                "accuracy": 1.0
+              },
+              "0.90": {
+                "count": 14,
+                "coverage": 0.875,
+                "accuracy": 1.0
+              }
+            }
+          },
+          "hybrid_5layer": {
+            "total": 16,
+            "correct": 16,
+            "accuracy": 1.0,
+            "macro_f1": 1.0,
+            "macro_f1_3class": 0.3333,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": null,
+            "human_not_human_rate": null,
+            "agentic_missed_as_human_fnr": null,
+            "agentic_overall_fnr": null,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 16
+              },
+              "AGENTIC_AI": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                16,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "ml_engine_conflicts": 0,
+          "override_outcomes": {},
+          "latency_mean_ms": 11.94,
+          "latency_p95_ms": 14.01,
+          "by_subtype": {
+            "TRADITIONAL_AUTOMATION:playwright_humanizer": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:playwright_stealth": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:playwright_stealth_humanizer": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:playwright_vanilla": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_humanizer": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_stealth": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_stealth_humanizer": {
+              "total": 1,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_vanilla": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:undetected_chromedriver": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:undetected_chromedriver_humanizer": {
+              "total": 2,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            }
+          }
+        }
+      },
+      "forum": {
+        "train_size": 378,
+        "val_size": 126,
+        "synth_dev_heldout": {
+          "total": 120,
+          "class_distribution": {
+            "HUMAN": 40,
+            "TRADITIONAL_AUTOMATION": 40,
+            "AGENTIC_AI": 40
+          },
+          "layer1_rules": {
+            "total": 120,
+            "correct": 62,
+            "accuracy": 0.5167,
+            "macro_f1": 0.4906,
+            "macro_f1_3class": 0.4906,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": 0.5,
+            "human_not_human_rate": 0.5,
+            "agentic_missed_as_human_fnr": 0.15,
+            "agentic_overall_fnr": 0.775,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.6061,
+                "recall": 0.5,
+                "f1": 0.5479,
+                "support": 40
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 0.5323,
+                "recall": 0.825,
+                "f1": 0.6471,
+                "support": 40
+              },
+              "AGENTIC_AI": {
+                "precision": 0.36,
+                "recall": 0.225,
+                "f1": 0.2769,
+                "support": 40
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                20,
+                4,
+                16,
+                0
+              ],
+              [
+                7,
+                33,
+                0,
+                0
+              ],
+              [
+                6,
+                25,
+                9,
+                0
+              ]
+            ]
+          },
+          "layer2_ml": {
+            "total": 120,
+            "correct": 113,
+            "accuracy": 0.9417,
+            "macro_f1": 0.9412,
+            "macro_f1_3class": 0.9412,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": 0.175,
+            "human_not_human_rate": 0.175,
+            "agentic_missed_as_human_fnr": 0.0,
+            "agentic_overall_fnr": 0.0,
+            "per_class": {
+              "HUMAN": {
+                "precision": 1.0,
+                "recall": 0.825,
+                "f1": 0.9041,
+                "support": 40
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "AGENTIC_AI": {
+                "precision": 0.8511,
+                "recall": 1.0,
+                "f1": 0.9195,
+                "support": 40
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                33,
+                0,
+                7,
+                0
+              ],
+              [
+                0,
+                40,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                40,
+                0
+              ]
+            ],
+            "ece": 0.0409,
+            "brier": 0.0779,
+            "threshold_accuracy": {
+              "0.50": {
+                "count": 120,
+                "coverage": 1.0,
+                "accuracy": 0.9417
+              },
+              "0.70": {
+                "count": 116,
+                "coverage": 0.9667,
+                "accuracy": 0.9655
+              },
+              "0.85": {
+                "count": 114,
+                "coverage": 0.95,
+                "accuracy": 0.9825
+              },
+              "0.90": {
+                "count": 114,
+                "coverage": 0.95,
+                "accuracy": 0.9825
+              }
+            }
+          },
+          "hybrid_5layer": {
+            "total": 120,
+            "correct": 120,
+            "accuracy": 1.0,
+            "macro_f1": 1.0,
+            "macro_f1_3class": 1.0,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": 0.0,
+            "human_not_human_rate": 0.0,
+            "agentic_missed_as_human_fnr": 0.0,
+            "agentic_overall_fnr": 0.0,
+            "per_class": {
+              "HUMAN": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              },
+              "AGENTIC_AI": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 40
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                40,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                40,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                40,
+                0
+              ]
+            ]
+          },
+          "ml_engine_conflicts": 7,
+          "override_outcomes": {
+            "HELPED": 7
+          },
+          "latency_mean_ms": 11.39,
+          "latency_p95_ms": 13.23,
+          "by_subtype": {
+            "AGENTIC_AI:dom_agent": {
+              "total": 10,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "AGENTIC_AI:fast_agent": {
+              "total": 10,
+              "l1_acc": 0.1,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "AGENTIC_AI:hybrid_agent": {
+              "total": 10,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "AGENTIC_AI:trajectory_agent": {
+              "total": 10,
+              "l1_acc": 0.8,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "HUMAN:keyboard_focused": {
+              "total": 14,
+              "l1_acc": 0.7143,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "HUMAN:mobile_touch": {
+              "total": 13,
+              "l1_acc": 0.0769,
+              "l2_acc": 0.4615,
+              "hybrid_acc": 1.0
+            },
+            "HUMAN:straight_mouse_human": {
+              "total": 13,
+              "l1_acc": 0.6923,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:deterministic": {
+              "total": 8,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:evasive": {
+              "total": 8,
+              "l1_acc": 0.875,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:headless_dom": {
+              "total": 8,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:randomized": {
+              "total": 8,
+              "l1_acc": 0.75,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:stealth_humanized_bot": {
+              "total": 8,
+              "l1_acc": 0.5,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            }
+          }
+        },
+        "real_dev_heldout": {
+          "total": 15,
+          "class_distribution": {
+            "TRADITIONAL_AUTOMATION": 15
+          },
+          "layer1_rules": {
+            "total": 15,
+            "correct": 11,
+            "accuracy": 0.7333,
+            "macro_f1": 0.8462,
+            "macro_f1_3class": 0.2821,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": null,
+            "human_not_human_rate": null,
+            "agentic_missed_as_human_fnr": null,
+            "agentic_overall_fnr": null,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 0.7333,
+                "f1": 0.8462,
+                "support": 15
+              },
+              "AGENTIC_AI": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                11,
+                4,
+                0
+              ],
+              [
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "layer2_ml": {
+            "total": 15,
+            "correct": 14,
+            "accuracy": 0.9333,
+            "macro_f1": 0.9655,
+            "macro_f1_3class": 0.3218,
+            "uncertain_count": 0,
+            "human_flagged_nonhuman_fpr": null,
+            "human_not_human_rate": null,
+            "agentic_missed_as_human_fnr": null,
+            "agentic_overall_fnr": null,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 0.9333,
+                "f1": 0.9655,
+                "support": 15
+              },
+              "AGENTIC_AI": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                1,
+                14,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                0,
+                0
+              ]
+            ],
+            "ece": 0.1541,
+            "brier": 0.1155,
+            "threshold_accuracy": {
+              "0.50": {
+                "count": 13,
+                "coverage": 0.8667,
+                "accuracy": 0.9231
+              },
+              "0.70": {
+                "count": 11,
+                "coverage": 0.7333,
+                "accuracy": 1.0
+              },
+              "0.85": {
+                "count": 11,
+                "coverage": 0.7333,
+                "accuracy": 1.0
+              },
+              "0.90": {
+                "count": 11,
+                "coverage": 0.7333,
+                "accuracy": 1.0
+              }
+            }
+          },
+          "hybrid_5layer": {
+            "total": 15,
+            "correct": 13,
+            "accuracy": 0.8667,
+            "macro_f1": 0.9286,
+            "macro_f1_3class": 0.3095,
+            "uncertain_count": 1,
+            "human_flagged_nonhuman_fpr": null,
+            "human_not_human_rate": null,
+            "agentic_missed_as_human_fnr": null,
+            "agentic_overall_fnr": null,
+            "per_class": {
+              "HUMAN": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              },
+              "TRADITIONAL_AUTOMATION": {
+                "precision": 1.0,
+                "recall": 0.8667,
+                "f1": 0.9286,
+                "support": 15
+              },
+              "AGENTIC_AI": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 0
+              }
+            },
+            "confusion_labels_rows": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI"
+            ],
+            "confusion_labels_cols": [
+              "HUMAN",
+              "TRADITIONAL_AUTOMATION",
+              "AGENTIC_AI",
+              "UNCERTAIN"
+            ],
+            "confusion_matrix": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                1,
+                13,
+                0,
+                1
+              ],
+              [
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "ml_engine_conflicts": 1,
+          "override_outcomes": {
+            "HURT": 1
+          },
+          "latency_mean_ms": 12.47,
+          "latency_p95_ms": 15.68,
+          "by_subtype": {
+            "TRADITIONAL_AUTOMATION:playwright_humanizer": {
+              "total": 2,
+              "l1_acc": 0.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:playwright_stealth": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:playwright_stealth_humanizer": {
+              "total": 2,
+              "l1_acc": 0.0,
+              "l2_acc": 0.5,
+              "hybrid_acc": 0.0
+            },
+            "TRADITIONAL_AUTOMATION:playwright_vanilla": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_humanizer": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_stealth": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_stealth_humanizer": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:selenium_vanilla": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:undetected_chromedriver": {
+              "total": 1,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            },
+            "TRADITIONAL_AUTOMATION:undetected_chromedriver_humanizer": {
+              "total": 2,
+              "l1_acc": 1.0,
+              "l2_acc": 1.0,
+              "hybrid_acc": 1.0
+            }
+          }
+        }
+      }
+    }
+  },
+  "semantic_ablation": {
+    "browser_only": {
+      "n_features": 1,
+      "features": [
+        "webdriver_flag"
+      ],
+      "synth_dev": {
+        "total": 360,
+        "correct": 187,
+        "accuracy": 0.5194,
+        "macro_f1": 0.407,
+        "macro_f1_3class": 0.407,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.0,
+        "human_not_human_rate": 0.0,
+        "agentic_missed_as_human_fnr": 0.4083,
+        "agentic_overall_fnr": 1.0,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.5405,
+            "recall": 1.0,
+            "f1": 0.7018,
+            "support": 120
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 0.4855,
+            "recall": 0.5583,
+            "f1": 0.5194,
+            "support": 120
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 120
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            120,
+            0,
+            0,
+            0
+          ],
+          [
+            53,
+            67,
+            0,
+            0
+          ],
+          [
+            49,
+            71,
+            0,
+            0
+          ]
+        ],
+        "ece": 0.1122,
+        "brier": 0.5847,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 360,
+            "coverage": 1.0,
+            "accuracy": 0.5194
+          },
+          "0.70": {
+            "count": 0,
+            "coverage": 0.0,
+            "accuracy": null
+          },
+          "0.85": {
+            "count": 0,
+            "coverage": 0.0,
+            "accuracy": null
+          },
+          "0.90": {
+            "count": 0,
+            "coverage": 0.0,
+            "accuracy": null
+          }
+        }
+      },
+      "real_dev": {
+        "total": 46,
+        "correct": 19,
+        "accuracy": 0.413,
+        "macro_f1": 0.5846,
+        "macro_f1_3class": 0.1949,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.413,
+            "f1": 0.5846,
+            "support": 46
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            27,
+            19,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "ece": 0.5819,
+        "brier": 0.8314,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 46,
+            "coverage": 1.0,
+            "accuracy": 0.413
+          },
+          "0.70": {
+            "count": 0,
+            "coverage": 0.0,
+            "accuracy": null
+          },
+          "0.85": {
+            "count": 0,
+            "coverage": 0.0,
+            "accuracy": null
+          },
+          "0.90": {
+            "count": 0,
+            "coverage": 0.0,
+            "accuracy": null
+          }
+        }
+      }
+    },
+    "mouse_only": {
+      "n_features": 19,
+      "features": [
+        "straightness_ratio",
+        "segment_straightness_mean",
+        "normalized_path_length",
+        "mean_velocity",
+        "normalized_mean_velocity",
+        "velocity_std",
+        "velocity_cv",
+        "velocity_iqr_ratio",
+        "dt_cv",
+        "acceleration_std",
+        "jerk_mean",
+        "micro_corrections",
+        "micro_corrections_per_event",
+        "micro_corrections_per_sec",
+        "direction_changes",
+        "pause_time_ratio",
+        "jerk_to_velocity_ratio",
+        "target_approach_deceleration_ratio",
+        "velocity_autocorrelation"
+      ],
+      "synth_dev": {
+        "total": 360,
+        "correct": 302,
+        "accuracy": 0.8389,
+        "macro_f1": 0.8433,
+        "macro_f1_3class": 0.8433,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.0333,
+        "human_not_human_rate": 0.0333,
+        "agentic_missed_as_human_fnr": 0.25,
+        "agentic_overall_fnr": 0.25,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.6824,
+            "recall": 0.9667,
+            "f1": 0.8,
+            "support": 120
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 0.96,
+            "recall": 0.8,
+            "f1": 0.8727,
+            "support": 120
+          },
+          "AGENTIC_AI": {
+            "precision": 1.0,
+            "recall": 0.75,
+            "f1": 0.8571,
+            "support": 120
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            116,
+            4,
+            0,
+            0
+          ],
+          [
+            24,
+            96,
+            0,
+            0
+          ],
+          [
+            30,
+            0,
+            90,
+            0
+          ]
+        ],
+        "ece": 0.0358,
+        "brier": 0.1734,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 279,
+            "coverage": 0.775,
+            "accuracy": 0.9857
+          },
+          "0.70": {
+            "count": 278,
+            "coverage": 0.7722,
+            "accuracy": 0.9892
+          },
+          "0.85": {
+            "count": 274,
+            "coverage": 0.7611,
+            "accuracy": 0.9891
+          },
+          "0.90": {
+            "count": 270,
+            "coverage": 0.75,
+            "accuracy": 0.9926
+          }
+        }
+      },
+      "real_dev": {
+        "total": 46,
+        "correct": 36,
+        "accuracy": 0.7826,
+        "macro_f1": 0.878,
+        "macro_f1_3class": 0.2927,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.7826,
+            "f1": 0.878,
+            "support": 46
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            6,
+            36,
+            4,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "ece": 0.1347,
+        "brier": 0.248,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 45,
+            "coverage": 0.9783,
+            "accuracy": 0.7778
+          },
+          "0.70": {
+            "count": 38,
+            "coverage": 0.8261,
+            "accuracy": 0.8684
+          },
+          "0.85": {
+            "count": 33,
+            "coverage": 0.7174,
+            "accuracy": 0.9697
+          },
+          "0.90": {
+            "count": 28,
+            "coverage": 0.6087,
+            "accuracy": 1.0
+          }
+        }
+      }
+    },
+    "keyboard_only": {
+      "n_features": 9,
+      "features": [
+        "has_keyboard_events",
+        "key_event_count",
+        "key_latency_cv",
+        "key_uniformity_score",
+        "key_hold_valid",
+        "effective_key_hold_ms",
+        "key_has_robotic_hold",
+        "key_hold_time_std",
+        "key_paste_ratio"
+      ],
+      "synth_dev": {
+        "total": 360,
+        "correct": 304,
+        "accuracy": 0.8444,
+        "macro_f1": 0.8447,
+        "macro_f1_3class": 0.8447,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.3417,
+        "human_not_human_rate": 0.3417,
+        "agentic_missed_as_human_fnr": 0.0,
+        "agentic_overall_fnr": 0.0,
+        "per_class": {
+          "HUMAN": {
+            "precision": 1.0,
+            "recall": 0.6583,
+            "f1": 0.794,
+            "support": 120
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 0.9722,
+            "recall": 0.875,
+            "f1": 0.9211,
+            "support": 120
+          },
+          "AGENTIC_AI": {
+            "precision": 0.6936,
+            "recall": 1.0,
+            "f1": 0.8191,
+            "support": 120
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            79,
+            3,
+            38,
+            0
+          ],
+          [
+            0,
+            105,
+            15,
+            0
+          ],
+          [
+            0,
+            0,
+            120,
+            0
+          ]
+        ],
+        "ece": 0.0378,
+        "brier": 0.218,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 359,
+            "coverage": 0.9972,
+            "accuracy": 0.844
+          },
+          "0.70": {
+            "count": 232,
+            "coverage": 0.6444,
+            "accuracy": 0.9871
+          },
+          "0.85": {
+            "count": 204,
+            "coverage": 0.5667,
+            "accuracy": 0.9853
+          },
+          "0.90": {
+            "count": 190,
+            "coverage": 0.5278,
+            "accuracy": 0.9842
+          }
+        }
+      },
+      "real_dev": {
+        "total": 46,
+        "correct": 40,
+        "accuracy": 0.8696,
+        "macro_f1": 0.9302,
+        "macro_f1_3class": 0.3101,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.8696,
+            "f1": 0.9302,
+            "support": 46
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            6,
+            40,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "ece": 0.118,
+        "brier": 0.2687,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 46,
+            "coverage": 1.0,
+            "accuracy": 0.8696
+          },
+          "0.70": {
+            "count": 46,
+            "coverage": 1.0,
+            "accuracy": 0.8696
+          },
+          "0.85": {
+            "count": 45,
+            "coverage": 0.9783,
+            "accuracy": 0.8667
+          },
+          "0.90": {
+            "count": 37,
+            "coverage": 0.8043,
+            "accuracy": 0.8378
+          }
+        }
+      }
+    },
+    "scroll_click_only": {
+      "n_features": 9,
+      "features": [
+        "has_mouse_events",
+        "has_scroll_events",
+        "scroll_velocity_std",
+        "scroll_velocity_cv",
+        "scroll_discrete_jump_ratio",
+        "interaction_density",
+        "first_action_delay_ms",
+        "mouse_to_click_gap_mean_ms",
+        "scroll_to_click_ratio"
+      ],
+      "synth_dev": {
+        "total": 360,
+        "correct": 352,
+        "accuracy": 0.9778,
+        "macro_f1": 0.9776,
+        "macro_f1_3class": 0.9776,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.0583,
+        "human_not_human_rate": 0.0583,
+        "agentic_missed_as_human_fnr": 0.0,
+        "agentic_overall_fnr": 0.0,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.9912,
+            "recall": 0.9417,
+            "f1": 0.9658,
+            "support": 120
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 0.9754,
+            "recall": 0.9917,
+            "f1": 0.9835,
+            "support": 120
+          },
+          "AGENTIC_AI": {
+            "precision": 0.9677,
+            "recall": 1.0,
+            "f1": 0.9836,
+            "support": 120
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            113,
+            3,
+            4,
+            0
+          ],
+          [
+            1,
+            119,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            120,
+            0
+          ]
+        ],
+        "ece": 0.0182,
+        "brier": 0.0359,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 359,
+            "coverage": 0.9972,
+            "accuracy": 0.9805
+          },
+          "0.70": {
+            "count": 352,
+            "coverage": 0.9778,
+            "accuracy": 0.983
+          },
+          "0.85": {
+            "count": 343,
+            "coverage": 0.9528,
+            "accuracy": 0.9942
+          },
+          "0.90": {
+            "count": 338,
+            "coverage": 0.9389,
+            "accuracy": 0.9941
+          }
+        }
+      },
+      "real_dev": {
+        "total": 46,
+        "correct": 40,
+        "accuracy": 0.8696,
+        "macro_f1": 0.9302,
+        "macro_f1_3class": 0.3101,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.8696,
+            "f1": 0.9302,
+            "support": 46
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            40,
+            5,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "ece": 0.1102,
+        "brier": 0.1951,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 46,
+            "coverage": 1.0,
+            "accuracy": 0.8696
+          },
+          "0.70": {
+            "count": 39,
+            "coverage": 0.8478,
+            "accuracy": 0.9744
+          },
+          "0.85": {
+            "count": 31,
+            "coverage": 0.6739,
+            "accuracy": 1.0
+          },
+          "0.90": {
+            "count": 27,
+            "coverage": 0.587,
+            "accuracy": 1.0
+          }
+        }
+      }
+    },
+    "behavioral_all": {
+      "n_features": 49,
+      "features": [
+        "straightness_ratio",
+        "mean_velocity",
+        "velocity_std",
+        "acceleration_std",
+        "jerk_mean",
+        "micro_corrections",
+        "direction_changes",
+        "pause_time_ratio",
+        "jerk_to_velocity_ratio",
+        "target_approach_deceleration_ratio",
+        "velocity_autocorrelation",
+        "key_latency_cv",
+        "key_uniformity_score",
+        "scroll_velocity_std",
+        "scroll_discrete_jump_ratio",
+        "interaction_density",
+        "first_action_delay_ms",
+        "planning_pause_ratio",
+        "llm_inference_gap_ratio",
+        "action_burstiness_score",
+        "cursor_teleport_ratio",
+        "nav_segment_count",
+        "action_interval_variance",
+        "adaptation_score",
+        "interaction_diversity_score",
+        "has_mouse_events",
+        "has_keyboard_events",
+        "has_scroll_events",
+        "key_event_count",
+        "effective_key_hold_ms",
+        "key_hold_valid",
+        "key_has_robotic_hold",
+        "key_hold_time_std",
+        "key_paste_ratio",
+        "segment_straightness_mean",
+        "normalized_path_length",
+        "normalized_mean_velocity",
+        "velocity_cv",
+        "velocity_iqr_ratio",
+        "dt_cv",
+        "micro_corrections_per_event",
+        "micro_corrections_per_sec",
+        "scroll_velocity_cv",
+        "mouse_to_click_gap_mean_ms",
+        "scroll_to_click_ratio",
+        "action_interval_cv",
+        "pause_entropy",
+        "untrusted_event_ratio",
+        "programmatic_input_ratio"
+      ],
+      "synth_dev": {
+        "total": 360,
+        "correct": 352,
+        "accuracy": 0.9778,
+        "macro_f1": 0.9778,
+        "macro_f1_3class": 0.9778,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.0667,
+        "human_not_human_rate": 0.0667,
+        "agentic_missed_as_human_fnr": 0.0,
+        "agentic_overall_fnr": 0.0,
+        "per_class": {
+          "HUMAN": {
+            "precision": 1.0,
+            "recall": 0.9333,
+            "f1": 0.9655,
+            "support": 120
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 120
+          },
+          "AGENTIC_AI": {
+            "precision": 0.9375,
+            "recall": 1.0,
+            "f1": 0.9677,
+            "support": 120
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            112,
+            0,
+            8,
+            0
+          ],
+          [
+            0,
+            120,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            120,
+            0
+          ]
+        ],
+        "ece": 0.0181,
+        "brier": 0.0331,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 360,
+            "coverage": 1.0,
+            "accuracy": 0.9778
+          },
+          "0.70": {
+            "count": 358,
+            "coverage": 0.9944,
+            "accuracy": 0.9832
+          },
+          "0.85": {
+            "count": 357,
+            "coverage": 0.9917,
+            "accuracy": 0.986
+          },
+          "0.90": {
+            "count": 353,
+            "coverage": 0.9806,
+            "accuracy": 0.9915
+          }
+        }
+      },
+      "real_dev": {
+        "total": 46,
+        "correct": 44,
+        "accuracy": 0.9565,
+        "macro_f1": 0.9778,
+        "macro_f1_3class": 0.3259,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.9565,
+            "f1": 0.9778,
+            "support": 46
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            44,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "ece": 0.0714,
+        "brier": 0.069,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 45,
+            "coverage": 0.9783,
+            "accuracy": 0.9778
+          },
+          "0.70": {
+            "count": 40,
+            "coverage": 0.8696,
+            "accuracy": 1.0
+          },
+          "0.85": {
+            "count": 40,
+            "coverage": 0.8696,
+            "accuracy": 1.0
+          },
+          "0.90": {
+            "count": 36,
+            "coverage": 0.7826,
+            "accuracy": 1.0
+          }
+        }
+      }
+    },
+    "combined_full": {
+      "n_features": 50,
+      "features": [
+        "straightness_ratio",
+        "mean_velocity",
+        "velocity_std",
+        "acceleration_std",
+        "jerk_mean",
+        "micro_corrections",
+        "direction_changes",
+        "pause_time_ratio",
+        "jerk_to_velocity_ratio",
+        "target_approach_deceleration_ratio",
+        "velocity_autocorrelation",
+        "key_latency_cv",
+        "key_uniformity_score",
+        "scroll_velocity_std",
+        "scroll_discrete_jump_ratio",
+        "interaction_density",
+        "first_action_delay_ms",
+        "planning_pause_ratio",
+        "llm_inference_gap_ratio",
+        "action_burstiness_score",
+        "cursor_teleport_ratio",
+        "nav_segment_count",
+        "action_interval_variance",
+        "adaptation_score",
+        "interaction_diversity_score",
+        "webdriver_flag",
+        "has_mouse_events",
+        "has_keyboard_events",
+        "has_scroll_events",
+        "key_event_count",
+        "effective_key_hold_ms",
+        "key_hold_valid",
+        "key_has_robotic_hold",
+        "key_hold_time_std",
+        "key_paste_ratio",
+        "segment_straightness_mean",
+        "normalized_path_length",
+        "normalized_mean_velocity",
+        "velocity_cv",
+        "velocity_iqr_ratio",
+        "dt_cv",
+        "micro_corrections_per_event",
+        "micro_corrections_per_sec",
+        "scroll_velocity_cv",
+        "mouse_to_click_gap_mean_ms",
+        "scroll_to_click_ratio",
+        "action_interval_cv",
+        "pause_entropy",
+        "untrusted_event_ratio",
+        "programmatic_input_ratio"
+      ],
+      "synth_dev": {
+        "total": 360,
+        "correct": 355,
+        "accuracy": 0.9861,
+        "macro_f1": 0.9861,
+        "macro_f1_3class": 0.9861,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": 0.0417,
+        "human_not_human_rate": 0.0417,
+        "agentic_missed_as_human_fnr": 0.0,
+        "agentic_overall_fnr": 0.0,
+        "per_class": {
+          "HUMAN": {
+            "precision": 1.0,
+            "recall": 0.9583,
+            "f1": 0.9787,
+            "support": 120
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 120
+          },
+          "AGENTIC_AI": {
+            "precision": 0.96,
+            "recall": 1.0,
+            "f1": 0.9796,
+            "support": 120
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            115,
+            0,
+            5,
+            0
+          ],
+          [
+            0,
+            120,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            120,
+            0
+          ]
+        ],
+        "ece": 0.007,
+        "brier": 0.0189,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 360,
+            "coverage": 1.0,
+            "accuracy": 0.9861
+          },
+          "0.70": {
+            "count": 356,
+            "coverage": 0.9889,
+            "accuracy": 0.9916
+          },
+          "0.85": {
+            "count": 353,
+            "coverage": 0.9806,
+            "accuracy": 0.9943
+          },
+          "0.90": {
+            "count": 352,
+            "coverage": 0.9778,
+            "accuracy": 0.9972
+          }
+        }
+      },
+      "real_dev": {
+        "total": 46,
+        "correct": 44,
+        "accuracy": 0.9565,
+        "macro_f1": 0.9778,
+        "macro_f1_3class": 0.3259,
+        "uncertain_count": 0,
+        "human_flagged_nonhuman_fpr": null,
+        "human_not_human_rate": null,
+        "agentic_missed_as_human_fnr": null,
+        "agentic_overall_fnr": null,
+        "per_class": {
+          "HUMAN": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          },
+          "TRADITIONAL_AUTOMATION": {
+            "precision": 1.0,
+            "recall": 0.9565,
+            "f1": 0.9778,
+            "support": 46
+          },
+          "AGENTIC_AI": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_labels_rows": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI"
+        ],
+        "confusion_labels_cols": [
+          "HUMAN",
+          "TRADITIONAL_AUTOMATION",
+          "AGENTIC_AI",
+          "UNCERTAIN"
+        ],
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            44,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "ece": 0.0283,
+        "brier": 0.0492,
+        "threshold_accuracy": {
+          "0.50": {
+            "count": 46,
+            "coverage": 1.0,
+            "accuracy": 0.9565
+          },
+          "0.70": {
+            "count": 42,
+            "coverage": 0.913,
+            "accuracy": 1.0
+          },
+          "0.85": {
+            "count": 41,
+            "coverage": 0.8913,
+            "accuracy": 1.0
+          },
+          "0.90": {
+            "count": 39,
+            "coverage": 0.8478,
+            "accuracy": 1.0
+          }
+        }
+      }
+    }
+  }
+}

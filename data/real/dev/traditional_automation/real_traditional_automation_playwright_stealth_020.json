@@ -1,0 +1,180 @@
+{
+  "session_id": "st_mx4exiae_67k1jty",
+  "site_id": "site_meridian_prod",
+  "visitor_id": "vis_mx4exiab_idb48qd",
+  "task": "shopping",
+  "start_time": 1796112369878.0,
+  "end_time": 1796112378465.0,
+  "duration_ms": 8587.0,
+  "active_duration_ms": 3496.0,
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "mouse",
+    "screen_width": 1366,
+    "screen_height": 840,
+    "viewport_width": 1366,
+    "viewport_height": 840,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "timezone_offset": -330
+  },
+  "mouse_events": [
+    {
+      "x": 1212.0,
+      "y": 214.0,
+      "t": 2843.0,
+      "type": "move"
+    },
+    {
+      "x": 1042.0,
+      "y": 30.0,
+      "t": 2976.0,
+      "type": "move"
+    },
+    {
+      "x": 316.0,
+      "y": 680.0,
+      "t": 3328.0,
+      "type": "move"
+    },
+    {
+      "x": 1206.0,
+      "y": 30.0,
+      "t": 3642.0,
+      "type": "move"
+    },
+    {
+      "x": 1156.0,
+      "y": 800.0,
+      "t": 6337.0,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 3011.0,
+      "interval": 0.0,
+      "hold": 0.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": true,
+      "input_type": "insertText",
+      "length_delta": 7
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 2934.0,
+      "scroll_y": 220.0,
+      "delta_y": 0.0
+    },
+    {
+      "t": 5023.0,
+      "scroll_y": 223.0,
+      "delta_y": 3.0
+    }
+  ],
+  "click_events": [
+    {
+      "x": 1212.0,
+      "y": 214.0,
+      "t": 2845.0,
+      "target_category": "general",
+      "is_trusted": true
+    },
+    {
+      "x": 1042.0,
+      "y": 30.0,
+      "t": 2981.0,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 316.0,
+      "y": 680.0,
+      "t": 3333.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 1206.0,
+      "y": 30.0,
+      "t": 3645.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 1156.0,
+      "y": 800.0,
+      "t": 6339.0,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "filter_applied",
+      "t": 2846.0,
+      "details": {
+        "filter": "tech"
+      }
+    },
+    {
+      "action": "add_to_cart",
+      "t": 3358.0,
+      "details": {
+        "product": "Wireless Earbuds Pro",
+        "price": 3999
+      }
+    },
+    {
+      "action": "product_search",
+      "t": 3527.0,
+      "details": {
+        "query_length": 7
+      }
+    },
+    {
+      "action": "cart_opened",
+      "t": 3645.0,
+      "details": {
+        "item_count": 1
+      }
+    },
+    {
+      "action": "checkout_complete",
+      "t": 6339.0,
+      "details": {
+        "item_count": 1,
+        "total": 3999
+      }
+    }
+  ],
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "playwright_stealth",
+  "data_source": "real_bot_playwright_stealth",
+  "is_synthetic": false,
+  "collector_metadata": {
+    "runner": "playwright_stealth",
+    "engine": "playwright",
+    "stealth": true,
+    "humanizer": false,
+    "uc": false,
+    "headless": true,
+    "task": "shopping"
+  },
+  "engine_verdict_at_capture": {
+    "predicted_label": "TRADITIONAL_AUTOMATION",
+    "confidence": 99.0,
+    "risk_score": 61.2,
+    "l1_flags": [
+      "PROGRAMMATIC_INPUT_INJECTION"
+    ],
+    "l2_ml_pred": "TRADITIONAL_AUTOMATION",
+    "model_version": "v1.2.1-actor-inference"
+  }
+}

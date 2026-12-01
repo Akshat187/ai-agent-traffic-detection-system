@@ -1,0 +1,867 @@
+{
+  "session_id": "st_mx4f9aln_y1ba91h",
+  "site_id": "site_meridian_prod",
+  "visitor_id": "vis_mx4f9all_0a89ote",
+  "task": "forum",
+  "start_time": 1796112919787.0,
+  "end_time": 1796112924792.0,
+  "duration_ms": 5005.0,
+  "active_duration_ms": 1868.0,
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "mouse",
+    "screen_width": 800,
+    "screen_height": 600,
+    "viewport_width": 1902,
+    "viewport_height": 984,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "timezone_offset": -330
+  },
+  "mouse_events": [
+    {
+      "x": 462.0,
+      "y": 403.0,
+      "t": 2774.0,
+      "type": "move"
+    },
+    {
+      "x": 421.0,
+      "y": 492.0,
+      "t": 3041.0,
+      "type": "move"
+    },
+    {
+      "x": 792.0,
+      "y": 491.0,
+      "t": 3558.0,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 3856.0,
+      "interval": 0.0,
+      "hold": 12.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3861.0,
+      "interval": 4.0,
+      "hold": 7.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3869.0,
+      "interval": 8.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3871.0,
+      "interval": 3.0,
+      "hold": 12.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3886.0,
+      "interval": 14.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3888.0,
+      "interval": 3.0,
+      "hold": 6.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3895.0,
+      "interval": 7.0,
+      "hold": 6.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3903.0,
+      "interval": 8.0,
+      "hold": 15.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3921.0,
+      "interval": 18.0,
+      "hold": 9.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3932.0,
+      "interval": 11.0,
+      "hold": 6.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3942.0,
+      "interval": 10.0,
+      "hold": 8.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3971.0,
+      "interval": 29.0,
+      "hold": 9.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3982.0,
+      "interval": 10.0,
+      "hold": 7.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 3992.0,
+      "interval": 10.0,
+      "hold": 9.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4002.0,
+      "interval": 10.0,
+      "hold": 15.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4017.0,
+      "interval": 15.0,
+      "hold": 11.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4028.0,
+      "interval": 11.0,
+      "hold": 15.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4046.0,
+      "interval": 18.0,
+      "hold": 20.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4094.0,
+      "interval": 48.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4098.0,
+      "interval": 4.0,
+      "hold": 14.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4112.0,
+      "interval": 14.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4116.0,
+      "interval": 4.0,
+      "hold": 22.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4139.0,
+      "interval": 23.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4145.0,
+      "interval": 6.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4150.0,
+      "interval": 5.0,
+      "hold": 5.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4156.0,
+      "interval": 6.0,
+      "hold": 25.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4185.0,
+      "interval": 29.0,
+      "hold": 11.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4195.0,
+      "interval": 11.0,
+      "hold": 20.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4200.0,
+      "interval": 5.0,
+      "hold": 9.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4229.0,
+      "interval": 29.0,
+      "hold": 5.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4236.0,
+      "interval": 7.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4239.0,
+      "interval": 4.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4245.0,
+      "interval": 5.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4250.0,
+      "interval": 5.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4252.0,
+      "interval": 2.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4254.0,
+      "interval": 2.0,
+      "hold": 1.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4256.0,
+      "interval": 2.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4258.0,
+      "interval": 2.0,
+      "hold": 23.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4258.0,
+      "interval": 0.0,
+      "hold": 23.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4272.0,
+      "interval": 14.0,
+      "hold": 9.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4275.0,
+      "interval": 2.0,
+      "hold": 5.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4283.0,
+      "interval": 8.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4286.0,
+      "interval": 3.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4296.0,
+      "interval": 10.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4300.0,
+      "interval": 4.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4304.0,
+      "interval": 4.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4310.0,
+      "interval": 6.0,
+      "hold": 10.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4320.0,
+      "interval": 10.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4324.0,
+      "interval": 4.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4330.0,
+      "interval": 6.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4333.0,
+      "interval": 3.0,
+      "hold": 7.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4340.0,
+      "interval": 7.0,
+      "hold": 5.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4345.0,
+      "interval": 5.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4347.0,
+      "interval": 2.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4352.0,
+      "interval": 5.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4355.0,
+      "interval": 3.0,
+      "hold": 7.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4362.0,
+      "interval": 7.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4366.0,
+      "interval": 4.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4368.0,
+      "interval": 2.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4373.0,
+      "interval": 4.0,
+      "hold": 5.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4380.0,
+      "interval": 7.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4383.0,
+      "interval": 3.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4386.0,
+      "interval": 3.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4389.0,
+      "interval": 2.0,
+      "hold": 6.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4395.0,
+      "interval": 7.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4399.0,
+      "interval": 3.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4402.0,
+      "interval": 3.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4404.0,
+      "interval": 3.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4407.0,
+      "interval": 3.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4411.0,
+      "interval": 4.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4414.0,
+      "interval": 3.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4417.0,
+      "interval": 3.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4420.0,
+      "interval": 3.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4422.0,
+      "interval": 2.0,
+      "hold": 5.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4428.0,
+      "interval": 6.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4431.0,
+      "interval": 3.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4435.0,
+      "interval": 4.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4438.0,
+      "interval": 3.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4442.0,
+      "interval": 4.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4446.0,
+      "interval": 4.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4448.0,
+      "interval": 2.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4453.0,
+      "interval": 5.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4455.0,
+      "interval": 2.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4457.0,
+      "interval": 2.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4461.0,
+      "interval": 4.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4464.0,
+      "interval": 3.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4466.0,
+      "interval": 2.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4469.0,
+      "interval": 3.0,
+      "hold": 3.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4473.0,
+      "interval": 3.0,
+      "hold": 2.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4475.0,
+      "interval": 2.0,
+      "hold": 4.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 4479.0,
+      "interval": 4.0,
+      "hold": 6.0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 2860.0,
+      "scroll_y": 240.0,
+      "delta_y": 0.0
+    },
+    {
+      "t": 2911.0,
+      "scroll_y": 407.0,
+      "delta_y": 167.0
+    },
+    {
+      "t": 3366.0,
+      "scroll_y": 106.0,
+      "delta_y": -301.0
+    },
+    {
+      "t": 4641.0,
+      "scroll_y": 188.0,
+      "delta_y": 82.0
+    }
+  ],
+  "click_events": [
+    {
+      "x": 462.0,
+      "y": 403.0,
+      "t": 2779.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 421.0,
+      "y": 492.0,
+      "t": 3044.0,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 0.0,
+      "y": 0.0,
+      "t": 3297.0,
+      "target_category": "input",
+      "is_trusted": false
+    },
+    {
+      "x": 792.0,
+      "y": 491.0,
+      "t": 3564.0,
+      "target_category": "input",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "topic_filter_applied",
+      "t": 2779.0,
+      "details": {
+        "topic": "travel"
+      }
+    },
+    {
+      "action": "thread_voted",
+      "t": 3044.0,
+      "details": {
+        "voted": true
+      }
+    }
+  ],
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "undetected_chromedriver",
+  "data_source": "real_bot_undetected_chromedriver",
+  "is_synthetic": false,
+  "collector_metadata": {
+    "runner": "undetected_chromedriver",
+    "engine": "selenium",
+    "stealth": false,
+    "humanizer": false,
+    "uc": true,
+    "headless": true,
+    "task": "forum"
+  },
+  "engine_verdict_at_capture": {
+    "predicted_label": "TRADITIONAL_AUTOMATION",
+    "confidence": 94.4,
+    "risk_score": 82.5,
+    "l1_flags": [
+      "SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE",
+      "ARTIFICIAL_GAUSSIAN_JITTER_DETECTED"
+    ],
+    "l2_ml_pred": "TRADITIONAL_AUTOMATION",
+    "model_version": "v1.2.1-actor-inference"
+  }
+}

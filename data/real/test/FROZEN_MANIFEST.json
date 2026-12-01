@@ -1,0 +1,72 @@
+{
+  "file_count": 16,
+  "files": {
+    "metadata.json": {
+      "bytes": 483,
+      "sha256": "be96da4dd78c788b270eabfd35f75c3ae1851871a11b5d071ea4e0a9949065d1"
+    },
+    "traditional_automation/real_traditional_automation_playwright_humanizer_005.json": {
+      "bytes": 14979,
+      "sha256": "992a0a7b5b63302bf4bcb375f9ceb30b38569d01195e2cfb4caa5a5a4c6cb071"
+    },
+    "traditional_automation/real_traditional_automation_playwright_stealth_003.json": {
+      "bytes": 4162,
+      "sha256": "7be615251260cfec441b6f937036ea8d8006abdaeb36d2d28726004ee2b14037"
+    },
+    "traditional_automation/real_traditional_automation_playwright_stealth_004.json": {
+      "bytes": 3262,
+      "sha256": "b161998a4dd3f0e9812cde3650591ed1215d626e1568de1d65788e8ba4731bc8"
+    },
+    "traditional_automation/real_traditional_automation_playwright_stealth_humanizer_013.json": {
+      "bytes": 20263,
+      "sha256": "9826347e18701223ead72cd26b85c60496dd7d5e9a2d949c955f4100e9652d95"
+    },
+    "traditional_automation/real_traditional_automation_playwright_vanilla_001.json": {
+      "bytes": 3616,
+      "sha256": "ff6ab9d4ef02799ed6a5fb214729d245630e5f2e1210c1e01d9d21a045bdc07c"
+    },
+    "traditional_automation/real_traditional_automation_playwright_vanilla_002.json": {
+      "bytes": 3556,
+      "sha256": "3e356285ca303889cf14abb7da7ce2403865db10387d3790188219c1a13a5ea4"
+    },
+    "traditional_automation/real_traditional_automation_selenium_humanizer_006.json": {
+      "bytes": 28119,
+      "sha256": "66b7c6f3f171df0059c90edd05f5a00b65851405e9eabea64b8c32f1621af5a9"
+    },
+    "traditional_automation/real_traditional_automation_selenium_humanizer_007.json": {
+      "bytes": 34311,
+      "sha256": "9b9eb9c9eef0e412eed9c1a8b4fda1c8f657c8581596a24e436b4b1322de2673"
+    },
+    "traditional_automation/real_traditional_automation_selenium_stealth_015.json": {
+      "bytes": 4856,
+      "sha256": "94c8d5bfeb90d18cc0a890335368c12755b8f5c2ee6fed55c93057e98d733532"
+    },
+    "traditional_automation/real_traditional_automation_selenium_stealth_humanizer_008.json": {
+      "bytes": 42213,
+      "sha256": "b5f53a3de3e98f97990a710c994203499adac69cd72f30bd1f472e11edfed0c7"
+    },
+    "traditional_automation/real_traditional_automation_selenium_stealth_humanizer_009.json": {
+      "bytes": 32459,
+      "sha256": "4c9f939efa69c99cac39f47e49ccd99728c1b6dc23f930d1766595ff47ae56ff"
+    },
+    "traditional_automation/real_traditional_automation_selenium_vanilla_014.json": {
+      "bytes": 4861,
+      "sha256": "1afb76a77037c6b5811ff906c4abbdb248229e72f899de5d1d0c3f1f4cc1806c"
+    },
+    "traditional_automation/real_traditional_automation_undetected_chromedriver_010.json": {
+      "bytes": 4035,
+      "sha256": "2e9063bd46841d6df352aa8988a151dee08c5143dbd56d3c8348a65e94d1ece6"
+    },
+    "traditional_automation/real_traditional_automation_undetected_chromedriver_011.json": {
+      "bytes": 17330,
+      "sha256": "2725027881f7fd50e4f824600d04bf19a09fccfc11fd0153fa73eee26dde41b5"
+    },
+    "traditional_automation/real_traditional_automation_undetected_chromedriver_humanizer_012.json": {
+      "bytes": 23668,
+      "sha256": "f511ac1b82575d9252a379552d92a076e24e00e05af087349f782c978be3b8f6"
+    }
+  },
+  "frozen": true,
+  "hash_normalization": "lf",
+  "schema_version": "1.1"
+}

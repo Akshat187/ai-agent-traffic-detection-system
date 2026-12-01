@@ -47,10 +47,15 @@ PROMPT_VARIANTS: Dict[str, str] = {
 }
 
 
+def _admin_headers() -> Dict[str, str]:
+    key = os.getenv("ADMIN_API_KEY", "").strip()
+    return {"X-Admin-Key": key} if key else {}
+
+
 def _find_latest_session_id_for_visitor(base_url: str, visitor_id: str, path: str) -> Optional[str]:
     import httpx
 
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, headers=_admin_headers()) as client:
         resp = client.get(f"{base_url.rstrip('/')}/api/v1/sessions?visitor_id={visitor_id}&limit=20")
         if resp.status_code != 200:
             return None
@@ -177,8 +182,12 @@ async def run_stagehand_task(
     # Stagehand local session may not expose page directly across all SDK versions;
     # look up the most recent session matching this task path if needed.
     import httpx
-    with httpx.Client(timeout=10.0) as hc:
-        rows = hc.get(f"{base_url.rstrip('/')}/api/v1/sessions?limit=10").json()
+    with httpx.Client(timeout=10.0, headers=_admin_headers()) as hc:
+        resp = hc.get(f"{base_url.rstrip('/')}/api/v1/sessions?limit=10")
+        if resp.status_code != 200:
+            print(f"[WARN] Could not query sessions for Stagehand lookup: HTTP {resp.status_code}")
+            return None
+        rows = resp.json()
         target_path = HONEY_TASKS[task]["path"]
         matched = [r for r in rows if r.get("page_path") == target_path]
         if not matched:

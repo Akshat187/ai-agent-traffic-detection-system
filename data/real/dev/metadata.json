@@ -1,9 +1,9 @@
 {
   "split": "dev",
-  "total_traces": 16,
+  "total_traces": 46,
   "classes": {
     "TRADITIONAL_AUTOMATION": {
-      "count": 16,
+      "count": 46,
       "subtypes": [
         "playwright_humanizer",
         "playwright_stealth",
