@@ -60,6 +60,7 @@ def _add_missing_columns_and_indexes() -> None:
     are made (no drops, no type changes). Failures are logged, never swallowed.
     """
     insp = inspect(engine)
+    is_sqlite = (engine.dialect.name == "sqlite")
     existing_tables = set(insp.get_table_names())
     with engine.begin() as conn:
         for table in Base.metadata.sorted_tables:
@@ -75,7 +76,7 @@ def _add_missing_columns_and_indexes() -> None:
                 if isinstance(default, (int, float)) and not isinstance(default, bool):
                     ddl += f" DEFAULT {default}"
                 elif isinstance(default, bool):
-                    ddl += f" DEFAULT {1 if default else 0}" if IS_SQLITE else f" DEFAULT {str(default).upper()}"
+                    ddl += f" DEFAULT {1 if default else 0}" if is_sqlite else f" DEFAULT {str(default).upper()}"
                 elif isinstance(default, str):
                     ddl += " DEFAULT '{}'".format(default.replace("'", "''"))
                 try:
@@ -107,8 +108,8 @@ def _add_missing_columns_and_indexes() -> None:
             conn.execute(text(
                 "UPDATE sessions SET updated_at = created_at WHERE updated_at IS NULL"
             ))
-            synth_cond = "is_synthetic = 1" if IS_SQLITE else "is_synthetic IS TRUE"
-            non_synth_cond = "(is_synthetic IS NULL OR is_synthetic = 0)" if IS_SQLITE else "(is_synthetic IS NOT TRUE)"
+            synth_cond = "is_synthetic = 1" if is_sqlite else "is_synthetic IS TRUE"
+            non_synth_cond = "(is_synthetic IS NULL OR is_synthetic = 0)" if is_sqlite else "(is_synthetic IS NOT TRUE)"
 
             # 1. Simulator / synthetic sessions always belong to SYNTHETIC tier
             conn.execute(text(
@@ -130,7 +131,7 @@ def _add_missing_columns_and_indexes() -> None:
             ))
 
         if "session_feedback" in existing_tables:
-            synth_cond = "is_synthetic = 1" if IS_SQLITE else "is_synthetic IS TRUE"
+            synth_cond = "is_synthetic = 1" if is_sqlite else "is_synthetic IS TRUE"
             # Legacy client-only consent strings lacking server ConsentRecord -> UNVERIFIED
             conn.execute(text(
                 "UPDATE session_feedback "
@@ -157,7 +158,7 @@ def _add_missing_columns_and_indexes() -> None:
 
             # Sync pre-P1 real sessions that already had non-study REVIEWED/VERIFIED feedback
             if "sessions" in existing_tables:
-                non_synth_cond = "(is_synthetic IS NULL OR is_synthetic = 0)" if IS_SQLITE else "(is_synthetic IS NOT TRUE)"
+                non_synth_cond = "(is_synthetic IS NULL OR is_synthetic = 0)" if is_sqlite else "(is_synthetic IS NOT TRUE)"
                 conn.execute(text(
                     "UPDATE sessions "
                     "SET label_trust = 'REVIEWED', label_provenance = 'analyst_review', label_confidence = 0.9 "
