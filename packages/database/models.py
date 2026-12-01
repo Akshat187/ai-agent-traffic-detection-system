@@ -581,3 +581,56 @@ class RuntimeConfigEntry(Base):
     version = Column(Integer, nullable=False, default=1)
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
+
+class RealtimeEventRecord(Base):
+    """
+    Durable shared WebSocket event log & high-risk alert outbox.
+
+    Stores only sanitized operational verdict fields (never raw kinematics or PII).
+    Used for:
+      - Cross-worker WebSocket delivery fallback when Redis Pub/Sub is unavailable
+      - Durable alert catch-up on dashboard reconnects across transient outages
+    """
+
+    __tablename__ = "realtime_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_id = Column(String(64), nullable=False, unique=True, index=True)
+    event_type = Column(String(48), nullable=False, default="session.classified")
+    site_id = Column(String(64), nullable=True, index=True)
+    session_id = Column(String(64), nullable=True, index=True)
+    is_alert = Column(Boolean, nullable=False, default=False, index=True)
+    origin_worker = Column(String(80), nullable=False)
+    payload = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        Index("ix_rt_created_id", "created_at", "id"),
+        Index("ix_rt_alert_id", "is_alert", "id"),
+    )
+
+
+class MetricAggregateRecord(Base):
+    """Cluster-wide shared operational counter store synced across workers and restarts."""
+
+    __tablename__ = "metric_aggregates"
+
+    metric_key = Column(String(160), primary_key=True)
+    value = Column(Float, nullable=False, default=0.0)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class WorkerHeartbeatRecord(Base):
+    """Shared liveness registry tracking active API worker processes and realtime status."""
+
+    __tablename__ = "worker_heartbeats"
+
+    worker_id = Column(String(80), primary_key=True)
+    pid = Column(Integer, nullable=False)
+    hostname = Column(String(128), nullable=False)
+    status = Column(String(24), nullable=False, default="healthy")
+    redis_status = Column(String(24), nullable=False, default="not_configured")
+    ws_connections = Column(Integer, nullable=False, default=0)
+    started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_heartbeat_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+

@@ -22,6 +22,7 @@ Signal Hierarchy:
 
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 from packages.detection.rules import RuleEngine
@@ -318,6 +319,7 @@ class DecisionEngine:
           - Environmental signals (webdriver) are supporting only
           - No single signal determines the final class
         """
+        t_eval_start = time.perf_counter()
         n_mouse = len(session_data.get("mouse_events", []))
         n_key = len(session_data.get("keyboard_events", []))
         n_click = len(session_data.get("click_events", []))
@@ -369,6 +371,8 @@ class DecisionEngine:
                 thresholds=self.thresholds,
                 override_reason="low_signal_gate",
             )
+            from apps.api.observability import metrics_registry
+            metrics_registry.record_detection_latency((time.perf_counter() - t_eval_start) * 1000.0)
             return {
                 "final_verdict": "UNCERTAIN",
                 "decision_status": "UNCERTAIN",
@@ -402,7 +406,6 @@ class DecisionEngine:
                 "model_version": MODEL_VERSION,
             }
 
-        import time
         from apps.api.observability import metrics_registry
 
         # --- Layer 1: Rules ---
@@ -914,6 +917,7 @@ class DecisionEngine:
                 override_reason or "-",
             )
 
+        metrics_registry.record_detection_latency((time.perf_counter() - t_eval_start) * 1000.0)
         return {
             "l1_rule_score": rule_score,
             "l1_flags": rule_flags,

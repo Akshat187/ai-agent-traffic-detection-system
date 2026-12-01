@@ -282,12 +282,18 @@ def test_alembic_migrations_rollback_and_backup_restore_end_to_end():
             s.commit()
         eng.dispose()
 
-        # 2. Upgrade to head (0002_distributed_reliability)
+        # 2. Upgrade to 0002, then head (0003_realtime_and_observability)
+        command.upgrade(cfg, "0002_distributed_reliability")
+        assert collect_db_inventory(db_url)["schema_revision"] == "0002_distributed_reliability"
+
         command.upgrade(cfg, "head")
         inv_head = collect_db_inventory(db_url)
-        assert inv_head["schema_revision"] == "0002_distributed_reliability"
+        assert inv_head["schema_revision"] == "0003_realtime_and_observability"
         assert "webhook_delivery_attempts" in inv_head["table_counts"]
         assert "rate_limit_buckets" in inv_head["table_counts"]
+        assert "realtime_events" in inv_head["table_counts"]
+        assert "metric_aggregates" in inv_head["table_counts"]
+        assert "worker_heartbeats" in inv_head["table_counts"]
         assert inv_head["table_counts"]["sites"] == 1
 
         # 3. Verified online backup -> verify -> mutate target DB -> restore -> confirm recovery
@@ -327,7 +333,7 @@ def test_alembic_migrations_rollback_and_backup_restore_end_to_end():
 
         # 5. Re-upgrade back to head cleanly
         command.upgrade(cfg, "head")
-        assert collect_db_inventory(db_url)["schema_revision"] == "0002_distributed_reliability"
+        assert collect_db_inventory(db_url)["schema_revision"] == "0003_realtime_and_observability"
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 

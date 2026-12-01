@@ -10,7 +10,7 @@ import hashlib
 import logging
 import time
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
@@ -199,6 +199,11 @@ def _send_webhook_alert(webhook_url: str, secret_key: str, payload: Dict) -> Non
     send_safe_webhook(webhook_url, secret_key, payload)
 
 
+async def _publish_ws_and_flush_metrics(ws_event: Dict[str, Any]) -> None:
+    await ws_manager.broadcast(ws_event)
+    metrics_registry.flush_if_due(min_interval=0.05)
+
+
 @router.post("", response_model=ClassificationResponse)
 def ingest_session(
     payload: IngestSessionRequest,
@@ -256,7 +261,9 @@ def ingest_session(
         metrics_registry.record_classification(result.get("predicted_label", "UNCERTAIN"))
 
         if not result.get("duplicate") and not result.get("stale"):
-            ws_event = {
+            seq_val = int(result.get("last_seq") or payload.seq or 1)
+            raw_key = f"session.classified|{site_id}|{result['session_id']}|{seq_val}"
+            base_event = {
                 "session_id": result["session_id"],
                 "site_id": site_id,
                 "predicted_label": result["predicted_label"],
@@ -265,7 +272,13 @@ def ingest_session(
                 "action": action,
                 "timestamp": time.time(),
             }
-            background_tasks.add_task(ws_manager.broadcast, ws_event)
+            ws_event = {
+                **base_event,
+                "event_id": f"ev_{hashlib.sha256(raw_key.encode('utf-8')).hexdigest()[:20]}",
+                "event_type": "session.classified",
+                "seq": seq_val,
+            }
+            background_tasks.add_task(_publish_ws_and_flush_metrics, ws_event)
 
             threshold = (site.risk_threshold if site and site.risk_threshold is not None else 80)
             is_high_risk = (float(result.get("risk_score", 0.0)) >= threshold) or (result.get("predicted_label") == "AGENTIC_AI")
@@ -275,9 +288,9 @@ def ingest_session(
                     site_id=site.site_id,
                     session_id=result["session_id"],
                     webhook_url=site.webhook_url,
-                    payload=ws_event,
+                    payload=base_event,
                     event_type="session.high_risk",
-                    seq=int(result.get("last_seq") or payload.seq or 1),
+                    seq=seq_val,
                 )
                 db.commit()
                 if delivery is not None and (created_new or delivery.status == "pending"):

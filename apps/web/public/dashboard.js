@@ -23,6 +23,10 @@ let pendingExplorerSessionId = null;
 let explorerLoadToken = 0;
 let liveWebSocket = null;
 let isLoggingOut = false;
+const seenWsEventIds = new Set();
+let lastWsEventTs = 0;
+let wsReconnectAttempt = 0;
+let wsReconnectTimer = null;
 
 function redirectToLogin() {
   const nextTarget = encodeURIComponent((window.location.pathname || "/dashboard") + (window.location.search || ""));
@@ -61,6 +65,7 @@ document.addEventListener("DOMContentLoaded", function () {
   fetchSites();
   fetchAuditLogs();
   fetchWebhookDeliveries();
+  fetchSystemHealth();
   fetchOverviewStats();
   fetchSessions();
   initWebSocket();
@@ -70,6 +75,9 @@ document.addEventListener("DOMContentLoaded", function () {
     if (document.visibilityState === "visible") {
       fetchOverviewStats();
       fetchSessions();
+      if (!document.getElementById("tab-health")?.classList.contains("hidden")) {
+        fetchSystemHealth();
+      }
     }
   }, 15000);
 
@@ -79,6 +87,9 @@ document.addEventListener("DOMContentLoaded", function () {
     if (document.visibilityState === "visible") {
       fetchOverviewStats();
       fetchSessions();
+      if (!document.getElementById("tab-health")?.classList.contains("hidden")) {
+        fetchSystemHealth();
+      }
     }
   });
 
@@ -219,6 +230,7 @@ function setSiteFilter(value) {
   fetchOverviewStats();
   fetchSessions();
   fetchWebhookDeliveries();
+  reconnectWebSocketForSiteChange();
 }
 
 function setSourceFilter(value) {
@@ -1318,6 +1330,8 @@ function activateTab(tabId, { refresh = true } = {}) {
           fetchSites();
           fetchWebhookDeliveries();
           fetchAuditLogs();
+        } else if (resolvedId === "tab-health") {
+          fetchSystemHealth();
         }
       }
     } else {
@@ -2063,18 +2077,217 @@ function escapeHTML(str) {
   }[tag] || tag));
 }
 
+function updateWsStatusUI(statusMsg) {
+  const wsEl = document.getElementById("sidebar-ws-status");
+  const statDelta = document.getElementById("stat-total-delta");
+  const engDot = document.getElementById("sidebar-engine-dot");
+  const engLabel = document.getElementById("sidebar-engine-label");
+  const engWrap = document.getElementById("sidebar-engine-status");
+  if (!statusMsg) return;
+
+  const cond = statusMsg.status || "healthy";
+  const backend = statusMsg.realtime_backend || statusMsg.backend || "database";
+  const backendLabel = backend === "redis" ? "Redis Pub/Sub" : "DB Fallback";
+
+  if (wsEl) {
+    if (cond === "healthy") {
+      wsEl.textContent = `Live (${backendLabel})`;
+      wsEl.className = "text-emerald-400 font-semibold";
+    } else if (cond === "degraded") {
+      wsEl.textContent = `Degraded (${backendLabel})`;
+      wsEl.className = "text-amber-400 font-semibold";
+    } else {
+      wsEl.textContent = "Reconnecting…";
+      wsEl.className = "text-rose-400 font-semibold";
+    }
+  }
+  if (statDelta && (cond === "healthy" || cond === "degraded")) {
+    statDelta.textContent = cond === "healthy" ? `Live (${backendLabel})` : "Degraded (DB Fallback)";
+    statDelta.className = `text-[11px] mt-1 font-medium ${cond === "healthy" ? "text-emerald-400" : "text-amber-400"}`;
+  }
+  if (engDot && engLabel && engWrap) {
+    if (cond === "unavailable") {
+      engDot.className = "w-2 h-2 rounded-full bg-rose-400";
+      engWrap.className = "flex items-center gap-1.5 text-rose-400 font-medium";
+      engLabel.textContent = "Stream Offline";
+    } else if (cond === "degraded") {
+      engDot.className = "w-2 h-2 rounded-full bg-amber-400 animate-pulse";
+      engWrap.className = "flex items-center gap-1.5 text-amber-400 font-medium";
+      engLabel.textContent = "Degraded Mode";
+    } else {
+      engDot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+      engWrap.className = "flex items-center gap-1.5 text-emerald-400 font-medium";
+      engLabel.textContent = "Engine Active";
+    }
+  }
+}
+
+function reconnectWebSocketForSiteChange() {
+  if (wsReconnectTimer) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  if (liveWebSocket) {
+    try {
+      const prev = liveWebSocket;
+      liveWebSocket = null;
+      prev.close();
+    } catch (_) {}
+  }
+  wsReconnectAttempt = 0;
+  initWebSocket();
+}
+
+async function fetchSystemHealth() {
+  try {
+    const res = await apiFetch("/api/v1/observability/summary");
+    if (!res.ok) return;
+    const d = await res.json();
+    const comps = d.components || {};
+    const dbInfo = comps.database || {};
+    const rInfo = comps.redis || {};
+    const rtInfo = comps.realtime || {};
+    const whInfo = comps.webhooks || {};
+    const mlInfo = comps.ml_engine || {};
+    const httpInfo = d.http || {};
+    const detInfo = d.detection || {};
+    const repInfo = d.replay_cache || {};
+
+    const overallBadge = document.getElementById("health-overall-badge");
+    const cond = d.condition || "healthy";
+    if (overallBadge) {
+      if (cond === "healthy") {
+        overallBadge.textContent = "Healthy";
+        overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
+      } else if (cond === "degraded") {
+        overallBadge.textContent = "Degraded (Fallback)";
+        overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30";
+      } else {
+        overallBadge.textContent = "Unavailable";
+        overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30";
+      }
+    }
+
+    const wCount = Number(d.workers_active ?? 1);
+    const workersTitle = document.getElementById("health-workers-title");
+    if (workersTitle) workersTitle.textContent = `${wCount} Active Worker${wCount === 1 ? "" : "s"}`;
+    const apiStatus = document.getElementById("health-api-status");
+    if (apiStatus) {
+      apiStatus.innerHTML = `<span class="w-2 h-2 rounded-full ${cond === "unavailable" ? "bg-rose-400" : "bg-emerald-400"}"></span>${cond === "unavailable" ? "Unavailable" : "Healthy (FastAPI)"}`;
+      apiStatus.className = `text-[11px] font-mono flex items-center gap-1.5 ${cond === "unavailable" ? "text-rose-400" : "text-emerald-400"}`;
+    }
+
+    const dbTitle = document.getElementById("health-db-status");
+    const dbMeta = document.getElementById("health-db-meta");
+    if (dbTitle) dbTitle.textContent = dbInfo.backend || "SQLite";
+    if (dbMeta) {
+      const dbOk = dbInfo.status === "healthy";
+      dbMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${dbOk ? "bg-emerald-400" : "bg-rose-400"}"></span>${dbOk ? `Connected · ${dbInfo.latency_ms ?? 0}ms · ${dbInfo.schema_version || "-"}` : "Unavailable"}`;
+      dbMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${dbOk ? "text-emerald-400" : "text-rose-400"}`;
+    }
+
+    const rTitle = document.getElementById("health-redis-status");
+    const rMeta = document.getElementById("health-redis-meta");
+    if (rTitle) {
+      if (!rInfo.configured) {
+        rTitle.textContent = "DB Shared Mode";
+      } else {
+        rTitle.textContent = rInfo.status === "healthy" ? "Redis Pub/Sub" : "Fallback Active";
+      }
+    }
+    if (rMeta) {
+      if (!rInfo.configured) {
+        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span>Not Configured (DB Sync)`;
+        rMeta.className = "text-[11px] font-mono text-slate-400 flex items-center gap-1.5";
+      } else if (rInfo.status === "healthy") {
+        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy · ${rInfo.latency_ms ?? 0}ms · ${rtInfo.pubsub_status || "connected"}`;
+        rMeta.className = "text-[11px] font-mono text-emerald-400 flex items-center gap-1.5";
+      } else {
+        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span>Unavailable · DB Fallback`;
+        rMeta.className = "text-[11px] font-mono text-amber-400 flex items-center gap-1.5";
+      }
+    }
+
+    const mlTitle = document.getElementById("health-ml-status");
+    const mlMeta = document.getElementById("health-ml-meta");
+    if (mlTitle) mlTitle.textContent = `${mlInfo.model_name || "ExtraTrees"} ${mlInfo.model_version || ""}`.trim();
+    if (mlMeta) {
+      const mlOk = Boolean(mlInfo.model_trained);
+      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Loaded & Calibrated" : (mlInfo.init_status || "Fallback")}`;
+      mlMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${mlOk ? "text-emerald-400" : "text-amber-400"}`;
+    }
+
+    const widEl = document.getElementById("health-worker-id-label");
+    if (widEl) widEl.textContent = `Worker: ${d.worker_id || "—"}`;
+
+    const latEl = document.getElementById("health-metric-latency");
+    if (latEl) latEl.textContent = `${httpInfo.p50_latency_ms ?? 0}ms / ${httpInfo.p95_latency_ms ?? 0}ms / ${httpInfo.avg_latency_ms ?? 0}ms`;
+
+    const errEl = document.getElementById("health-metric-error-rate");
+    if (errEl) {
+      const rate = Number(httpInfo.error_rate_pct ?? 0);
+      errEl.textContent = `${httpInfo.requests_total ?? 0} req · ${httpInfo.errors_total ?? 0} err (${rate.toFixed(2)}%)`;
+      errEl.className = `font-semibold ${rate > 5 ? "text-amber-400" : "text-emerald-400"}`;
+    }
+
+    const detEl = document.getElementById("health-metric-detection");
+    if (detEl) detEl.textContent = `${detInfo.avg_latency_ms ?? 0}ms avg · ${detInfo.total_classified ?? 0} verdicts`;
+
+    const repEl = document.getElementById("health-metric-replay");
+    if (repEl) repEl.textContent = `${repInfo.count ?? 0}/${repInfo.capacity ?? 25} (${repInfo.backend || "database"})`;
+
+    const wsMetEl = document.getElementById("health-metric-ws");
+    if (wsMetEl) wsMetEl.textContent = `${rtInfo.cluster_connections ?? 0} active · ${rtInfo.events_published ?? 0} pub · ${rtInfo.events_deduped ?? 0} dedup`;
+
+    const whMetEl = document.getElementById("health-metric-webhooks");
+    if (whMetEl) {
+      const q = whInfo.queue || {};
+      whMetEl.textContent = `${q.pending ?? 0} / ${q.retrying ?? 0} / ${q.delivered ?? 0} / ${q.failed ?? 0} (retries: ${whInfo.retries_total ?? 0})`;
+    }
+  } catch (_) {}
+}
+
 function initWebSocket() {
   if (isLoggingOut) return;
+  if (wsReconnectTimer) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
   try {
     const proto = location.protocol === "https:" ? "wss://" : "ws://";
     const siteParam = encodeURIComponent(selectedSite || "ALL");
-    const ws = new WebSocket(`${proto}${location.host}/ws/sessions?site_id=${siteParam}`);
+    const sinceParam = (wsReconnectAttempt > 0 && lastWsEventTs > 0) ? `&since_ts=${encodeURIComponent(String(lastWsEventTs))}` : "";
+    const ws = new WebSocket(`${proto}${location.host}/ws/sessions?site_id=${siteParam}${sinceParam}`);
     liveWebSocket = ws;
+
+    ws.onopen = function () {
+      wsReconnectAttempt = 0;
+    };
 
     ws.onmessage = function (event) {
       try {
         const msg = JSON.parse(event.data);
-        if (!msg || !msg.session_id) return;
+        if (!msg) return;
+        if (msg.type === "ws_status") {
+          updateWsStatusUI(msg);
+          return;
+        }
+        if (msg.type === "pong") {
+          return;
+        }
+        if (!msg.session_id) return;
+
+        if (msg.event_id) {
+          if (seenWsEventIds.has(msg.event_id)) return;
+          seenWsEventIds.add(msg.event_id);
+          if (seenWsEventIds.size > 500) {
+            const firstKey = seenWsEventIds.values().next().value;
+            seenWsEventIds.delete(firstKey);
+          }
+        }
+        if (typeof msg.timestamp === "number" && msg.timestamp > lastWsEventTs) {
+          lastWsEventTs = msg.timestamp;
+        }
 
         // Prepend or update live session in allSessions without full-page refresh
         const idx = allSessions.findIndex((s) => s.session_id === msg.session_id);
@@ -2116,7 +2329,10 @@ function initWebSocket() {
     ws.onclose = function () {
       if (liveWebSocket === ws) liveWebSocket = null;
       if (!isLoggingOut) {
-        setTimeout(initWebSocket, 5000);
+        updateWsStatusUI({ status: "unavailable", realtime_backend: "reconnecting" });
+        const delay = Math.min(15000, 1000 * Math.pow(2, wsReconnectAttempt));
+        wsReconnectAttempt += 1;
+        wsReconnectTimer = setTimeout(initWebSocket, delay);
       }
     };
   } catch (_) {}

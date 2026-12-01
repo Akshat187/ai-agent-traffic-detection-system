@@ -114,11 +114,15 @@
     <!-- Sidebar Footer Status -->
     <div class="p-4 border-t border-slate-800/80 space-y-2.5">
       <div class="flex items-center justify-between text-[11px]">
-        <span class="flex items-center gap-1.5 text-emerald-400 font-medium">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span>Engine Active</span>
+        <span id="sidebar-engine-status" class="flex items-center gap-1.5 text-emerald-400 font-medium">
+          <span id="sidebar-engine-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span id="sidebar-engine-label">Engine Active</span>
         </span>
         <span class="font-mono text-[10px] text-slate-500">v1.2.0</span>
+      </div>
+      <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+        <span>Realtime Stream</span>
+        <span id="sidebar-ws-status" class="text-slate-300">Connecting…</span>
       </div>
       <div class="flex items-center justify-between text-[11px] bg-[#111a2b] border border-slate-800 rounded-lg px-2.5 py-1.5">
         <span class="text-slate-300 font-mono truncate max-w-[110px]" title="Signed in administrator">{{ admin_username | default('admin') }}</span>
@@ -984,52 +988,72 @@
       <!-- TAB 6: SYSTEM HEALTH (ADMIN) -->
       <!-- =============================================================== -->
       <section id="tab-health" class="tab-content space-y-6 hidden">
-        <div>
-          <h1 class="text-lg font-bold text-white">System Health</h1>
-          <p class="text-xs text-slate-400 mt-0.5">Live service telemetry, latency metrics, and database status.</p>
+        <div class="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 class="text-lg font-bold text-white">System Health &amp; Distributed Observability</h1>
+            <p class="text-xs text-slate-400 mt-0.5">Live cluster service telemetry, Redis/DB condition, multi-worker availability, and queue status.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="health-overall-badge" class="px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Checking…</span>
+            <button type="button" onclick="fetchSystemHealth()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-xs text-slate-200 font-medium transition">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-slate-400"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div class="soc-card p-5 space-y-2">
-            <div class="text-xs text-slate-400">API Gateway</div>
-            <div class="text-base font-bold text-white">Online (FastAPI)</div>
-            <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy</div>
+            <div class="text-xs text-slate-400">API Cluster</div>
+            <div class="text-base font-bold text-white" id="health-workers-title">1 Active Worker</div>
+            <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5" id="health-api-status"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy</div>
           </div>
           <div class="soc-card p-5 space-y-2">
             <div class="text-xs text-slate-400">Database</div>
-            <div class="text-base font-bold text-white" id="health-db-status">SQLite</div>
-            <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Connected</div>
+            <div class="text-base font-bold text-white" id="health-db-status">Checking…</div>
+            <div class="text-[11px] font-mono text-slate-400 flex items-center gap-1.5" id="health-db-meta"><span class="w-2 h-2 rounded-full bg-slate-400"></span>Probing…</div>
           </div>
           <div class="soc-card p-5 space-y-2">
-            <div class="text-xs text-slate-400">ML Engine</div>
-            <div class="text-base font-bold text-white">Random Forest v1.2</div>
-            <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Loaded</div>
+            <div class="text-xs text-slate-400">Redis &amp; Realtime Bus</div>
+            <div class="text-base font-bold text-white" id="health-redis-status">Checking…</div>
+            <div class="text-[11px] font-mono text-slate-400 flex items-center gap-1.5" id="health-redis-meta"><span class="w-2 h-2 rounded-full bg-slate-400"></span>Probing…</div>
           </div>
           <div class="soc-card p-5 space-y-2">
-            <div class="text-xs text-slate-400">Telemetry Collector</div>
-            <div class="text-base font-bold text-white">25ms Throttled</div>
-            <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Receiving data</div>
+            <div class="text-xs text-slate-400">ML Detection Engine</div>
+            <div class="text-base font-bold text-white" id="health-ml-status">Loading…</div>
+            <div class="text-[11px] font-mono text-slate-400 flex items-center gap-1.5" id="health-ml-meta"><span class="w-2 h-2 rounded-full bg-slate-400"></span>Probing…</div>
           </div>
         </div>
 
         <div class="soc-card p-6 space-y-3">
-          <h2 class="text-sm font-semibold text-white">Operational Metrics</h2>
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <h2 class="text-sm font-semibold text-white">Aggregated Operational Metrics</h2>
+            <span class="text-[11px] font-mono text-slate-400" id="health-worker-id-label">Worker: —</span>
+          </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
             <div class="flex justify-between py-2 border-b border-slate-700/50">
-              <span class="text-slate-400">API Latency (p50 / p95):</span>
-              <span class="text-slate-200 font-semibold">14ms / 38ms</span>
+              <span class="text-slate-400">API Latency (p50 / p95 / avg):</span>
+              <span class="text-slate-200 font-semibold" id="health-metric-latency">—</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700/50">
+              <span class="text-slate-400">HTTP Requests / Errors:</span>
+              <span class="text-slate-200 font-semibold" id="health-metric-error-rate">—</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700/50">
+              <span class="text-slate-400">Detection Pipeline Latency:</span>
+              <span class="text-slate-200 font-semibold" id="health-metric-detection">—</span>
             </div>
             <div class="flex justify-between py-2 border-b border-slate-700/50">
               <span class="text-slate-400">Replay Cache Utilization:</span>
-              <span class="text-slate-200 font-semibold">50 Trajectories</span>
+              <span class="text-slate-200 font-semibold" id="health-metric-replay">—</span>
             </div>
             <div class="flex justify-between py-2 border-b border-slate-700/50">
-              <span class="text-slate-400">Error Rate:</span>
-              <span class="text-emerald-400 font-semibold">0.00%</span>
+              <span class="text-slate-400">WebSocket Clients / Events:</span>
+              <span class="text-slate-200 font-semibold" id="health-metric-ws">—</span>
             </div>
             <div class="flex justify-between py-2 border-b border-slate-700/50">
-              <span class="text-slate-400">Model Loading Status:</span>
-              <span class="text-emerald-400 font-semibold">Ready (In-Memory)</span>
+              <span class="text-slate-400">Webhook Queue (P/R/D/F):</span>
+              <span class="text-slate-200 font-semibold" id="health-metric-webhooks">—</span>
             </div>
           </div>
         </div>
@@ -1748,6 +1772,6 @@
   </script>
 
   <!-- Dashboard JavaScript -->
-  <script src="/static/dashboard.js?v=20261201e"></script>
+  <script src="/static/dashboard.js?v=20261202a"></script>
 </body>
 </html>

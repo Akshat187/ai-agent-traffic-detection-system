@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session, selectinload
 
 import packages.database.db as db_module
 from apps.api.config import settings
+from apps.api.observability import metrics_registry
 from apps.api.security import deliver_safe_webhook, redact_url_for_log
 from packages.database.models import SiteRecord, WebhookDelivery, WebhookDeliveryAttempt
 from packages.database.schemas import WebhookAttemptSummary, WebhookDeliverySummary
@@ -149,9 +150,9 @@ def enqueue_webhook_delivery(
     ts = now or _utcnow()
     redacted = redact_url_for_log(webhook_url)
     body_payload = {
+        **dict(payload),
         "event_id": resolved_event_id,
         "event_type": event_type,
-        **dict(payload),
     }
     row = WebhookDelivery(
         event_id=resolved_event_id,
@@ -347,6 +348,12 @@ def _execute_claimed_delivery(
                 row.next_attempt_at = finish_now + timedelta(seconds=delay_sec)
 
         db2.commit()
+        metrics_registry.record_webhook_delivery(
+            row.status,
+            duration_ms=duration_ms,
+            retried=(attempt_number > 1),
+        )
+        metrics_registry.flush_if_due(min_interval=0.1)
         refreshed = (
             db2.query(WebhookDelivery)
             .options(selectinload(WebhookDelivery.attempts))

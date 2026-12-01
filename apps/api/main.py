@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import Depends, FastAPI, Request, __version__ as fastapi_version
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
 
@@ -28,11 +28,16 @@ from apps.api.auth import (
     mask_site_api_key,
     password_login_configured,
     record_audit_log,
+    require_admin,
     require_admin_page,
 )
 from apps.api.config import settings
 from apps.api.distributed import current_shared_backend_name
-from apps.api.observability import configure_structured_logging, metrics_registry
+from apps.api.observability import (
+    configure_structured_logging,
+    metrics_registry,
+    prune_old_realtime_events,
+)
 from apps.api.routes import sessions, stats, experiments, adversarial, seed, sites, ws, model, webhooks
 from apps.api.routes.auth import auth_router, audit_router
 from apps.api.routes.sessions import _origin_matches_allowed_origins
@@ -183,6 +188,30 @@ def _ensure_default_sites(db):
     db.commit()
 
 
+async def _run_observability_loop(stop_event: asyncio.Event) -> None:
+    """Flushes shared worker metrics, refreshes heartbeats, and prunes stale realtime events."""
+    last_hb = 0.0
+    last_prune = 0.0
+    while not stop_event.is_set():
+        now_m = time.monotonic()
+        try:
+            await asyncio.to_thread(metrics_registry.flush)
+            if (now_m - last_hb) >= 5.0:
+                ws_cnt = ws.ws_manager.connection_count()
+                await asyncio.to_thread(metrics_registry.heartbeat_worker, ws_connections=ws_cnt)
+                last_hb = now_m
+            if (now_m - last_prune) >= 60.0:
+                await asyncio.to_thread(prune_old_realtime_events, max_age_hours=24)
+                last_prune = now_m
+        except Exception:
+            pass
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=1.0)
+            break
+        except asyncio.TimeoutError:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -213,18 +242,28 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
+    await asyncio.to_thread(metrics_registry.heartbeat_worker, ws_connections=0)
+    await ws.ws_manager.start()
+
     webhook_stop_event = asyncio.Event()
     webhook_task = asyncio.create_task(run_webhook_dispatcher_loop(webhook_stop_event))
+    obs_task = asyncio.create_task(_run_observability_loop(webhook_stop_event))
     try:
         yield
     finally:
         webhook_stop_event.set()
+        for bg_task in (webhook_task, obs_task):
+            try:
+                await asyncio.wait_for(bg_task, timeout=2.5)
+            except asyncio.TimeoutError:
+                bg_task.cancel()
+            except Exception:
+                pass
         try:
-            await asyncio.wait_for(webhook_task, timeout=2.5)
-        except asyncio.TimeoutError:
-            webhook_task.cancel()
+            await ws.ws_manager.stop()
         except Exception:
             pass
+        await asyncio.to_thread(metrics_registry.mark_worker_stopped)
 
 
 http_logger = logging.getLogger("websense.http")
@@ -372,7 +411,7 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
     duration_ms = round((time.perf_counter() - start) * 1000, 1)
-    metrics_registry.record_http(method, response.status_code)
+    metrics_registry.record_http(method, response.status_code, duration_ms=duration_ms)
     http_logger.info(
         "%s %s -> %s duration_ms=%s",
         method,
@@ -478,23 +517,93 @@ def health_check():
 
 @app.get("/readyz", tags=["Health"])
 def readiness_check():
-    """Readiness probe reporting live DB, ML model, and replay cache state."""
+    """Readiness probe distinguishing Healthy, Degraded (Redis fallback), and Unavailable states."""
     from apps.api.dependencies import detection_engine
 
-    db_status = "disconnected"
-    db_backend = "Unknown"
-    webhook_counts = {"pending": 0, "retrying": 0, "delivering": 0, "delivered": 0, "failed": 0}
     db = db_module.SessionLocal()
     try:
-        db.execute(text("SELECT 1"))
-        db_status = "connected"
-        dialect = db.get_bind().dialect.name if db.get_bind() is not None else "unknown"
-        db_backend = "PostgreSQL" if "postgres" in dialect else ("SQLite" if "sqlite" in dialect else dialect.title())
-        webhook_counts = summarize_webhook_counts(db)
-        schema_version = db_module.get_schema_revision(db.get_bind())
-    except Exception:
-        db_status = "error"
-        schema_version = "unknown"
+        snap = metrics_registry.build_operational_snapshot(
+            db=db,
+            ws_status=ws.ws_manager.get_status_snapshot(),
+        )
+    finally:
+        db.close()
+
+    comps = snap["components"]
+    db_info = comps["database"]
+    redis_info = comps["redis"]
+    rt_info = comps["realtime"]
+    wh_info = comps["webhooks"]
+    db_healthy = db_info["status"] == "healthy"
+    ml_trained = bool(getattr(detection_engine.ml, "is_trained", False))
+    ml_name = (
+        detection_engine.ml.metrics.get("model_name")
+        if isinstance(getattr(detection_engine.ml, "metrics", None), dict)
+        else None
+    ) or getattr(detection_engine.ml, "model_type", "ExtraTrees")
+    replay_count = (
+        detection_engine.replay.get_cache_count()
+        if hasattr(detection_engine.replay, "get_cache_count")
+        else len(getattr(detection_engine.replay, "session_cache", []) or [])
+    )
+    replay_capacity = int(getattr(detection_engine.replay, "max_history_size", 25))
+
+    condition = snap["condition"]
+    if not db_healthy:
+        ready_status = "unavailable"
+        http_code = 503
+    elif condition == "degraded":
+        ready_status = "degraded"
+        http_code = 200
+    else:
+        ready_status = "ready"
+        http_code = 200
+
+    comps["ml_engine"] = {
+        "status": "healthy" if ml_trained else "degraded",
+        "model_trained": ml_trained,
+        "model_name": ml_name,
+        "model_version": settings.MODEL_VERSION,
+        "init_status": getattr(detection_engine, "ml_init_status", "unknown"),
+    }
+
+    payload = {
+        "status": ready_status,
+        "condition": condition,
+        "worker_id": snap["worker_id"],
+        "workers_active": snap["workers_active"],
+        "database": "connected" if db_healthy else "error",
+        "database_backend": db_info["backend"],
+        "database_latency_ms": db_info["latency_ms"],
+        "schema_version": db_info["schema_version"],
+        "rate_limit_backend": current_shared_backend_name(),
+        "replay_backend": getattr(detection_engine.replay, "backend_name", "memory"),
+        "redis": redis_info,
+        "realtime": rt_info,
+        "model_version": settings.MODEL_VERSION,
+        "model_name": ml_name,
+        "model_trained": ml_trained,
+        "ml_init_status": getattr(detection_engine, "ml_init_status", "unknown"),
+        "replay_cache_count": replay_count,
+        "replay_cache_capacity": replay_capacity,
+        "webhook_queue": wh_info["queue"],
+        "components": comps,
+        "collector_throttle_ms": 25,
+    }
+    return JSONResponse(status_code=http_code, content=payload)
+
+
+@app.get("/api/v1/observability/summary", tags=["Observability"])
+def observability_summary(admin: AdminPrincipal = Depends(require_admin)):
+    """Admin-authenticated cross-worker operational telemetry & health summary."""
+    from apps.api.dependencies import detection_engine
+
+    db = db_module.SessionLocal()
+    try:
+        snap = metrics_registry.build_operational_snapshot(
+            db=db,
+            ws_status=ws.ws_manager.get_status_snapshot(),
+        )
     finally:
         db.close()
 
@@ -512,19 +621,39 @@ def readiness_check():
     replay_capacity = int(getattr(detection_engine.replay, "max_history_size", 25))
 
     return {
-        "status": "ready" if db_status == "connected" else "degraded",
-        "database": db_status,
-        "database_backend": db_backend,
-        "schema_version": schema_version,
-        "rate_limit_backend": current_shared_backend_name(),
-        "replay_backend": getattr(detection_engine.replay, "backend_name", "memory"),
-        "model_version": settings.MODEL_VERSION,
-        "model_name": ml_name,
-        "model_trained": ml_trained,
-        "ml_init_status": getattr(detection_engine, "ml_init_status", "unknown"),
-        "replay_cache_count": replay_count,
-        "replay_cache_capacity": replay_capacity,
-        "webhook_queue": webhook_counts,
+        "condition": snap["condition"],
+        "worker_id": snap["worker_id"],
+        "workers_active": snap["workers_active"],
+        "workers": snap["workers"],
+        "components": {
+            **snap["components"],
+            "ml_engine": {
+                "status": "healthy" if ml_trained else "degraded",
+                "model_trained": ml_trained,
+                "model_name": ml_name,
+                "model_version": settings.MODEL_VERSION,
+                "init_status": getattr(detection_engine, "ml_init_status", "unknown"),
+            },
+        },
+        "http": {
+            "requests_total": snap["http"]["requests_total"],
+            "errors_total": snap["http"]["errors_total"],
+            "error_rate_pct": snap["http"]["error_rate_pct"],
+            "avg_latency_ms": snap["http"]["avg_latency_ms"],
+            "p50_latency_ms": snap["http"]["p50_latency_ms"],
+            "p95_latency_ms": snap["http"]["p95_latency_ms"],
+        },
+        "detection": {
+            "classifications": snap["detection"]["classifications"],
+            "total_classified": snap["detection"]["total_classified"],
+            "avg_latency_ms": snap["detection"]["avg_latency_ms"],
+            "layer_avg_ms": snap["detection"]["layer_avg_ms"],
+        },
+        "replay_cache": {
+            "backend": getattr(detection_engine.replay, "backend_name", "memory"),
+            "count": replay_count,
+            "capacity": replay_capacity,
+        },
         "collector_throttle_ms": 25,
     }
 

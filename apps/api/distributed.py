@@ -59,6 +59,13 @@ _TEST_REDIS_CLIENT: Optional[Any] = None
 _REDIS_RETRY_COOLDOWN_SEC = 15.0
 _RL_RECONCILE_NEEDED: bool = False
 _RECONCILE_LOCK = threading.Lock()
+_REDIS_ERROR_COUNT: int = 0
+_REDIS_LAST_ERROR: str = ""
+_REDIS_LAST_OK_TS: float = 0.0
+_REDIS_NEED_REPING: bool = False
+
+WORKER_ID = f"w_{os.getpid()}_{secrets.token_hex(4)}"
+WS_PUBSUB_CHANNEL = "st:ws:events"
 
 
 def _utcnow() -> datetime:
@@ -85,28 +92,44 @@ return 1
 
 def set_redis_client_for_tests(client: Optional[Any]) -> None:
     """Injects (or clears when None) a test Redis client for deterministic unit tests."""
-    global _TEST_REDIS_CLIENT, _REDIS_UNHEALTHY_UNTIL, _RL_RECONCILE_NEEDED
+    global _TEST_REDIS_CLIENT, _REDIS_UNHEALTHY_UNTIL, _RL_RECONCILE_NEEDED, _REDIS_NEED_REPING, _REDIS_LAST_ERROR
     with _REDIS_LOCK:
         _TEST_REDIS_CLIENT = client
         _REDIS_UNHEALTHY_UNTIL = 0.0
+        _REDIS_NEED_REPING = False
+        _REDIS_LAST_ERROR = ""
         if client is None:
             _RL_RECONCILE_NEEDED = False
 
 
 def mark_redis_failover_recovery_for_tests() -> None:
     """Resets unhealthy cooldown immediately (useful for failover recovery tests)."""
-    global _REDIS_UNHEALTHY_UNTIL
+    global _REDIS_UNHEALTHY_UNTIL, _REDIS_NEED_REPING
     with _REDIS_LOCK:
         _REDIS_UNHEALTHY_UNTIL = 0.0
+        _REDIS_NEED_REPING = False
+
+
+def is_redis_configured() -> bool:
+    """Returns True when either REDIS_URL is set or an in-test Redis double is attached."""
+    return bool(os.getenv("REDIS_URL", "").strip()) or (_TEST_REDIS_CLIENT is not None)
+
+
+def is_test_redis_override_active() -> bool:
+    """Returns True when unit/integration tests have injected an explicit Redis double."""
+    return _TEST_REDIS_CLIENT is not None
 
 
 def _mark_redis_unhealthy(reason: str) -> None:
-    global _REDIS_UNHEALTHY_UNTIL, _RL_RECONCILE_NEEDED
+    global _REDIS_UNHEALTHY_UNTIL, _RL_RECONCILE_NEEDED, _REDIS_ERROR_COUNT, _REDIS_LAST_ERROR, _REDIS_NEED_REPING
     now = time.monotonic()
     with _REDIS_LOCK:
         was_healthy = now >= _REDIS_UNHEALTHY_UNTIL
         _REDIS_UNHEALTHY_UNTIL = now + _REDIS_RETRY_COOLDOWN_SEC
         _RL_RECONCILE_NEEDED = True
+        _REDIS_ERROR_COUNT += 1
+        _REDIS_LAST_ERROR = reason
+        _REDIS_NEED_REPING = True
     if was_healthy:
         logger.warning("redis_backend_fallback reason=%s", reason)
 
@@ -116,7 +139,7 @@ def active_redis_client() -> Optional[Any]:
     Returns an active Redis client if injected for tests or ``REDIS_URL`` is
     configured and healthy; otherwise returns None cleanly.
     """
-    global _CACHED_REDIS_URL, _CACHED_REDIS_CLIENT, _REDIS_UNHEALTHY_UNTIL
+    global _CACHED_REDIS_URL, _CACHED_REDIS_CLIENT, _REDIS_UNHEALTHY_UNTIL, _REDIS_NEED_REPING, _REDIS_LAST_OK_TS
 
     with _REDIS_LOCK:
         if _TEST_REDIS_CLIENT is not None:
@@ -142,11 +165,22 @@ def active_redis_client() -> Optional[Any]:
                 client.ping()
                 _CACHED_REDIS_CLIENT = client
                 _CACHED_REDIS_URL = url
+                _REDIS_NEED_REPING = False
+                _REDIS_LAST_OK_TS = time.time()
             except Exception as exc:
                 _CACHED_REDIS_CLIENT = None
                 _CACHED_REDIS_URL = url
                 _REDIS_UNHEALTHY_UNTIL = time.monotonic() + _REDIS_RETRY_COOLDOWN_SEC
                 logger.warning("redis_connect_failed err=%s", type(exc).__name__)
+                return None
+        elif _REDIS_NEED_REPING:
+            try:
+                _CACHED_REDIS_CLIENT.ping()
+                _REDIS_NEED_REPING = False
+                _REDIS_LAST_OK_TS = time.time()
+            except Exception as exc:
+                _REDIS_UNHEALTHY_UNTIL = time.monotonic() + _REDIS_RETRY_COOLDOWN_SEC
+                logger.warning("redis_reping_failed err=%s", type(exc).__name__)
                 return None
 
         return _CACHED_REDIS_CLIENT
@@ -155,6 +189,84 @@ def active_redis_client() -> Optional[Any]:
 def current_shared_backend_name() -> str:
     """Returns 'redis' when Redis is active, else 'database'."""
     return "redis" if active_redis_client() is not None else "database"
+
+
+def probe_redis_health(*, force: bool = False) -> Dict[str, Any]:
+    """
+    Probes live Redis availability and latency without crashing callers.
+
+    Statuses returned:
+      - ``not_configured``: neither REDIS_URL nor test client is set
+      - ``healthy``: configured and responding to PING
+      - ``unavailable``: configured, but currently failing or inside reconnect cooldown
+    """
+    global _REDIS_UNHEALTHY_UNTIL, _REDIS_NEED_REPING, _REDIS_LAST_OK_TS
+
+    if not is_redis_configured():
+        return {
+            "configured": False,
+            "status": "not_configured",
+            "latency_ms": None,
+            "error_count": int(_REDIS_ERROR_COUNT),
+            "last_error": None,
+            "cooldown_remaining_sec": 0.0,
+        }
+
+    if force:
+        with _REDIS_LOCK:
+            _REDIS_UNHEALTHY_UNTIL = 0.0
+            _REDIS_NEED_REPING = False
+
+    now_mono = time.monotonic()
+    with _REDIS_LOCK:
+        cooldown_rem = max(0.0, _REDIS_UNHEALTHY_UNTIL - now_mono)
+
+    if cooldown_rem > 0 and _TEST_REDIS_CLIENT is None:
+        return {
+            "configured": True,
+            "status": "unavailable",
+            "latency_ms": None,
+            "error_count": int(_REDIS_ERROR_COUNT),
+            "last_error": _REDIS_LAST_ERROR or "reconnect_cooldown",
+            "cooldown_remaining_sec": round(cooldown_rem, 2),
+        }
+
+    client = active_redis_client()
+    if client is None:
+        return {
+            "configured": True,
+            "status": "unavailable",
+            "latency_ms": None,
+            "error_count": int(_REDIS_ERROR_COUNT),
+            "last_error": _REDIS_LAST_ERROR or "connect_failed",
+            "cooldown_remaining_sec": round(max(0.0, _REDIS_UNHEALTHY_UNTIL - time.monotonic()), 2),
+        }
+
+    t0 = time.perf_counter()
+    try:
+        client.ping()
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        with _REDIS_LOCK:
+            _REDIS_LAST_OK_TS = time.time()
+            _REDIS_NEED_REPING = False
+        return {
+            "configured": True,
+            "status": "healthy",
+            "latency_ms": latency_ms,
+            "error_count": int(_REDIS_ERROR_COUNT),
+            "last_error": None,
+            "cooldown_remaining_sec": 0.0,
+        }
+    except Exception as exc:
+        _mark_redis_unhealthy(f"probe:{type(exc).__name__}")
+        return {
+            "configured": True,
+            "status": "unavailable",
+            "latency_ms": None,
+            "error_count": int(_REDIS_ERROR_COUNT),
+            "last_error": _REDIS_LAST_ERROR or type(exc).__name__,
+            "cooldown_remaining_sec": round(max(0.0, _REDIS_UNHEALTHY_UNTIL - time.monotonic()), 2),
+        }
 
 
 def _reconcile_db_rate_limits_to_redis(client: Any, *, window_ms: float = 3600_000.0) -> int:

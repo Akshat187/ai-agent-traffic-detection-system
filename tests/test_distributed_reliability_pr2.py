@@ -45,13 +45,15 @@ from tests.conftest import TEST_ADMIN_HEADERS
 
 
 class _MiniFakeRedis:
-    """In-memory subset of Redis commands (SortedSet + Hash + String + Lua eval) for unit tests."""
+    """In-memory subset of Redis commands (SortedSet + Hash + List + String + PubSub + Lua eval) for unit tests."""
 
     def __init__(self, fail_commands: bool = False):
         self.fail_commands = fail_commands
         self.kv: dict[str, str] = {}
         self.zsets: dict[str, dict[str, float]] = {}
         self.hashes: dict[str, dict[str, str]] = {}
+        self.lists: dict[str, list[str]] = {}
+        self.channels: dict[str, list[list[dict]]] = {}
 
     def _check(self):
         if self.fail_commands:
@@ -79,16 +81,17 @@ class _MiniFakeRedis:
         self._check()
         deleted = 0
         for k in keys:
-            deleted += int(k in self.kv or k in self.zsets or k in self.hashes)
+            deleted += int(k in self.kv or k in self.zsets or k in self.hashes or k in self.lists)
             self.kv.pop(k, None)
             self.zsets.pop(k, None)
             self.hashes.pop(k, None)
+            self.lists.pop(k, None)
         return deleted
 
     def scan_iter(self, match: str = "*"):
         self._check()
         prefix = match.rstrip("*")
-        all_keys = set(self.kv) | set(self.zsets) | set(self.hashes)
+        all_keys = set(self.kv) | set(self.zsets) | set(self.hashes) | set(self.lists)
         return [k for k in all_keys if k.startswith(prefix)]
 
     def zremrangebyscore(self, key: str, min_s: str | float, max_s: str | float):
@@ -144,10 +147,31 @@ class _MiniFakeRedis:
         self._check()
         return True
 
-    def hset(self, key: str, field: str, value: str):
+    def hset(self, key: str, field: str | None = None, value: str | None = None, mapping: dict | None = None):
         self._check()
-        self.hashes.setdefault(key, {})[str(field)] = str(value)
-        return 1
+        h = self.hashes.setdefault(key, {})
+        added = 0
+        if mapping:
+            for fk, fv in mapping.items():
+                if str(fk) not in h:
+                    added += 1
+                h[str(fk)] = str(fv)
+        if field is not None:
+            if str(field) not in h:
+                added += 1
+            h[str(field)] = str(value)
+        return added
+
+    def hgetall(self, key: str):
+        self._check()
+        return dict(self.hashes.get(key, {}))
+
+    def hincrbyfloat(self, key: str, field: str, amount: float = 1.0):
+        self._check()
+        h = self.hashes.setdefault(key, {})
+        cur = float(h.get(str(field), 0.0)) + float(amount)
+        h[str(field)] = str(cur)
+        return cur
 
     def hmget(self, key: str, fields: list[str]):
         self._check()
@@ -163,6 +187,68 @@ class _MiniFakeRedis:
                 del h[str(f)]
                 cnt += 1
         return cnt
+
+    def lpush(self, key: str, *values: str):
+        self._check()
+        lst = self.lists.setdefault(key, [])
+        for v in values:
+            lst.insert(0, str(v))
+        return len(lst)
+
+    def ltrim(self, key: str, start: int, end: int):
+        self._check()
+        lst = self.lists.get(key, [])
+        if end < 0:
+            end = len(lst) + end
+        self.lists[key] = lst[max(0, start) : end + 1]
+        return True
+
+    def lrange(self, key: str, start: int, end: int):
+        self._check()
+        lst = self.lists.get(key, [])
+        if not lst:
+            return []
+        if end < 0:
+            end = len(lst) + end
+        return list(lst[max(0, start) : end + 1])
+
+    def publish(self, channel: str, message: str):
+        self._check()
+        subs = self.channels.get(channel, [])
+        for q in subs:
+            q.append({"type": "message", "channel": channel, "data": str(message)})
+        return len(subs)
+
+    def pubsub(self):
+        fake = self
+
+        class _PubSub:
+            def __init__(self):
+                self._queues: list[list[dict]] = []
+                self._channels: list[str] = []
+
+            def subscribe(self, *channels: str):
+                fake._check()
+                for ch in channels:
+                    q: list[dict] = []
+                    fake.channels.setdefault(ch, []).append(q)
+                    self._queues.append(q)
+                    self._channels.append(ch)
+
+            def get_message(self, ignore_subscribe_messages: bool = True, timeout: float = 0.0):
+                fake._check()
+                for q in self._queues:
+                    if q:
+                        return q.pop(0)
+                return None
+
+            def close(self):
+                for ch, q in zip(self._channels, self._queues):
+                    subs = fake.channels.get(ch, [])
+                    if q in subs:
+                        subs.remove(q)
+
+        return _PubSub()
 
     def eval(self, _script: str, _numkeys: int, key: str, cutoff: str, now_ms: str, limit: str, member: str, _ttl: str):
         self._check()

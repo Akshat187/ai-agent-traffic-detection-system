@@ -174,7 +174,7 @@ def _add_missing_columns_and_indexes() -> None:
                 ))
 
 
-EXPECTED_SCHEMA_REVISION = "0002_distributed_reliability"
+EXPECTED_SCHEMA_REVISION = "0003_realtime_and_observability"
 
 
 def get_schema_revision(bind=None) -> str:
