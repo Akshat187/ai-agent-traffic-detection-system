@@ -29,6 +29,31 @@ def test_frozen_test_set_exists_and_matches_manifest():
     assert status["file_count"] >= 300
 
 
+def test_frozen_manifest_handles_crlf_lf_consistently_and_detects_tampering(tmp_path):
+    """Manifest verification must agree across LF/CRLF checkouts and still catch 1-byte tampering."""
+    from packages.detection.dataset_splits import freeze_test_directory
+
+    frozen_dir = tmp_path / "frozen_sample" / "human"
+    frozen_dir.mkdir(parents=True)
+    trace_file = frozen_dir / "sample.json"
+    trace_file.write_bytes(b'{\n  "session_id": "s1"\n}\n')
+
+    manifest_path = freeze_test_directory(tmp_path / "frozen_sample")
+    assert verify_frozen_manifest(tmp_path / "frozen_sample")["verified"] is True
+
+    # Simulate Windows CRLF checkout of identical trace content
+    import os, stat
+    os.chmod(trace_file, stat.S_IWRITE)
+    trace_file.write_bytes(b'{\r\n  "session_id": "s1"\r\n}\r\n')
+    assert verify_frozen_manifest(tmp_path / "frozen_sample")["verified"] is True
+
+    # Modifying actual content must immediately fail verification
+    trace_file.write_bytes(b'{\n  "session_id": "s2"\n}\n')
+    with pytest.raises(FrozenTestViolationError):
+        verify_frozen_manifest(tmp_path / "frozen_sample")
+    os.chmod(manifest_path, stat.S_IWRITE)
+
+
 def test_dev_and_test_splits_have_zero_visitor_or_session_overlap():
     dev_traces = load_traces_from_dir(DEV_DIR)
     test_traces = load_traces_from_dir(TEST_DIR)

@@ -22,6 +22,7 @@ from apps.api.auth import (
     password_login_configured,
     record_audit_log,
     require_admin,
+    revoke_session_token,
     verify_admin_credentials,
 )
 from packages.database.db import get_db
@@ -132,9 +133,10 @@ def admin_login(
 
 @auth_router.post("/logout")
 def admin_logout(request: Request, db: Session = Depends(get_db)):
-    """Clears the admin session cookie and logs the logout event if authenticated."""
+    """Clears the admin session cookie, revokes the token nonce, and logs logout if authenticated."""
     principal = authenticate_connection(request)
     if principal:
+        revoke_session_token(request.cookies.get(ADMIN_COOKIE_NAME))
         record_audit_log(
             db,
             actor=principal.username,

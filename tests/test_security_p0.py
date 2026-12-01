@@ -127,6 +127,8 @@ def test_cookie_login_dashboard_and_logout_flow():
         assert "samesite=lax" in set_cookie_header
 
         # 3. Protected HTML and API endpoints work with cookie
+        valid_token = browser.cookies.get(ADMIN_COOKIE_NAME)
+        assert valid_token
         dash = browser.get("/dashboard", follow_redirects=False)
         assert dash.status_code == 200
         assert "Sign Out" in dash.text
@@ -138,19 +140,37 @@ def test_cookie_login_dashboard_and_logout_flow():
         sites = browser.get("/api/v1/sites")
         assert sites.status_code == 200
 
-        # 4. Tampered cookie must be rejected
+        # 4. Duplicate/conflicting cookie header must be rejected (anti-tossing guard)
+        dup_cookie_res = browser.get(
+            "/api/v1/auth/me",
+            headers={"Cookie": f"{ADMIN_COOKIE_NAME}=tampered.invalid_sig; {ADMIN_COOKIE_NAME}={valid_token}"},
+        )
+        assert dup_cookie_res.status_code == 401
+
+        # 5. Tampered single cookie must be rejected
+        browser.cookies.clear()
         browser.cookies.set(ADMIN_COOKIE_NAME, "tampered.invalid_sig")
         assert browser.get("/api/v1/auth/me").status_code == 401
 
-        # 5. Restore valid cookie, then logout -> invalidates session
+        # 6. Restore valid cookie, then logout -> invalidates browser session & revokes token nonce
+        browser.cookies.clear()
         ok_login2 = browser.post(
             "/api/v1/auth/login",
             json={"username": TEST_ADMIN_USERNAME, "password": TEST_ADMIN_PASSWORD},
         )
         assert ok_login2.status_code == 200
+        second_token = browser.cookies.get(ADMIN_COOKIE_NAME)
         out = browser.post("/api/v1/auth/logout")
         assert out.status_code == 200
         assert browser.get("/dashboard", follow_redirects=False).status_code == 302
+        assert browser.get("/api/v1/auth/me").status_code == 401
+        assert (
+            browser.get(
+                "/api/v1/auth/me",
+                headers={"Cookie": f"{ADMIN_COOKIE_NAME}={second_token}"},
+            ).status_code
+            == 401
+        )
 
 
 def test_pbkdf2_password_hash_authentication(monkeypatch):

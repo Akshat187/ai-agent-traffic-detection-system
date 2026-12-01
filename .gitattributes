@@ -1,0 +1,2 @@
+# Preserve canonical LF line endings across OSes for frozen and split JSON corpora
+data/**/*.json text eol=lf

@@ -68,12 +68,19 @@ def extract_subtype(trace: Dict[str, Any]) -> str:
     return "unknown"
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fp:
-        for chunk in iter(lambda: fp.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def sha256_file(path: Path, normalize_eol: bool = True) -> str:
+    """Computes SHA-256 hex digest with CRLF->LF normalization on text/JSON datasets for cross-OS consistency."""
+    raw = path.read_bytes()
+    if normalize_eol and path.suffix.lower() in (".json", ".txt", ".md"):
+        raw = raw.replace(b"\r\n", b"\n")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def canonical_file_size(path: Path) -> int:
+    raw = path.read_bytes()
+    if path.suffix.lower() in (".json", ".txt", ".md"):
+        return len(raw.replace(b"\r\n", b"\n"))
+    return len(raw)
 
 
 def is_inside_frozen_test(path: Path) -> bool:
@@ -159,16 +166,17 @@ def freeze_test_directory(test_dir: Path = TEST_DIR) -> Path:
         rel = f.relative_to(test_dir).as_posix()
         checksums[rel] = {
             "sha256": sha256_file(f),
-            "bytes": f.stat().st_size,
+            "bytes": canonical_file_size(f),
         }
 
     manifest = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
+        "hash_normalization": "lf",
         "frozen": True,
         "file_count": len(checksums),
         "files": checksums,
     }
-    with open(manifest_path, "w", encoding="utf-8") as fp:
+    with open(manifest_path, "w", encoding="utf-8", newline="\n") as fp:
         json.dump(manifest, fp, indent=2, sort_keys=True)
 
     # Mark frozen trace files and manifest read-only at OS level

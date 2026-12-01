@@ -99,6 +99,8 @@ class _FailureRateLimiter:
 
 
 _login_failure_limiter = _FailureRateLimiter(window_sec=300.0)
+_revoked_cookie_nonces: Dict[str, int] = {}
+_revoked_nonces_lock = threading.Lock()
 
 
 # ─── Site API Key Helpers ────────────────────────────────────────────────────
@@ -261,8 +263,36 @@ def create_session_token(username: str, ttl_seconds: Optional[int] = None) -> tu
     return f"{b64}.{sig}", exp
 
 
+def _is_nonce_revoked(nonce: Optional[str]) -> bool:
+    if not nonce:
+        return False
+    now = int(time.time())
+    with _revoked_nonces_lock:
+        expired = [k for k, exp_ts in _revoked_cookie_nonces.items() if exp_ts <= now]
+        for k in expired:
+            _revoked_cookie_nonces.pop(k, None)
+        return nonce in _revoked_cookie_nonces
+
+
+def revoke_session_token(token: Optional[str]) -> None:
+    """Revokes a valid admin session cookie token nonce immediately until expiration."""
+    payload = verify_session_token(token)
+    if not payload:
+        return
+    nonce = payload.get("nonce")
+    exp_ts = int(payload.get("exp", 0))
+    if not nonce:
+        return
+    now = int(time.time())
+    with _revoked_nonces_lock:
+        expired = [k for k, ts in _revoked_cookie_nonces.items() if ts <= now]
+        for k in expired:
+            _revoked_cookie_nonces.pop(k, None)
+        _revoked_cookie_nonces[str(nonce)] = exp_ts
+
+
 def verify_session_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
-    """Verifies cookie signature, expiration, and server auth readiness."""
+    """Verifies cookie signature, expiration, revocation state, and server auth readiness."""
     if not token or "." not in token:
         return None
     secret = _session_signing_secret()
@@ -281,9 +311,34 @@ def verify_session_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
             return None
         if not payload.get("sub"):
             return None
+        if _is_nonce_revoked(payload.get("nonce")):
+            return None
         return payload
     except Exception:
         return None
+
+
+def _extract_unique_session_cookie(conn: HTTPConnection) -> Optional[str]:
+    """
+    Reads ADMIN_COOKIE_NAME while rejecting ambiguous duplicate cookie headers
+    (protects against cookie-tossing / conflicting jar entries).
+    """
+    raw_headers = conn.headers.getlist("cookie") if hasattr(conn.headers, "getlist") else []
+    if raw_headers:
+        matched: list[str] = []
+        for hdr in raw_headers:
+            for part in hdr.split(";"):
+                segment = part.strip()
+                if not segment or "=" not in segment:
+                    continue
+                name, value = segment.split("=", 1)
+                if name.strip() == ADMIN_COOKIE_NAME:
+                    matched.append(value.strip().strip('"'))
+        if len(set(matched)) > 1:
+            return None
+        if matched:
+            return matched[0]
+    return conn.cookies.get(ADMIN_COOKIE_NAME)
 
 
 def is_cookie_secure(request: Request) -> bool:
@@ -330,7 +385,7 @@ def authenticate_connection(conn: HTTPConnection) -> Optional[AdminPrincipal]:
         return None
 
     # 2. Signed HttpOnly cookie (browser dashboard / WebSocket same-origin)
-    cookie_token = conn.cookies.get(ADMIN_COOKIE_NAME)
+    cookie_token = _extract_unique_session_cookie(conn)
     payload = verify_session_token(cookie_token)
     if payload:
         return AdminPrincipal(username=str(payload["sub"]), auth_method="cookie")
