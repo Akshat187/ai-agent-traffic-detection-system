@@ -1,0 +1,233 @@
+{
+  "session_id": "dev_agentic_ai_fast_agent_travel_068",
+  "visitor_id": "vis_dev_agentic_ai_068",
+  "task": "travel",
+  "start_time": 1724904080000,
+  "end_time": 1724904083069,
+  "duration_ms": 3069.0,
+  "ground_truth_label": "AGENTIC_AI",
+  "subtype": "fast_agent",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_fast_agent",
+  "browser_signals": {
+    "webdriver": true,
+    "screen_width": 1920,
+    "screen_height": 1080,
+    "viewport_width": 1280,
+    "viewport_height": 800,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 140,
+      "y": 180,
+      "t": 0,
+      "type": "move"
+    },
+    {
+      "x": 187,
+      "y": 202,
+      "t": 100,
+      "type": "move"
+    },
+    {
+      "x": 233,
+      "y": 223,
+      "t": 199,
+      "type": "move"
+    },
+    {
+      "x": 280,
+      "y": 245,
+      "t": 299,
+      "type": "move"
+    },
+    {
+      "x": 327,
+      "y": 267,
+      "t": 399,
+      "type": "move"
+    },
+    {
+      "x": 373,
+      "y": 288,
+      "t": 499,
+      "type": "move"
+    },
+    {
+      "x": 420,
+      "y": 310,
+      "t": 598,
+      "type": "move"
+    },
+    {
+      "x": 420,
+      "y": 310,
+      "t": 843,
+      "type": "move"
+    },
+    {
+      "x": 458,
+      "y": 338,
+      "t": 940,
+      "type": "move"
+    },
+    {
+      "x": 497,
+      "y": 367,
+      "t": 1038,
+      "type": "move"
+    },
+    {
+      "x": 535,
+      "y": 395,
+      "t": 1135,
+      "type": "move"
+    },
+    {
+      "x": 573,
+      "y": 423,
+      "t": 1232,
+      "type": "move"
+    },
+    {
+      "x": 612,
+      "y": 452,
+      "t": 1329,
+      "type": "move"
+    },
+    {
+      "x": 650,
+      "y": 480,
+      "t": 1427,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 1227,
+      "interval": 101,
+      "hold": 39,
+      "is_paste": false
+    },
+    {
+      "t": 1297,
+      "interval": 70,
+      "hold": 43,
+      "is_paste": false
+    },
+    {
+      "t": 1372,
+      "interval": 75,
+      "hold": 37,
+      "is_paste": false
+    },
+    {
+      "t": 1466,
+      "interval": 94,
+      "hold": 40,
+      "is_paste": false
+    },
+    {
+      "t": 1521,
+      "interval": 55,
+      "hold": 24,
+      "is_paste": false
+    },
+    {
+      "t": 1607,
+      "interval": 86,
+      "hold": 45,
+      "is_paste": false
+    },
+    {
+      "t": 1696,
+      "interval": 89,
+      "hold": 42,
+      "is_paste": false
+    },
+    {
+      "t": 1755,
+      "interval": 59,
+      "hold": 49,
+      "is_paste": false
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 613,
+      "scroll_y": 217,
+      "delta_y": 217
+    },
+    {
+      "t": 1722,
+      "scroll_y": 559,
+      "delta_y": 342
+    },
+    {
+      "t": 3203,
+      "scroll_y": 787,
+      "delta_y": 228
+    },
+    {
+      "t": 4093,
+      "scroll_y": 1125,
+      "delta_y": 338
+    },
+    {
+      "t": 5927,
+      "scroll_y": 1419,
+      "delta_y": 294
+    }
+  ],
+  "click_events": [
+    {
+      "x": 420,
+      "y": 310,
+      "t": 1086,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 650,
+      "y": 480,
+      "t": 1297,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 720,
+      "y": 540,
+      "t": 2621,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 403,
+      "details": {}
+    },
+    {
+      "action": "filter_applied",
+      "t": 1086,
+      "details": {}
+    },
+    {
+      "action": "item_selected",
+      "t": 1297,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 2621,
+      "details": {}
+    }
+  ]
+}

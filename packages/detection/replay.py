@@ -3,12 +3,31 @@ Layer 4: Historical Trajectory Replay Detection Engine.
 Identifies synthetic trajectory replay attacks using spatial similarity and Dynamic Time Warping.
 """
 
+import math
 from typing import List, Dict, Any, Tuple, Optional
 from packages.core.dtw import (
     normalize_and_resample_trajectory,
     compute_bounding_box_aspect,
     compute_resampled_similarity,
 )
+
+
+def _trajectory_linearity_and_endpoints(mouse_events: List[Dict[str, Any]]) -> Tuple[float, Tuple[float, float, float, float]]:
+    """Returns (straightness_ratio, (x0, y0, x1, y1)) for geometric linearity gating."""
+    if not mouse_events or len(mouse_events) < 2:
+        return 0.0, (0.0, 0.0, 0.0, 0.0)
+    path_len = 0.0
+    for i in range(1, len(mouse_events)):
+        dx = float(mouse_events[i].get("x", 0.0)) - float(mouse_events[i - 1].get("x", 0.0))
+        dy = float(mouse_events[i].get("y", 0.0)) - float(mouse_events[i - 1].get("y", 0.0))
+        path_len += math.hypot(dx, dy)
+    x0 = float(mouse_events[0].get("x", 0.0))
+    y0 = float(mouse_events[0].get("y", 0.0))
+    x1 = float(mouse_events[-1].get("x", 0.0))
+    y1 = float(mouse_events[-1].get("y", 0.0))
+    direct = math.hypot(x1 - x0, y1 - y0)
+    straightness = (direct / path_len) if path_len > 1e-6 else 1.0
+    return straightness, (x0, y0, x1, y1)
 
 
 class ReplayDetector:
@@ -29,12 +48,15 @@ class ReplayDetector:
         """Stores pre-normalized trajectory and geometry metadata in sliding window cache."""
         if mouse_events and len(mouse_events) >= 5:
             self.session_cache = [s for s in self.session_cache if s["session_id"] != session_id]
+            straightness, endpoints = _trajectory_linearity_and_endpoints(mouse_events)
             self.session_cache.append({
                 "session_id": session_id,
                 "mouse_events": mouse_events,
                 "resampled": normalize_and_resample_trajectory(mouse_events, num_points=40),
                 "aspect_ratio": compute_bounding_box_aspect(mouse_events),
                 "event_count": len(mouse_events),
+                "straightness": straightness,
+                "endpoints": endpoints,
             })
             if len(self.session_cache) > self.max_history_size:
                 self.session_cache.pop(0)
@@ -54,6 +76,7 @@ class ReplayDetector:
 
         curr_aspect = compute_bounding_box_aspect(current_mouse_events)
         curr_count = len(current_mouse_events)
+        curr_straight, curr_pts = _trajectory_linearity_and_endpoints(current_mouse_events)
         curr_resampled = normalize_and_resample_trajectory(current_mouse_events, num_points=40)
 
         max_sim = 0.0
@@ -72,6 +95,16 @@ class ReplayDetector:
             cached_count = item.get("event_count", 0)
             if cached_count > 0 and (min(curr_count, cached_count) / max(curr_count, cached_count)) < 0.40:
                 continue
+
+            # Near-linear sweeps collapse identically under [0, 1] normalization; require
+            # tight matching screen start/end geometry before calling distinct linear paths a replay.
+            cached_straight = float(item.get("straightness", 0.0))
+            if curr_straight > 0.94 and cached_straight > 0.94 and "endpoints" in item:
+                ex0, ey0, ex1, ey1 = item["endpoints"]
+                start_dist = math.hypot(curr_pts[0] - ex0, curr_pts[1] - ey0)
+                end_dist = math.hypot(curr_pts[2] - ex1, curr_pts[3] - ey1)
+                if (start_dist + end_dist) * 0.5 > 15.0:
+                    continue
 
             sim = compute_resampled_similarity(curr_resampled, item["resampled"])
             if sim > max_sim:

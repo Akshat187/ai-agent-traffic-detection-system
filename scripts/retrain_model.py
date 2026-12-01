@@ -49,7 +49,7 @@ def _load_artifact(path: Path) -> Any:
 
 
 def _load_feedback_samples(clf: BehavioralClassifier) -> List[Tuple[List[float], str, str]]:
-    """Loads latest analyst/user-verified session labels from session_feedback."""
+    """Loads latest analyst/user-verified session labels from session_feedback (excluding dev/test eval splits)."""
     init_db()
     db = SessionLocal()
     feedback_samples: List[Tuple[List[float], str, str]] = []
@@ -65,8 +65,10 @@ def _load_feedback_samples(clf: BehavioralClassifier) -> List[Tuple[List[float],
             if fb.session_id in seen_sessions or fb.analyst_label == "UNCERTAIN":
                 continue
             seen_sessions.add(fb.session_id)
-            # Exclude collector-tagged sessions that were split outside data/real/dev/ (e.g., held out in test)
-            if (fb.notes or "").startswith("certain_runner_label|") and real_dev_sids and fb.session_id not in real_dev_sids:
+            # Exclude collector-tagged runner sessions so dev/test real corpora stay leak-free
+            if (fb.notes or "").startswith("certain_runner_label|"):
+                continue
+            if fb.session_id in real_dev_sids:
                 continue
             sess = db.query(SessionRecord).filter(SessionRecord.session_id == fb.session_id).first()
             if sess and sess.features and sess.features.all_features_json:
@@ -163,14 +165,15 @@ def retrain_with_regression_gate(
     X_base_tr, y_base_tr, X_base_val, y_base_val = visitor_grouped_split(base_samples + ext_samples)
 
     fb_classes = {lbl for _, lbl, _ in fb_samples}
-    use_real_val_gate = len(fb_samples) >= 15 and len(fb_classes) >= 2
+    fb_groups = {grp for _, _, grp in fb_samples}
+    use_real_val_gate = len(fb_samples) >= 15 and len(fb_classes) >= 2 and len(fb_groups) >= 4
 
     if use_real_val_gate:
         X_fb_tr, y_fb_tr, X_fb_val, y_fb_val = visitor_grouped_split(fb_samples, val_ratio=0.30, seed=99)
     else:
         X_fb_tr = [v for v, _, _ in fb_samples]
         y_fb_tr = [l for _, l, _ in fb_samples]
-        X_fb_val, y_fb_val = X_fb_tr, y_fb_tr
+        X_fb_val, y_fb_val = [], []
 
     # Upweight real user feedback (8x) so real extension telemetry drives tree splits
     X_train = list(X_base_tr) + (X_fb_tr * REAL_FEEDBACK_WEIGHT)
@@ -180,34 +183,28 @@ def retrain_with_regression_gate(
     y_val = list(y_base_val) + (y_fb_val * 2 if y_fb_val else [])
 
     candidate = BehavioralClassifier()
-    metrics = candidate.train(X_train, y_train)
-    if X_val and y_val:
-        candidate.calibrate(X_val, y_val)
+    metrics = candidate.train(X_train, y_train, X_val=X_val, y_val=y_val)
 
-    # Regression gate: evaluate strictly on dev split (never frozen data/test/).
+    # Regression gate: evaluate strictly on untouched holdout (never training feedback or frozen data/test/).
     if model_path.exists():
         artifact = _load_artifact(model_path)
         current = artifact["classifier"] if isinstance(artifact, dict) else artifact
     else:
         current = None
 
-    if use_real_val_gate:
-        cand_f1, cand_ece = _evaluate_classifier_on_vectors(candidate, X_fb_val, y_fb_val)
-        base_f1, base_ece = _evaluate_classifier_on_vectors(current, X_fb_val, y_fb_val) if current else (0.0, 1.0)
-        gate_mode = "real_feedback_dev_holdout"
-    elif fb_samples:
+    if use_real_val_gate and X_fb_val:
         cand_real_f1, cand_real_ece = _evaluate_classifier_on_vectors(candidate, X_fb_val, y_fb_val)
         cand_dev_f1, cand_dev_ece = _evaluate_classifier_on_dev(candidate)
-        cand_f1 = 0.70 * cand_real_f1 + 0.30 * cand_dev_f1
-        cand_ece = 0.70 * cand_real_ece + 0.30 * cand_dev_ece
+        cand_f1 = 0.50 * cand_real_f1 + 0.50 * cand_dev_f1
+        cand_ece = 0.50 * cand_real_ece + 0.50 * cand_dev_ece
         if current:
             base_real_f1, base_real_ece = _evaluate_classifier_on_vectors(current, X_fb_val, y_fb_val)
             base_dev_f1, base_dev_ece = _evaluate_classifier_on_dev(current)
-            base_f1 = 0.70 * base_real_f1 + 0.30 * base_dev_f1
-            base_ece = 0.70 * base_real_ece + 0.30 * base_dev_ece
+            base_f1 = 0.50 * base_real_f1 + 0.50 * base_dev_f1
+            base_ece = 0.50 * base_real_ece + 0.50 * base_dev_ece
         else:
             base_f1, base_ece = 0.0, 1.0
-        gate_mode = "blended_real_plus_dev"
+        gate_mode = "real_feedback_plus_dev_holdout"
     else:
         cand_f1, cand_ece = _evaluate_classifier_on_dev(candidate)
         base_f1, base_ece = _evaluate_classifier_on_dev(current) if current else (0.0, 1.0)

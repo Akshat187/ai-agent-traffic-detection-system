@@ -345,7 +345,7 @@ class ExperimentRecord(Base):
 
     # Model info
     model_name = Column(String(64))
-    model_version = Column(String(64), default="v1.1.0")
+    model_version = Column(String(64), default=MODEL_VERSION)
 
     # Metrics — all computed from REAL evaluation, never hardcoded
     accuracy = Column(Float, default=0.0)

@@ -172,7 +172,46 @@ def main():
         sys.exit(1)
 
     print(f"\nPASS: Balance ratio {ratio:.2f} is within acceptable range.")
+    check_disk_split_balance(quiet=args.quiet)
     sys.exit(0)
+
+
+def check_disk_split_balance(quiet: bool = False) -> None:
+    """Prints class, task, data_source, and subtype balance for disk splits."""
+    from collections import Counter
+    from packages.detection.dataset_splits import (
+        DEV_DIR,
+        REAL_DEV_DIR,
+        REAL_TEST_DIR,
+        TEST_DIR,
+        extract_subtype,
+        load_traces_from_dir,
+        normalize_class_label,
+    )
+
+    if quiet:
+        return
+
+    print("\n" + "=" * 68)
+    print("  DISK SPLIT BALANCE (CLASS / TASK / SOURCE / SUBTYPE)")
+    print("=" * 68)
+    for name, split_dir in [("dev", DEV_DIR), ("test", TEST_DIR), ("real_dev", REAL_DEV_DIR), ("real_test", REAL_TEST_DIR)]:
+        traces = load_traces_from_dir(split_dir)
+        if not traces:
+            print(f"  [{name}] empty or missing")
+            continue
+        cls_c = Counter(normalize_class_label(t.get("ground_truth_label")) for t in traces)
+        task_c = Counter(t.get("task", "unknown") for t in traces)
+        src_c = Counter(
+            "synthetic" if t.get("is_synthetic") or str(t.get("data_source", "")).startswith(("benchmark_", "synthetic_")) else "real"
+            for t in traces
+        )
+        sub_c = Counter(extract_subtype(t) for t in traces)
+        missing_cls = [c for c in VALID_CLASSES if cls_c.get(c, 0) == 0]
+        print(f"  [{name}] N={len(traces)} | classes={dict(cls_c)} | tasks={dict(task_c)} | provenance={dict(src_c)}")
+        print(f"          subtypes ({len(sub_c)}): {dict(sorted(sub_c.items()))}")
+        if missing_cls:
+            print(f"          GAP WARNING: missing classes {missing_cls} in {name}")
 
 
 if __name__ == "__main__":

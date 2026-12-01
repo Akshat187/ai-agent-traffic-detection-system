@@ -1,0 +1,322 @@
+{
+  "session_id": "dev_traditional_automation_stealth_humanized_bot_forum_030",
+  "visitor_id": "vis_dev_traditional_automation_030",
+  "task": "forum",
+  "start_time": 1724901800000,
+  "end_time": 1724901813300,
+  "duration_ms": 13300.0,
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "stealth_humanized_bot",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_stealth_humanized_bot",
+  "browser_signals": {
+    "webdriver": false,
+    "screen_width": 1366,
+    "screen_height": 840,
+    "viewport_width": 1366,
+    "viewport_height": 840,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 4,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 299,
+      "y": 182,
+      "t": 265,
+      "type": "move"
+    },
+    {
+      "x": 401,
+      "y": 218,
+      "t": 338,
+      "type": "move"
+    },
+    {
+      "x": 435,
+      "y": 228,
+      "t": 393,
+      "type": "move"
+    },
+    {
+      "x": 473,
+      "y": 250,
+      "t": 459,
+      "type": "move"
+    },
+    {
+      "x": 510,
+      "y": 271,
+      "t": 534,
+      "type": "move"
+    },
+    {
+      "x": 545,
+      "y": 293,
+      "t": 616,
+      "type": "move"
+    },
+    {
+      "x": 580,
+      "y": 315,
+      "t": 701,
+      "type": "move"
+    },
+    {
+      "x": 618,
+      "y": 336,
+      "t": 786,
+      "type": "move"
+    },
+    {
+      "x": 656,
+      "y": 355,
+      "t": 868,
+      "type": "move"
+    },
+    {
+      "x": 693,
+      "y": 375,
+      "t": 943,
+      "type": "move"
+    },
+    {
+      "x": 727,
+      "y": 395,
+      "t": 1009,
+      "type": "move"
+    },
+    {
+      "x": 772,
+      "y": 415,
+      "t": 1064,
+      "type": "move"
+    },
+    {
+      "x": 824,
+      "y": 440,
+      "t": 1118,
+      "type": "move"
+    },
+    {
+      "x": 880,
+      "y": 459,
+      "t": 1576,
+      "type": "move"
+    },
+    {
+      "x": 771,
+      "y": 481,
+      "t": 1603,
+      "type": "move"
+    },
+    {
+      "x": 736,
+      "y": 485,
+      "t": 1623,
+      "type": "move"
+    },
+    {
+      "x": 709,
+      "y": 483,
+      "t": 1648,
+      "type": "move"
+    },
+    {
+      "x": 676,
+      "y": 486,
+      "t": 1678,
+      "type": "move"
+    },
+    {
+      "x": 648,
+      "y": 490,
+      "t": 1711,
+      "type": "move"
+    },
+    {
+      "x": 612,
+      "y": 491,
+      "t": 1748,
+      "type": "move"
+    },
+    {
+      "x": 588,
+      "y": 490,
+      "t": 1786,
+      "type": "move"
+    },
+    {
+      "x": 556,
+      "y": 498,
+      "t": 1826,
+      "type": "move"
+    },
+    {
+      "x": 531,
+      "y": 495,
+      "t": 1867,
+      "type": "move"
+    },
+    {
+      "x": 505,
+      "y": 495,
+      "t": 1907,
+      "type": "move"
+    },
+    {
+      "x": 477,
+      "y": 499,
+      "t": 1945,
+      "type": "move"
+    },
+    {
+      "x": 454,
+      "y": 500,
+      "t": 1982,
+      "type": "move"
+    },
+    {
+      "x": 429,
+      "y": 498,
+      "t": 2015,
+      "type": "move"
+    },
+    {
+      "x": 407,
+      "y": 503,
+      "t": 2045,
+      "type": "move"
+    },
+    {
+      "x": 378,
+      "y": 506,
+      "t": 2070,
+      "type": "move"
+    },
+    {
+      "x": 352,
+      "y": 512,
+      "t": 2090,
+      "type": "move"
+    },
+    {
+      "x": 303,
+      "y": 517,
+      "t": 2114,
+      "type": "move"
+    },
+    {
+      "x": 279,
+      "y": 522,
+      "t": 2117,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 1650,
+      "interval": 121,
+      "hold": 13,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 1762,
+      "interval": 112,
+      "hold": 11,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 1876,
+      "interval": 114,
+      "hold": 12,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 1941,
+      "interval": 65,
+      "hold": 3,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 2000,
+      "interval": 59,
+      "hold": 7,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 2057,
+      "interval": 57,
+      "hold": 5,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    },
+    {
+      "t": 2167,
+      "interval": 110,
+      "hold": 3,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": false
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 1596,
+      "scroll_y": 238,
+      "delta_y": 238
+    },
+    {
+      "t": 2315,
+      "scroll_y": 509,
+      "delta_y": 271
+    }
+  ],
+  "click_events": [
+    {
+      "x": 879,
+      "y": 460,
+      "t": 1449,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 278,
+      "y": 523,
+      "t": 2958,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "filter_applied",
+      "t": 4655,
+      "details": {}
+    },
+    {
+      "action": "quantity_updated",
+      "t": 8645,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 11970,
+      "details": {}
+    }
+  ]
+}

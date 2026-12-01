@@ -101,8 +101,9 @@ class RuleEngine:
             risk += self.config["perfect_straightness_penalty"]
             flags.append("ABNORMAL_LINEAR_MOUSE_PATH")
 
-        # 3. Uniform typing cadence or superhuman key hold speed
-        if key_count >= 4 and (key_cv < 0.18 or has_robotic_hold):
+        # 3. Uniform typing cadence (guarded for short key sequences) or robotic key hold speed
+        is_uniform_keys = (key_count >= 10 and key_cv < 0.18) or (key_count >= 4 and key_cv < 0.11)
+        if key_count >= 4 and (is_uniform_keys or has_robotic_hold):
             risk += self.config["uniform_keystrokes_penalty"]
             flags.append("SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE")
 

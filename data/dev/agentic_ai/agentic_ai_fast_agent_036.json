@@ -1,0 +1,245 @@
+{
+  "session_id": "dev_agentic_ai_fast_agent_forum_036",
+  "visitor_id": "vis_dev_agentic_ai_036",
+  "task": "forum",
+  "start_time": 1724902160000,
+  "end_time": 1724902163552,
+  "duration_ms": 3552.0,
+  "ground_truth_label": "AGENTIC_AI",
+  "subtype": "fast_agent",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_fast_agent",
+  "browser_signals": {
+    "webdriver": true,
+    "screen_width": 1920,
+    "screen_height": 1080,
+    "viewport_width": 1280,
+    "viewport_height": 800,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 140,
+      "y": 180,
+      "t": 0,
+      "type": "move"
+    },
+    {
+      "x": 187,
+      "y": 202,
+      "t": 103,
+      "type": "move"
+    },
+    {
+      "x": 233,
+      "y": 223,
+      "t": 205,
+      "type": "move"
+    },
+    {
+      "x": 280,
+      "y": 245,
+      "t": 308,
+      "type": "move"
+    },
+    {
+      "x": 327,
+      "y": 267,
+      "t": 410,
+      "type": "move"
+    },
+    {
+      "x": 373,
+      "y": 288,
+      "t": 513,
+      "type": "move"
+    },
+    {
+      "x": 420,
+      "y": 310,
+      "t": 615,
+      "type": "move"
+    },
+    {
+      "x": 420,
+      "y": 310,
+      "t": 976,
+      "type": "move"
+    },
+    {
+      "x": 443,
+      "y": 327,
+      "t": 1054,
+      "type": "move"
+    },
+    {
+      "x": 466,
+      "y": 344,
+      "t": 1131,
+      "type": "move"
+    },
+    {
+      "x": 489,
+      "y": 361,
+      "t": 1209,
+      "type": "move"
+    },
+    {
+      "x": 512,
+      "y": 378,
+      "t": 1287,
+      "type": "move"
+    },
+    {
+      "x": 535,
+      "y": 395,
+      "t": 1365,
+      "type": "move"
+    },
+    {
+      "x": 558,
+      "y": 412,
+      "t": 1442,
+      "type": "move"
+    },
+    {
+      "x": 581,
+      "y": 429,
+      "t": 1520,
+      "type": "move"
+    },
+    {
+      "x": 604,
+      "y": 446,
+      "t": 1598,
+      "type": "move"
+    },
+    {
+      "x": 627,
+      "y": 463,
+      "t": 1676,
+      "type": "move"
+    },
+    {
+      "x": 650,
+      "y": 480,
+      "t": 1753,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 1805,
+      "interval": 45,
+      "hold": 25,
+      "is_paste": false
+    },
+    {
+      "t": 1904,
+      "interval": 99,
+      "hold": 35,
+      "is_paste": false
+    },
+    {
+      "t": 1976,
+      "interval": 72,
+      "hold": 43,
+      "is_paste": false
+    },
+    {
+      "t": 2048,
+      "interval": 72,
+      "hold": 45,
+      "is_paste": false
+    },
+    {
+      "t": 2143,
+      "interval": 95,
+      "hold": 23,
+      "is_paste": false
+    },
+    {
+      "t": 2195,
+      "interval": 52,
+      "hold": 33,
+      "is_paste": false
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 710,
+      "scroll_y": 352,
+      "delta_y": 352
+    },
+    {
+      "t": 2526,
+      "scroll_y": 622,
+      "delta_y": 270
+    },
+    {
+      "t": 4165,
+      "scroll_y": 1014,
+      "delta_y": 392
+    },
+    {
+      "t": 6139,
+      "scroll_y": 1338,
+      "delta_y": 324
+    },
+    {
+      "t": 8056,
+      "scroll_y": 1572,
+      "delta_y": 234
+    }
+  ],
+  "click_events": [
+    {
+      "x": 420,
+      "y": 310,
+      "t": 1720,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 650,
+      "y": 480,
+      "t": 1965,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 720,
+      "y": 540,
+      "t": 3219,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 598,
+      "details": {}
+    },
+    {
+      "action": "filter_applied",
+      "t": 1720,
+      "details": {}
+    },
+    {
+      "action": "item_selected",
+      "t": 1965,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 3219,
+      "details": {}
+    }
+  ]
+}

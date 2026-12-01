@@ -1,0 +1,105 @@
+{
+  "session_id": "dev_agentic_ai_dom_agent_forum_117",
+  "visitor_id": "vis_dev_agentic_ai_117",
+  "task": "forum",
+  "start_time": 1724907020000,
+  "end_time": 1724907029898,
+  "duration_ms": 9898.0,
+  "ground_truth_label": "AGENTIC_AI",
+  "subtype": "dom_agent",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_dom_agent",
+  "browser_signals": {
+    "webdriver": false,
+    "screen_width": 1920,
+    "screen_height": 1080,
+    "viewport_width": 1280,
+    "viewport_height": 800,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [],
+  "keyboard_events": [],
+  "scroll_events": [
+    {
+      "t": 1979,
+      "scroll_y": 350,
+      "delta_y": 350
+    },
+    {
+      "t": 3885,
+      "scroll_y": 629,
+      "delta_y": 279
+    },
+    {
+      "t": 4701,
+      "scroll_y": 981,
+      "delta_y": 352
+    },
+    {
+      "t": 5863,
+      "scroll_y": 1371,
+      "delta_y": 390
+    },
+    {
+      "t": 7541,
+      "scroll_y": 1687,
+      "delta_y": 316
+    }
+  ],
+  "click_events": [
+    {
+      "x": 300,
+      "y": 250,
+      "t": 873,
+      "target_category": "input"
+    },
+    {
+      "x": 520,
+      "y": 380,
+      "t": 3282,
+      "target_category": "button"
+    },
+    {
+      "x": 750,
+      "y": 620,
+      "t": 6709,
+      "target_category": "button"
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 873,
+      "details": {
+        "target": "search_input"
+      }
+    },
+    {
+      "action": "item_selected",
+      "t": 3282,
+      "details": {
+        "target": "item_card"
+      }
+    },
+    {
+      "action": "quantity_updated",
+      "t": 6709,
+      "details": {
+        "target": "action_button"
+      }
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 9397,
+      "details": {
+        "target": "confirm_button"
+      }
+    }
+  ],
+  "active_duration_ms": 9898.0
+}

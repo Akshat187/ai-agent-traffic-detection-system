@@ -1,20 +1,14 @@
 """
-Benchmark Generator & Dataset Assembler for SentinelTrace.
+Synthetic Benchmark Generator & Dataset Assembler for SentinelTrace.
 
-Creates a persistent, versioned empirical benchmark dataset on disk in data/benchmarks/
-spanning diverse operational profiles (600 traces: 200 per class), including hard-negative
-human subtypes:
-- HUMAN (200 traces):
-    * organic_mouse (natural Bézier curves, Fitts's deceleration, physiological tremor)
-    * keyboard_focused (natural keystroke CV, reading dwell, assistive a11y navigation)
-    * fast_power_user (rapid mouse movement and quick clicks with natural micro-corrections)
-    * mobile_touch (touchscreen interaction without mousemove trajectories)
-    * copy_paste_filler (form-filling with paste events and organic mouse movement)
-    * slow_network_lag (long reading/network pauses without post-pause action bursts)
-- TRADITIONAL_AUTOMATION (200 traces):
-    * deterministic, randomized, evasive, headless_dom
-- AGENTIC_AI (200 traces):
-    * dom_agent, hybrid_agent, trajectory_agent
+Creates a persistent, versioned SYNTHETIC benchmark dataset on disk in data/dev/
+spanning diverse operational profiles (including hard-negative human, evasive
+automation, and diverse agentic subtypes).
+
+Provenance guarantee:
+  - Every generated session has is_synthetic=True and data_source="synthetic_*".
+  - Synthetic sessions are NEVER marked as empirical/real traces.
+  - Refuses to touch frozen data/test/.
 """
 
 import argparse
@@ -58,7 +52,7 @@ def _apply_hard_negative_profile(session: dict, subtype: str, rng: random.Random
 
 def generate_benchmark_dataset(output_dir: Path = DATA_DIR, total_per_class: int = 100, seed: int = 202609):
     assert_not_frozen_test(output_dir, action="overwrite")
-    print(f"Creating persistent dev benchmark dataset in: {output_dir}")
+    print(f"Creating persistent SYNTHETIC benchmark dataset in: {output_dir}")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     classes = {
@@ -66,23 +60,25 @@ def generate_benchmark_dataset(output_dir: Path = DATA_DIR, total_per_class: int
             "dir": output_dir / "human",
             "subtypes": [
                 "organic_mouse",
+                "browsing_human",
                 "keyboard_focused",
                 "prompt_typing",
                 "fast_power_user",
                 "mobile_touch",
                 "copy_paste_filler",
                 "slow_network_lag",
+                "straight_mouse_human",
             ],
             "count": total_per_class,
         },
         "TRADITIONAL_AUTOMATION": {
             "dir": output_dir / "traditional_automation",
-            "subtypes": ["deterministic", "randomized", "evasive", "headless_dom"],
+            "subtypes": ["deterministic", "randomized", "evasive", "headless_dom", "stealth_humanized_bot"],
             "count": total_per_class,
         },
         "AGENTIC_AI": {
             "dir": output_dir / "agentic_ai",
-            "subtypes": ["dom_agent", "hybrid_agent", "trajectory_agent"],
+            "subtypes": ["dom_agent", "hybrid_agent", "trajectory_agent", "fast_agent"],
             "count": total_per_class,
         },
     }
@@ -90,8 +86,10 @@ def generate_benchmark_dataset(output_dir: Path = DATA_DIR, total_per_class: int
     tasks = ["shopping", "travel", "forum"]
     rng = random.Random(seed)
     manifest = {
-        "dataset_name": "SentinelTrace Behavioral Ground Truth Dev Set",
-        "version": "1.3.0",
+        "dataset_name": "SentinelTrace Synthetic Behavioral Benchmark (Dev Split)",
+        "data_provenance": "synthetic_simulator",
+        "is_synthetic": True,
+        "version": "2.0.0",
         "total_traces": total_per_class * 3,
         "classes": {},
     }
@@ -130,9 +128,10 @@ def generate_benchmark_dataset(output_dir: Path = DATA_DIR, total_per_class: int
             if cls_name == "HUMAN":
                 session = _apply_hard_negative_profile(session, subtype, rng)
 
-            session["is_synthetic"] = False
+            session["is_synthetic"] = True
             session["subtype"] = subtype
-            session["data_source"] = f"benchmark_{subtype}"
+            session["data_source"] = f"synthetic_benchmark_{subtype}"
+            session["visitor_id"] = f"vis_dev_{cls_name.lower()}_{i+1:03d}"
             session["session_id"] = f"dev_{cls_name.lower()}_{subtype}_{task}_{i+1:03d}"
 
             if subtype == "dom_agent":

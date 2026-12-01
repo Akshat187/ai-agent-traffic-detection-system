@@ -1,0 +1,210 @@
+{
+  "splits": [
+    {
+      "split": "dev_synthetic",
+      "total": 360,
+      "ml_accuracy": 0.9778,
+      "engine_accuracy": 1.0,
+      "layer_disagreements": 193,
+      "ml_overrides": 8,
+      "override_outcomes": {
+        "HELPED": 8
+      },
+      "overrides": [
+        {
+          "session_id": "dev_human_mobile_touch_forum_024",
+          "subtype": "mobile_touch",
+          "ground_truth": "HUMAN",
+          "outcome": "HELPED",
+          "has_conflict": true,
+          "ml_overridden": true,
+          "ml_prediction": "AGENTIC_AI",
+          "ml_confidence": 88.37,
+          "rule_score": 0.0,
+          "rule_implied": "AGENTIC_AI",
+          "anomaly": false,
+          "replay": false,
+          "context_status": "valid",
+          "context_valid": true,
+          "final_prediction": "HUMAN",
+          "disagreeing_layers": [
+            "ML",
+            "Rule"
+          ],
+          "override_reason": "touch_human_safeguard",
+          "formatted": "ML prediction: AGENTIC_AI | ML confidence: 88.4% | Rule score: 0.0 | Anomaly: False | Replay: False | Context: Valid | Final prediction: HUMAN"
+        },
+        {
+          "session_id": "dev_human_mobile_touch_forum_033",
+          "subtype": "mobile_touch",
+          "ground_truth": "HUMAN",
+          "outcome": "HELPED",
+          "has_conflict": true,
+          "ml_overridden": true,
+          "ml_prediction": "AGENTIC_AI",
+          "ml_confidence": 100.0,
+          "rule_score": 0.0,
+          "rule_implied": "AGENTIC_AI",
+          "anomaly": false,
+          "replay": false,
+          "context_status": "valid",
+          "context_valid": true,
+          "final_prediction": "HUMAN",
+          "disagreeing_layers": [
+            "ML",
+            "Rule"
+          ],
+          "override_reason": "touch_human_safeguard",
+          "formatted": "ML prediction: AGENTIC_AI | ML confidence: 100.0% | Rule score: 0.0 | Anomaly: False | Replay: False | Context: Valid | Final prediction: HUMAN"
+        },
+        {
+          "session_id": "dev_human_mobile_touch_forum_042",
+          "subtype": "mobile_touch",
+          "ground_truth": "HUMAN",
+          "outcome": "HELPED",
+          "has_conflict": true,
+          "ml_overridden": true,
+          "ml_prediction": "AGENTIC_AI",
+          "ml_confidence": 81.59,
+          "rule_score": 0.0,
+          "rule_implied": "AGENTIC_AI",
+          "anomaly": false,
+          "replay": false,
+          "context_status": "valid",
+          "context_valid": true,
+          "final_prediction": "HUMAN",
+          "disagreeing_layers": [
+            "ML",
+            "Rule"
+          ],
+          "override_reason": "touch_human_safeguard",
+          "formatted": "ML prediction: AGENTIC_AI | ML confidence: 81.6% | Rule score: 0.0 | Anomaly: False | Replay: False | Context: Valid | Final prediction: HUMAN"
+        },
+        {
+          "session_id": "dev_human_mobile_touch_forum_051",
+          "subtype": "mobile_touch",
+          "ground_truth": "HUMAN",
+          "outcome": "HELPED",
+          "has_conflict": true,
+          "ml_overridden": true,
+          "ml_prediction": "AGENTIC_AI",
+          "ml_confidence": 67.7,
+          "rule_score": 0.0,
+          "rule_implied": "HUMAN",
+          "anomaly": false,
+          "replay": false,
+          "context_status": "valid",
+          "context_valid": true,
+          "final_prediction": "HUMAN",
+          "disagreeing_layers": [
+            "ML"
+          ],
+          "override_reason": "touch_human_safeguard",
+          "formatted": "ML prediction: AGENTIC_AI | ML confidence: 67.7% | Rule score: 0.0 | Anomaly: False | Replay: False | Context: Valid | Final prediction: HUMAN"
+        },
+        {
+          "session_id": "dev_human_mobile_touch_forum_069",
+          "subtype": "mobile_touch",
+          "ground_truth": "HUMAN",
+          "outcome": "HELPED",
+          "has_conflict": true,
+          "ml_overridden": true,
+          "ml_prediction": "AGENTIC_AI",
+          "ml_confidence": 91.9,
+          "rule_score": 0.0,
+          "rule_implied": "AGENTIC_AI",
+          "anomaly": false,
+          "replay": false,
+          "context_status": "valid",
+          "context_valid": true,
+          "final_prediction": "HUMAN",
+          "disagreeing_layers": [
+            "ML",
+            "Rule"
+          ],
+          "override_reason": "touch_human_safeguard",
+          "formatted": "ML prediction: AGENTIC_AI | ML confidence: 91.9% | Rule score: 0.0 | Anomaly: False | Replay: False | Context: Valid | Final prediction: HUMAN"
+        },
+        {
+          "session_id": "dev_human_mobile_touch_forum_087",
+          "subtype": "mobile_touch",
+          "ground_truth": "HUMAN",
+          "outcome": "HELPED",
+          "has_conflict": true,
+          "ml_overridden": true,
+          "ml_prediction": "AGENTIC_AI",
+          "ml_confidence": 66.06,
+          "rule_score": 0.0,
+          "rule_implied": "AGENTIC_AI",
+          "anomaly": false,
+          "replay": false,
+          "context_status": "valid",
+          "context_valid": true,
+          "final_prediction": "HUMAN",
+          "disagreeing_layers": [
+            "ML",
+            "Rule"
+          ],
+          "override_reason": "touch_human_safeguard",
+          "formatted": "ML prediction: AGENTIC_AI | ML confidence: 66.1% | Rule score: 0.0 | Anomaly: False | Replay: False | Context: Valid | Final prediction: HUMAN"
+        },
+        {
+          "session_id": "dev_human_mobile_touch_forum_096",
+          "subtype": "mobile_touch",
+          "ground_truth": "HUMAN",
+          "outcome": "HELPED",
+          "has_conflict": true,
+          "ml_overridden": true,
+          "ml_prediction": "AGENTIC_AI",
+          "ml_confidence": 69.7,
+          "rule_score": 0.0,
+          "rule_implied": "AGENTIC_AI",
+          "anomaly": false,
+          "replay": false,
+          "context_status": "valid",
+          "context_valid": true,
+          "final_prediction": "HUMAN",
+          "disagreeing_layers": [
+            "ML",
+            "Rule"
+          ],
+          "override_reason": "touch_human_safeguard",
+          "formatted": "ML prediction: AGENTIC_AI | ML confidence: 69.7% | Rule score: 0.0 | Anomaly: False | Replay: False | Context: Valid | Final prediction: HUMAN"
+        },
+        {
+          "session_id": "dev_human_mobile_touch_forum_114",
+          "subtype": "mobile_touch",
+          "ground_truth": "HUMAN",
+          "outcome": "HELPED",
+          "has_conflict": true,
+          "ml_overridden": true,
+          "ml_prediction": "AGENTIC_AI",
+          "ml_confidence": 98.06,
+          "rule_score": 0.0,
+          "rule_implied": "AGENTIC_AI",
+          "anomaly": false,
+          "replay": false,
+          "context_status": "valid",
+          "context_valid": true,
+          "final_prediction": "HUMAN",
+          "disagreeing_layers": [
+            "ML",
+            "Rule"
+          ],
+          "override_reason": "touch_human_safeguard",
+          "formatted": "ML prediction: AGENTIC_AI | ML confidence: 98.1% | Rule score: 0.0 | Anomaly: False | Replay: False | Context: Valid | Final prediction: HUMAN"
+        }
+      ]
+    },
+    {
+      "split": "real_dev_bots",
+      "total": 16,
+      "ml_accuracy": 0.9375,
+      "engine_accuracy": 0.9375,
+      "layer_disagreements": 7,
+      "ml_overrides": 0,
+      "override_outcomes": {},
+      "overrides": []
+    }
+  ]
+}

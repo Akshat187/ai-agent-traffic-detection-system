@@ -30,7 +30,11 @@ def extract_keyboard_features(keyboard_events: List[Dict[str, Any]]) -> Dict[str
             "key_latency_cv": 0.0,
             "key_mean_hold_time": 0.0,
             "key_hold_time_std": 0.0,
+            "key_hold_valid": 0.0,
+            "effective_key_hold_ms": 60.0,
+            "key_has_robotic_hold": 0.0,
             "key_paste_count": 0,
+            "key_paste_ratio": 0.0,
             "key_burst_count": 0,
             "key_uniformity_score": 0.0
         }
@@ -65,8 +69,16 @@ def extract_keyboard_features(keyboard_events: List[Dict[str, Any]]) -> Dict[str
     # Coefficient of variation (CV = std / mean). Bots often have near-0 CV (<0.05) or rigid intervals.
     latency_cv = (std_int / mean_int) if mean_int > 0 else 0.0
 
-    # Uniformity score (0 = high human variance, 1 = perfectly robotic uniform keystrokes)
-    uniformity = 1.0 / (1.0 + std_int) if intervals else 0.0
+    # Scale-free uniformity score in (0, 1]: 1.0 = perfectly uniform intervals, lower = human variance
+    uniformity = math.exp(-3.0 * latency_cv) if intervals else 0.0
+    paste_ratio = (pastes / len(keyboard_events)) if keyboard_events else 0.0
+    hold_valid = 1.0 if len(holds) >= 2 else 0.0
+    effective_hold = mean_hld if len(holds) >= 2 else 60.0
+    has_robotic_hold = (
+        1.0
+        if (len(holds) >= 3 and (mean_hld < 18.0 or (mean_hld < 25.0 and latency_cv < 0.10)))
+        else 0.0
+    )
 
     return {
         "key_event_count": len(keyboard_events),
@@ -75,7 +87,11 @@ def extract_keyboard_features(keyboard_events: List[Dict[str, Any]]) -> Dict[str
         "key_latency_cv": round(latency_cv, 4),
         "key_mean_hold_time": round(mean_hld, 2),
         "key_hold_time_std": round(std_hld, 2),
+        "key_hold_valid": hold_valid,
+        "effective_key_hold_ms": round(effective_hold, 2),
+        "key_has_robotic_hold": has_robotic_hold,
         "key_paste_count": pastes,
+        "key_paste_ratio": round(paste_ratio, 4),
         "key_burst_count": bursts,
         "key_uniformity_score": round(uniformity, 4)
     }
@@ -89,6 +105,7 @@ def extract_scroll_features(scroll_events: List[Dict[str, Any]]) -> Dict[str, fl
             "scroll_total_distance": 0.0,
             "scroll_velocity_mean": 0.0,
             "scroll_velocity_std": 0.0,
+            "scroll_velocity_cv": 0.0,
             "scroll_direction_changes": 0,
             "scroll_discrete_jump_ratio": 0.0,
             "scroll_burst_count": 0
@@ -128,6 +145,7 @@ def extract_scroll_features(scroll_events: List[Dict[str, Any]]) -> Dict[str, fl
     mean_v = sum(velocities) / len(velocities) if velocities else 0.0
     var_v = sum((x - mean_v) ** 2 for x in velocities) / len(velocities) if velocities else 0.0
     std_v = math.sqrt(var_v)
+    cv_v = (std_v / mean_v) if mean_v > 1e-5 else 0.0
     jump_ratio = (discrete_jumps / len(scroll_events)) if scroll_events else 0.0
 
     return {
@@ -135,6 +153,7 @@ def extract_scroll_features(scroll_events: List[Dict[str, Any]]) -> Dict[str, fl
         "scroll_total_distance": round(total_dist, 2),
         "scroll_velocity_mean": round(mean_v, 2),
         "scroll_velocity_std": round(std_v, 2),
+        "scroll_velocity_cv": round(cv_v, 4),
         "scroll_direction_changes": dir_changes,
         "scroll_discrete_jump_ratio": round(jump_ratio, 4),
         "scroll_burst_count": bursts
@@ -184,12 +203,28 @@ def extract_interaction_features(
     )
     interaction_density = (total_events / (duration_ms / 1000.0)) if duration_ms > 0 else 0.0
 
+    # Mouse-to-click hover/aiming gap (ms between last mousemove before a click and the click)
+    mouse_to_click_gaps = []
+    if mouse_events and click_events:
+        m_times = sorted(float(m.get("t", 0)) for m in mouse_events)
+        for clk in click_events:
+            ct = float(clk.get("t", 0))
+            prior_t = [mt for mt in m_times if mt <= ct]
+            if prior_t:
+                mouse_to_click_gaps.append(min(5000.0, max(0.0, ct - prior_t[-1])))
+    mouse_to_click_gap_mean = (
+        sum(mouse_to_click_gaps) / len(mouse_to_click_gaps)
+        if mouse_to_click_gaps
+        else 0.0
+    )
+
     return {
         "duration_ms": round(duration_ms, 2),
         "first_action_delay_ms": round(first_action_delay, 2),
         "click_count": len(click_events),
         "click_mean_interval": round(mean_click_inv, 2),
         "click_interval_std": round(std_click_inv, 2),
+        "mouse_to_click_gap_mean_ms": round(mouse_to_click_gap_mean, 2),
         "task_action_count": len(task_actions),
         "total_event_count": total_events,
         "interaction_density": round(interaction_density, 2)
@@ -289,8 +324,40 @@ def extract_agency_profile_features(
             sum((x - mean_ai) ** 2 for x in action_intervals) / len(action_intervals)
         )
         action_interval_variance = round(math.sqrt(var_ai), 2)
+        action_interval_cv = round(action_interval_variance / max(1.0, mean_ai), 4)
     else:
         action_interval_variance = 0.0
+        action_interval_cv = 0.0
+
+    # Pause duration distribution entropy across multi-scale temporal buckets
+    all_gaps = list(action_intervals)
+    if len(mouse_events) >= 2:
+        for i in range(1, len(mouse_events)):
+            g = float(mouse_events[i].get("t", 0)) - float(mouse_events[i - 1].get("t", 0))
+            if g >= 120.0:
+                all_gaps.append(g)
+    if len(all_gaps) >= 2:
+        bins = [0, 0, 0, 0, 0]
+        for g in all_gaps:
+            if g < 400.0:
+                bins[0] += 1
+            elif g < 800.0:
+                bins[1] += 1
+            elif g < 2000.0:
+                bins[2] += 1
+            elif g < 6500.0:
+                bins[3] += 1
+            else:
+                bins[4] += 1
+        tot_g = sum(bins)
+        p_ent = 0.0
+        for b in bins:
+            if b > 0:
+                pb = b / tot_g
+                p_ent -= pb * math.log2(pb)
+        pause_entropy = round(p_ent / math.log2(len(bins)), 4)
+    else:
+        pause_entropy = 0.0
 
     action_burstiness_score = (
         round(burst_actions / max(1, len(task_actions) - 1), 4)
@@ -409,7 +476,9 @@ def extract_agency_profile_features(
         "cursor_teleport_ratio": cursor_teleport_ratio,
         "nav_segment_count": nav_segments,
         "action_interval_variance": action_interval_variance,
+        "action_interval_cv": action_interval_cv,
         "action_interval_mean_ms": action_interval_mean_ms,
+        "pause_entropy": pause_entropy,
         "adaptation_score": adaptation_score,
         "interaction_diversity_score": interaction_diversity_score,
     }
@@ -486,7 +555,9 @@ def extract_all_features(session_data: Dict[str, Any]) -> Dict[str, Any]:
         if len(derived) >= 2:
             effective_actions = derived
 
-    kinematics = calculate_kinematics(mouse_evs)
+    vp_w = float(browser.get("viewport_width", browser.get("screen_width", 1280)) or 1280)
+    vp_h = float(browser.get("viewport_height", browser.get("screen_height", 720)) or 720)
+    kinematics = calculate_kinematics(mouse_evs, viewport_width=vp_w, viewport_height=vp_h)
     keyboard = extract_keyboard_features(kb_evs)
     scroll = extract_scroll_features(scroll_evs)
     interaction = extract_interaction_features(start_t, end_t, click_evs, effective_actions, mouse_evs, kb_evs)
@@ -516,6 +587,7 @@ def extract_all_features(session_data: Dict[str, Any]) -> Dict[str, Any]:
 
     prog_count = sum(1 for k in kb_evs if k.get("is_programmatic") is True)
     programmatic_input_ratio = round(prog_count / len(kb_evs), 4) if kb_evs else 0.0
+    scroll_to_click_ratio = round(len(scroll_evs) / max(1, len(click_evs)), 4) if (scroll_evs or click_evs) else 0.0
 
     features = {
         **kinematics,
@@ -523,6 +595,11 @@ def extract_all_features(session_data: Dict[str, Any]) -> Dict[str, Any]:
         **scroll,
         **interaction,
         **agency,
+        "scroll_to_click_ratio": scroll_to_click_ratio,
+        # Presence indicators so ML distinguishes "no typing" from "0ms programmatic typing"
+        "has_mouse_events": 1.0 if len(mouse_evs) >= 3 else 0.0,
+        "has_keyboard_events": 1.0 if len(kb_evs) >= 1 else 0.0,
+        "has_scroll_events": 1.0 if len(scroll_evs) >= 2 else 0.0,
         # Environmental & trust signals
         "webdriver_flag": 1.0 if webdriver else 0.0,
         "touch_support": 1.0 if touch else 0.0,

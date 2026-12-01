@@ -1,0 +1,251 @@
+{
+  "session_id": "dev_human_straight_mouse_human_forum_081",
+  "visitor_id": "vis_dev_human_081",
+  "task": "forum",
+  "start_time": 1724904860000,
+  "end_time": 1724904863619,
+  "duration_ms": 3619.0,
+  "ground_truth_label": "HUMAN",
+  "subtype": "straight_mouse_human",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_straight_mouse_human",
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "mouse",
+    "screen_width": 1366,
+    "screen_height": 720,
+    "viewport_width": 1280,
+    "viewport_height": 768,
+    "device_pixel_ratio": 2.0,
+    "touch_support": false,
+    "hardware_concurrency": 4,
+    "platform": "MacIntel",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 170,
+      "y": 392,
+      "t": 0,
+      "type": "move"
+    },
+    {
+      "x": 186,
+      "y": 396,
+      "t": 248,
+      "type": "move"
+    },
+    {
+      "x": 202,
+      "y": 400,
+      "t": 473,
+      "type": "move"
+    },
+    {
+      "x": 218,
+      "y": 404,
+      "t": 675,
+      "type": "move"
+    },
+    {
+      "x": 233,
+      "y": 408,
+      "t": 855,
+      "type": "move"
+    },
+    {
+      "x": 249,
+      "y": 412,
+      "t": 1013,
+      "type": "move"
+    },
+    {
+      "x": 265,
+      "y": 416,
+      "t": 1150,
+      "type": "move"
+    },
+    {
+      "x": 281,
+      "y": 420,
+      "t": 1268,
+      "type": "move"
+    },
+    {
+      "x": 297,
+      "y": 424,
+      "t": 1367,
+      "type": "move"
+    },
+    {
+      "x": 313,
+      "y": 428,
+      "t": 1447,
+      "type": "move"
+    },
+    {
+      "x": 329,
+      "y": 433,
+      "t": 1511,
+      "type": "move"
+    },
+    {
+      "x": 345,
+      "y": 437,
+      "t": 1560,
+      "type": "move"
+    },
+    {
+      "x": 361,
+      "y": 441,
+      "t": 1594,
+      "type": "move"
+    },
+    {
+      "x": 376,
+      "y": 445,
+      "t": 1615,
+      "type": "move"
+    },
+    {
+      "x": 392,
+      "y": 449,
+      "t": 1626,
+      "type": "move"
+    },
+    {
+      "x": 408,
+      "y": 453,
+      "t": 1628,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 2279,
+      "interval": 94.9,
+      "hold": 105,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2400,
+      "interval": 121.0,
+      "hold": 90,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2616,
+      "interval": 216.2,
+      "hold": 42,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2853,
+      "interval": 237.9,
+      "hold": 72,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3036,
+      "interval": 183.4,
+      "hold": 105,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3158,
+      "interval": 122.1,
+      "hold": 81,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3242,
+      "interval": 84.5,
+      "hold": 72,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3523,
+      "interval": 281.4,
+      "hold": 56,
+      "is_paste": false,
+      "is_trusted": true
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 361,
+      "scroll_y": 80,
+      "delta_y": 80
+    },
+    {
+      "t": 764,
+      "scroll_y": 413,
+      "delta_y": 333
+    },
+    {
+      "t": 1351,
+      "scroll_y": 663,
+      "delta_y": 250
+    },
+    {
+      "t": 1652,
+      "scroll_y": 819,
+      "delta_y": 156
+    },
+    {
+      "t": 1889,
+      "scroll_y": 755,
+      "delta_y": -64
+    },
+    {
+      "t": 2497,
+      "scroll_y": 880,
+      "delta_y": 125
+    },
+    {
+      "t": 2818,
+      "scroll_y": 1076,
+      "delta_y": 196
+    }
+  ],
+  "click_events": [
+    {
+      "x": 408,
+      "y": 453,
+      "t": 1784,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 723,
+      "details": {
+        "trusted": true
+      }
+    },
+    {
+      "action": "item_selected",
+      "t": 2352,
+      "details": {
+        "trusted": true
+      }
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 3257,
+      "details": {
+        "trusted": true
+      }
+    }
+  ]
+}

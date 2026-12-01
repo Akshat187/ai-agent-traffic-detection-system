@@ -1,0 +1,274 @@
+{
+  "session_id": "dev_human_prompt_typing_shopping_067",
+  "visitor_id": "vis_dev_human_067",
+  "task": "shopping",
+  "start_time": 1724904020000,
+  "end_time": 1724904027676,
+  "duration_ms": 7676.0,
+  "ground_truth_label": "HUMAN",
+  "subtype": "prompt_typing",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_prompt_typing",
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "mouse",
+    "screen_width": 1920,
+    "screen_height": 800,
+    "viewport_width": 1440,
+    "viewport_height": 720,
+    "device_pixel_ratio": 1.5,
+    "touch_support": false,
+    "hardware_concurrency": 16,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 184,
+      "y": 441,
+      "t": 0,
+      "type": "move"
+    },
+    {
+      "x": 217,
+      "y": 480,
+      "t": 22,
+      "type": "move"
+    },
+    {
+      "x": 243,
+      "y": 493,
+      "t": 49,
+      "type": "move"
+    },
+    {
+      "x": 265,
+      "y": 505,
+      "t": 85,
+      "type": "move"
+    },
+    {
+      "x": 298,
+      "y": 511,
+      "t": 127,
+      "type": "move"
+    },
+    {
+      "x": 327,
+      "y": 521,
+      "t": 175,
+      "type": "move"
+    },
+    {
+      "x": 359,
+      "y": 526,
+      "t": 225,
+      "type": "move"
+    },
+    {
+      "x": 394,
+      "y": 532,
+      "t": 275,
+      "type": "move"
+    },
+    {
+      "x": 430,
+      "y": 534,
+      "t": 323,
+      "type": "move"
+    },
+    {
+      "x": 467,
+      "y": 540,
+      "t": 365,
+      "type": "move"
+    },
+    {
+      "x": 507,
+      "y": 544,
+      "t": 401,
+      "type": "move"
+    },
+    {
+      "x": 547,
+      "y": 549,
+      "t": 428,
+      "type": "move"
+    },
+    {
+      "x": 632,
+      "y": 573,
+      "t": 450,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 787,
+      "interval": 187.5,
+      "hold": 55,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 916,
+      "interval": 129.0,
+      "hold": 32,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1098,
+      "interval": 182.3,
+      "hold": 49,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1259,
+      "interval": 161.9,
+      "hold": 86,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1319,
+      "interval": 60.7,
+      "hold": 85,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1357,
+      "interval": 38.1,
+      "hold": 71,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1422,
+      "interval": 65.0,
+      "hold": 77,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1562,
+      "interval": 140.4,
+      "hold": 84,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1597,
+      "interval": 35,
+      "hold": 39,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1751,
+      "interval": 154.5,
+      "hold": 93,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1827,
+      "interval": 76.3,
+      "hold": 69,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1969,
+      "interval": 142.7,
+      "hold": 70,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2088,
+      "interval": 119.1,
+      "hold": 44,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2312,
+      "interval": 224.9,
+      "hold": 69,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2462,
+      "interval": 150.5,
+      "hold": 53,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2586,
+      "interval": 124.5,
+      "hold": 36,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2728,
+      "interval": 142.8,
+      "hold": 71,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2868,
+      "interval": 140.0,
+      "hold": 53,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3040,
+      "interval": 172.9,
+      "hold": 60,
+      "is_paste": false,
+      "is_trusted": true
+    }
+  ],
+  "scroll_events": [],
+  "click_events": [
+    {
+      "x": 632,
+      "y": 573,
+      "t": 460,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 752,
+      "y": 583,
+      "t": 6908,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "input_focus",
+      "t": 460,
+      "details": {
+        "trusted": true
+      }
+    },
+    {
+      "action": "button_trigger",
+      "t": 6908,
+      "details": {
+        "trusted": true
+      }
+    }
+  ]
+}

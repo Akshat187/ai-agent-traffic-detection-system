@@ -19,6 +19,7 @@ from packages.generators.seed_data import (
     generate_human_mouse_path,
 )
 from packages.core.features import extract_all_features
+from packages.version import MODEL_VERSION
 from apps.api.dependencies import get_detection_engine, DecisionEngine
 
 router = APIRouter(prefix="/api/v1/adversarial", tags=["Adversarial"])
@@ -150,7 +151,7 @@ def simulate_attack(
 
     # ── Format layer-by-layer explanation ────────────────────────────────────
     l1 = f"{'TRIGGERED' if verdict['l1_rule_score'] > 50 else 'PASS'} (Score: {verdict['l1_rule_score']:.0f})"
-    l2 = f"{'CAUGHT' if verdict['l2_ml_pred'] in ('BOT','AI_AGENT') else 'PASS'} (Pred: {verdict['l2_ml_pred']}, {verdict['l2_ml_confidence']:.1f}% conf)"
+    l2 = f"{'CAUGHT' if verdict['l2_ml_pred'] in ('TRADITIONAL_AUTOMATION', 'AGENTIC_AI', 'BOT', 'AI_AGENT') else 'PASS'} (Pred: {verdict['l2_ml_pred']}, {verdict['l2_ml_confidence']:.1f}% conf)"
     l3 = f"{'OUTLIER' if verdict['l3_is_anomaly'] else 'PASS'} (Score: {verdict['l3_anomaly_score']:.3f})"
     l4 = f"{'TRIGGERED' if verdict['l4_is_replay'] else 'PASS'} ({verdict['l4_replay_similarity']*100:.1f}% DTW match)"
     l5 = f"{'VIOLATION' if not verdict['l5_context_valid'] else 'PASS'}"
@@ -169,7 +170,7 @@ def simulate_attack(
         "explanation":     verdict["human_explanation"],
         "contributing_signals": verdict["contributing_signals"],
         "counter_signals":      verdict["counter_signals"],
-        "model_version":        verdict.get("model_version", "v1.1.0"),
+        "model_version":        verdict.get("model_version", MODEL_VERSION),
         "data_provenance":      "real_engine_execution",  # NOT hardcoded
         "feature_snapshot": {
             "straightness_ratio": round(features.get("straightness_ratio", 0), 4),

@@ -157,7 +157,7 @@ def prometheus_metrics():
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
+    allow_credentials=("*" not in settings.CORS_ORIGINS),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -257,7 +257,7 @@ def readiness_check():
         detection_engine.ml.metrics.get("model_name")
         if isinstance(getattr(detection_engine.ml, "metrics", None), dict)
         else None
-    ) or "RandomForest"
+    ) or getattr(detection_engine.ml, "model_type", "ExtraTrees")
     replay_count = len(getattr(detection_engine.replay, "session_cache", []) or [])
     replay_capacity = int(getattr(detection_engine.replay, "max_history_size", 25))
 
@@ -268,6 +268,7 @@ def readiness_check():
         "model_version": settings.MODEL_VERSION,
         "model_name": ml_name,
         "model_trained": ml_trained,
+        "ml_init_status": getattr(detection_engine, "ml_init_status", "unknown"),
         "replay_cache_count": replay_count,
         "replay_cache_capacity": replay_capacity,
         "collector_throttle_ms": 25,

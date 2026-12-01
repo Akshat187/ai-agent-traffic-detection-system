@@ -123,6 +123,23 @@ def _evaluate_thresholds(
     }
 
 
+class _CachedML:
+    """Caches unchanging Layer-2 ML predictions across threshold coordinate sweeps."""
+
+    def __init__(self, base_ml: Any, dataset: List[Tuple[Dict[str, Any], Dict[str, Any], str]]):
+        self.base_ml = base_ml
+        self.pred_cache: Dict[int, Any] = {
+            id(feats): base_ml.predict(feats)
+            for _, feats, _ in dataset
+        }
+
+    def predict(self, features: Dict[str, Any]):
+        key = id(features)
+        if key in self.pred_cache:
+            return self.pred_cache[key]
+        return self.base_ml.predict(features)
+
+
 def tune_thresholds_on_dev(
     output_path: Path = BASE_DIR / "models" / "thresholds_dev.json",
     include_real_dev: bool = True,
@@ -132,7 +149,7 @@ def tune_thresholds_on_dev(
         raise RuntimeError(f"No dev traces found in {DEV_DIR}")
 
     bootstrap_engine = DecisionEngine()
-    base_ml = bootstrap_engine.ml
+    base_ml = _CachedML(bootstrap_engine.ml, dataset)
     replay_cache = _precompute_replay_cache(dataset)
 
     current_thresholds = dict(DEFAULT_THRESHOLDS)

@@ -13,6 +13,7 @@ Six feature-set experiments:
   F. combined           — all features including webdriver flag
 """
 
+import math
 import time
 import uuid
 import hashlib
@@ -79,11 +80,16 @@ EXPERIMENT_DESCRIPTIONS = {
 def _feature_record_to_dict(feat: FeatureRecord) -> Dict[str, float]:
     """Map ORM FeatureRecord to a flat feature dict."""
     af = feat.all_features_json or {}
+    merged = {
+        k: float(v)
+        for k, v in af.items()
+        if isinstance(v, (int, float)) and not isinstance(v, bool)
+    }
     key_uniformity = af.get("key_uniformity_score")
     if key_uniformity is None:
-        key_std = feat.key_latency_std or 0.0
-        key_uniformity = 1.0 / (1.0 + key_std) if key_std >= 0 else 0.0
-    return {
+        key_cv = feat.key_latency_cv or 0.0
+        key_uniformity = math.exp(-3.0 * key_cv) if key_cv >= 0 else 0.0
+    merged.update({
         "straightness_ratio":       feat.mouse_straightness_ratio or 1.0,
         "mean_velocity":            feat.mouse_mean_velocity or 0.0,
         "velocity_std":             feat.mouse_velocity_std or 0.0,
@@ -101,7 +107,8 @@ def _feature_record_to_dict(feat: FeatureRecord) -> Dict[str, float]:
         "interaction_density":      feat.interaction_density or 0.0,
         "first_action_delay_ms":    feat.interaction_first_action_delay or 0.0,
         "webdriver_flag":           1.0 if feat.webdriver_flag else 0.0,
-    }
+    })
+    return merged
 
 
 def _group_split(
@@ -350,7 +357,7 @@ def run_experiments(
             random_seed=random_seed,
             training_config={"feature_set": exp["feature_set"]},
             feature_set=exp["feature_set"],
-            model_name="RandomForestClassifier",
+            model_name="ExtraTreesClassifier",
             model_version=settings.MODEL_VERSION,
             accuracy=exp["accuracy"],
             precision_macro=exp["precision_macro"],

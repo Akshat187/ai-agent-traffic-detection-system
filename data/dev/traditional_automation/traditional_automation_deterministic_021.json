@@ -1,0 +1,311 @@
+{
+  "session_id": "dev_traditional_automation_deterministic_forum_021",
+  "visitor_id": "vis_dev_traditional_automation_021",
+  "task": "forum",
+  "start_time": 1724901260000,
+  "end_time": 1724901262588,
+  "duration_ms": 2588.0,
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "deterministic",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_deterministic",
+  "browser_signals": {
+    "webdriver": true,
+    "screen_width": 1280,
+    "screen_height": 800,
+    "viewport_width": 1280,
+    "viewport_height": 800,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 2,
+    "platform": "Linux x86_64",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 240,
+      "y": 170,
+      "t": 0,
+      "type": "move"
+    },
+    {
+      "x": 263,
+      "y": 181,
+      "t": 30,
+      "type": "move"
+    },
+    {
+      "x": 286,
+      "y": 192,
+      "t": 61,
+      "type": "move"
+    },
+    {
+      "x": 310,
+      "y": 203,
+      "t": 91,
+      "type": "move"
+    },
+    {
+      "x": 333,
+      "y": 214,
+      "t": 122,
+      "type": "move"
+    },
+    {
+      "x": 356,
+      "y": 226,
+      "t": 152,
+      "type": "move"
+    },
+    {
+      "x": 379,
+      "y": 237,
+      "t": 183,
+      "type": "move"
+    },
+    {
+      "x": 402,
+      "y": 248,
+      "t": 213,
+      "type": "move"
+    },
+    {
+      "x": 426,
+      "y": 259,
+      "t": 244,
+      "type": "move"
+    },
+    {
+      "x": 449,
+      "y": 270,
+      "t": 274,
+      "type": "move"
+    },
+    {
+      "x": 472,
+      "y": 281,
+      "t": 304,
+      "type": "move"
+    },
+    {
+      "x": 495,
+      "y": 292,
+      "t": 335,
+      "type": "move"
+    },
+    {
+      "x": 518,
+      "y": 304,
+      "t": 365,
+      "type": "move"
+    },
+    {
+      "x": 541,
+      "y": 315,
+      "t": 396,
+      "type": "move"
+    },
+    {
+      "x": 565,
+      "y": 326,
+      "t": 426,
+      "type": "move"
+    },
+    {
+      "x": 588,
+      "y": 337,
+      "t": 457,
+      "type": "move"
+    },
+    {
+      "x": 611,
+      "y": 348,
+      "t": 487,
+      "type": "move"
+    },
+    {
+      "x": 611,
+      "y": 348,
+      "t": 1048,
+      "type": "move"
+    },
+    {
+      "x": 576,
+      "y": 363,
+      "t": 1081,
+      "type": "move"
+    },
+    {
+      "x": 540,
+      "y": 377,
+      "t": 1114,
+      "type": "move"
+    },
+    {
+      "x": 505,
+      "y": 392,
+      "t": 1146,
+      "type": "move"
+    },
+    {
+      "x": 470,
+      "y": 406,
+      "t": 1179,
+      "type": "move"
+    },
+    {
+      "x": 434,
+      "y": 421,
+      "t": 1212,
+      "type": "move"
+    },
+    {
+      "x": 399,
+      "y": 436,
+      "t": 1245,
+      "type": "move"
+    },
+    {
+      "x": 364,
+      "y": 450,
+      "t": 1278,
+      "type": "move"
+    },
+    {
+      "x": 329,
+      "y": 465,
+      "t": 1310,
+      "type": "move"
+    },
+    {
+      "x": 293,
+      "y": 479,
+      "t": 1343,
+      "type": "move"
+    },
+    {
+      "x": 258,
+      "y": 494,
+      "t": 1376,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 98,
+      "interval": 48,
+      "hold": 10,
+      "is_paste": false
+    },
+    {
+      "t": 147,
+      "interval": 49,
+      "hold": 19,
+      "is_paste": false
+    },
+    {
+      "t": 195,
+      "interval": 48,
+      "hold": 20,
+      "is_paste": false
+    },
+    {
+      "t": 246,
+      "interval": 51,
+      "hold": 22,
+      "is_paste": false
+    },
+    {
+      "t": 293,
+      "interval": 47,
+      "hold": 10,
+      "is_paste": false
+    },
+    {
+      "t": 342,
+      "interval": 49,
+      "hold": 9,
+      "is_paste": false
+    },
+    {
+      "t": 389,
+      "interval": 47,
+      "hold": 14,
+      "is_paste": false
+    },
+    {
+      "t": 439,
+      "interval": 50,
+      "hold": 11,
+      "is_paste": false
+    },
+    {
+      "t": 490,
+      "interval": 51,
+      "hold": 21,
+      "is_paste": false
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 310,
+      "scroll_y": 718,
+      "delta_y": 718
+    },
+    {
+      "t": 805,
+      "scroll_y": 1035,
+      "delta_y": 317
+    },
+    {
+      "t": 1059,
+      "scroll_y": 1957,
+      "delta_y": 922
+    },
+    {
+      "t": 1714,
+      "scroll_y": 2080,
+      "delta_y": 123
+    },
+    {
+      "t": 2517,
+      "scroll_y": 2704,
+      "delta_y": 624
+    }
+  ],
+  "click_events": [
+    {
+      "x": 611,
+      "y": 348,
+      "t": 550,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 258,
+      "y": 494,
+      "t": 1408,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "filter_applied",
+      "t": 905,
+      "details": {}
+    },
+    {
+      "action": "quantity_updated",
+      "t": 1552,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 2070,
+      "details": {}
+    }
+  ]
+}

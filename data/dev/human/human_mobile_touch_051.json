@@ -1,0 +1,121 @@
+{
+  "session_id": "dev_human_mobile_touch_forum_051",
+  "visitor_id": "vis_dev_human_051",
+  "task": "forum",
+  "start_time": 1724903060000,
+  "end_time": 1724903063616,
+  "duration_ms": 3616.0,
+  "ground_truth_label": "HUMAN",
+  "subtype": "mobile_touch",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_mobile_touch",
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "touch",
+    "screen_width": 390,
+    "screen_height": 844,
+    "viewport_width": 1440,
+    "viewport_height": 800,
+    "device_pixel_ratio": 2.0,
+    "touch_support": true,
+    "hardware_concurrency": 4,
+    "platform": "MacIntel",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [],
+  "keyboard_events": [],
+  "scroll_events": [
+    {
+      "t": 361,
+      "scroll_y": 117,
+      "delta_y": 117
+    },
+    {
+      "t": 526,
+      "scroll_y": 165,
+      "delta_y": 48
+    },
+    {
+      "t": 594,
+      "scroll_y": 520,
+      "delta_y": 355
+    },
+    {
+      "t": 851,
+      "scroll_y": 576,
+      "delta_y": 56
+    },
+    {
+      "t": 1452,
+      "scroll_y": 494,
+      "delta_y": -82
+    },
+    {
+      "t": 1975,
+      "scroll_y": 664,
+      "delta_y": 170
+    },
+    {
+      "t": 2253,
+      "scroll_y": 587,
+      "delta_y": -77
+    },
+    {
+      "t": 2326,
+      "scroll_y": 722,
+      "delta_y": 135
+    },
+    {
+      "t": 2397,
+      "scroll_y": 890,
+      "delta_y": 168
+    },
+    {
+      "t": 2706,
+      "scroll_y": 1034,
+      "delta_y": 144
+    },
+    {
+      "t": 2861,
+      "scroll_y": 1166,
+      "delta_y": 132
+    },
+    {
+      "t": 3227,
+      "scroll_y": 1126,
+      "delta_y": -40
+    }
+  ],
+  "click_events": [
+    {
+      "x": 563,
+      "y": 577,
+      "t": 2097,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 392,
+      "details": {}
+    },
+    {
+      "action": "filter_applied",
+      "t": 1291,
+      "details": {}
+    },
+    {
+      "action": "item_selected",
+      "t": 2177,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 3028,
+      "details": {}
+    }
+  ]
+}

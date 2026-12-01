@@ -1,0 +1,72 @@
+{
+  "session_id": "dev_traditional_automation_headless_dom_shopping_049",
+  "visitor_id": "vis_dev_traditional_automation_049",
+  "task": "shopping",
+  "start_time": 1724902940000,
+  "end_time": 1724902941228,
+  "duration_ms": 1228.0,
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "headless_dom",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_headless_dom",
+  "browser_signals": {
+    "webdriver": true,
+    "screen_width": 1280,
+    "screen_height": 800,
+    "viewport_width": 1280,
+    "viewport_height": 800,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 2,
+    "platform": "Linux x86_64",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [],
+  "keyboard_events": [
+    {
+      "t": 108,
+      "interval": 0,
+      "hold": 0,
+      "is_paste": false,
+      "is_trusted": false,
+      "is_programmatic": true,
+      "input_type": "insertText",
+      "length_delta": 8
+    }
+  ],
+  "scroll_events": [],
+  "click_events": [
+    {
+      "x": 400,
+      "y": 300,
+      "t": 42,
+      "target_category": "button",
+      "is_trusted": false
+    },
+    {
+      "x": 600,
+      "y": 500,
+      "t": 108,
+      "target_category": "button",
+      "is_trusted": false
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 22,
+      "details": {}
+    },
+    {
+      "action": "item_selected",
+      "t": 108,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 206,
+      "details": {}
+    }
+  ]
+}

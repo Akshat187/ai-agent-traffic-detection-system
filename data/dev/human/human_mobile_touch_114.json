@@ -1,0 +1,128 @@
+{
+  "session_id": "dev_human_mobile_touch_forum_114",
+  "visitor_id": "vis_dev_human_114",
+  "task": "forum",
+  "start_time": 1724906840000,
+  "end_time": 1724906845423,
+  "duration_ms": 5423.0,
+  "ground_truth_label": "HUMAN",
+  "subtype": "mobile_touch",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_mobile_touch",
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "touch",
+    "screen_width": 390,
+    "screen_height": 844,
+    "viewport_width": 1280,
+    "viewport_height": 720,
+    "device_pixel_ratio": 1.25,
+    "touch_support": true,
+    "hardware_concurrency": 12,
+    "platform": "MacIntel",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [],
+  "keyboard_events": [],
+  "scroll_events": [
+    {
+      "t": 542,
+      "scroll_y": 251,
+      "delta_y": 251
+    },
+    {
+      "t": 1077,
+      "scroll_y": 401,
+      "delta_y": 150
+    },
+    {
+      "t": 1595,
+      "scroll_y": 742,
+      "delta_y": 341
+    },
+    {
+      "t": 2163,
+      "scroll_y": 897,
+      "delta_y": 155
+    },
+    {
+      "t": 2314,
+      "scroll_y": 1029,
+      "delta_y": 132
+    },
+    {
+      "t": 2837,
+      "scroll_y": 1351,
+      "delta_y": 322
+    },
+    {
+      "t": 2993,
+      "scroll_y": 1283,
+      "delta_y": -68
+    },
+    {
+      "t": 3629,
+      "scroll_y": 1356,
+      "delta_y": 73
+    },
+    {
+      "t": 3716,
+      "scroll_y": 1443,
+      "delta_y": 87
+    },
+    {
+      "t": 4137,
+      "scroll_y": 1594,
+      "delta_y": 151
+    },
+    {
+      "t": 4464,
+      "scroll_y": 1758,
+      "delta_y": 164
+    },
+    {
+      "t": 4572,
+      "scroll_y": 2009,
+      "delta_y": 251
+    }
+  ],
+  "click_events": [
+    {
+      "x": 609,
+      "y": 331,
+      "t": 3145,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 288,
+      "y": 256,
+      "t": 5097,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 819,
+      "details": {}
+    },
+    {
+      "action": "filter_applied",
+      "t": 1846,
+      "details": {}
+    },
+    {
+      "action": "item_selected",
+      "t": 3589,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 4946,
+      "details": {}
+    }
+  ]
+}

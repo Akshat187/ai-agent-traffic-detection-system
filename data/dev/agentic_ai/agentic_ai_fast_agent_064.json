@@ -1,0 +1,222 @@
+{
+  "session_id": "dev_agentic_ai_fast_agent_shopping_064",
+  "visitor_id": "vis_dev_agentic_ai_064",
+  "task": "shopping",
+  "start_time": 1724903840000,
+  "end_time": 1724903843383,
+  "duration_ms": 3383.0,
+  "ground_truth_label": "AGENTIC_AI",
+  "subtype": "fast_agent",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_fast_agent",
+  "browser_signals": {
+    "webdriver": true,
+    "screen_width": 1920,
+    "screen_height": 1080,
+    "viewport_width": 1280,
+    "viewport_height": 800,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 4,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 140,
+      "y": 180,
+      "t": 0,
+      "type": "move"
+    },
+    {
+      "x": 187,
+      "y": 202,
+      "t": 114,
+      "type": "move"
+    },
+    {
+      "x": 233,
+      "y": 223,
+      "t": 228,
+      "type": "move"
+    },
+    {
+      "x": 280,
+      "y": 245,
+      "t": 342,
+      "type": "move"
+    },
+    {
+      "x": 327,
+      "y": 267,
+      "t": 455,
+      "type": "move"
+    },
+    {
+      "x": 373,
+      "y": 288,
+      "t": 569,
+      "type": "move"
+    },
+    {
+      "x": 420,
+      "y": 310,
+      "t": 683,
+      "type": "move"
+    },
+    {
+      "x": 420,
+      "y": 310,
+      "t": 930,
+      "type": "move"
+    },
+    {
+      "x": 453,
+      "y": 334,
+      "t": 1032,
+      "type": "move"
+    },
+    {
+      "x": 486,
+      "y": 359,
+      "t": 1134,
+      "type": "move"
+    },
+    {
+      "x": 519,
+      "y": 383,
+      "t": 1236,
+      "type": "move"
+    },
+    {
+      "x": 551,
+      "y": 407,
+      "t": 1337,
+      "type": "move"
+    },
+    {
+      "x": 584,
+      "y": 431,
+      "t": 1439,
+      "type": "move"
+    },
+    {
+      "x": 617,
+      "y": 456,
+      "t": 1541,
+      "type": "move"
+    },
+    {
+      "x": 650,
+      "y": 480,
+      "t": 1643,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 1740,
+      "interval": 95,
+      "hold": 50,
+      "is_paste": false
+    },
+    {
+      "t": 1826,
+      "interval": 86,
+      "hold": 35,
+      "is_paste": false
+    },
+    {
+      "t": 1878,
+      "interval": 52,
+      "hold": 42,
+      "is_paste": false
+    },
+    {
+      "t": 1949,
+      "interval": 71,
+      "hold": 50,
+      "is_paste": false
+    },
+    {
+      "t": 2031,
+      "interval": 82,
+      "hold": 38,
+      "is_paste": false
+    },
+    {
+      "t": 2116,
+      "interval": 85,
+      "hold": 49,
+      "is_paste": false
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 676,
+      "scroll_y": 211,
+      "delta_y": 211
+    },
+    {
+      "t": 2151,
+      "scroll_y": 502,
+      "delta_y": 291
+    },
+    {
+      "t": 3809,
+      "scroll_y": 877,
+      "delta_y": 375
+    },
+    {
+      "t": 5725,
+      "scroll_y": 1277,
+      "delta_y": 400
+    }
+  ],
+  "click_events": [
+    {
+      "x": 420,
+      "y": 310,
+      "t": 1605,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 650,
+      "y": 480,
+      "t": 1831,
+      "target_category": "button",
+      "is_trusted": true
+    },
+    {
+      "x": 720,
+      "y": 540,
+      "t": 2985,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 526,
+      "details": {}
+    },
+    {
+      "action": "filter_applied",
+      "t": 1605,
+      "details": {}
+    },
+    {
+      "action": "item_selected",
+      "t": 1831,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 2985,
+      "details": {}
+    }
+  ]
+}

@@ -9,9 +9,12 @@ Actor Classes:
   AGENTIC_AI             — goal-driven adaptive browser agent
 """
 
+import logging
 import math
 import random
 from typing import Dict, Any, List, Tuple, Optional
+
+logger = logging.getLogger("websense.ml")
 
 # Standard feature keys used in training and inference
 FEATURE_NAMES = [
@@ -45,8 +48,33 @@ FEATURE_NAMES = [
     "action_interval_variance",
     "adaptation_score",
     "interaction_diversity_score",
-    # Environment (lowest weight — supporting only)
+    # Environment (supporting only)
     "webdriver_flag",
+    # Vetted v2 additions (modality presence, normalized kinematics, key hold, rhythm, trust)
+    "has_mouse_events",
+    "has_keyboard_events",
+    "has_scroll_events",
+    "key_event_count",
+    "effective_key_hold_ms",
+    "key_hold_valid",
+    "key_has_robotic_hold",
+    "key_hold_time_std",
+    "key_paste_ratio",
+    "segment_straightness_mean",
+    "normalized_path_length",
+    "normalized_mean_velocity",
+    "velocity_cv",
+    "velocity_iqr_ratio",
+    "dt_cv",
+    "micro_corrections_per_event",
+    "micro_corrections_per_sec",
+    "scroll_velocity_cv",
+    "mouse_to_click_gap_mean_ms",
+    "scroll_to_click_ratio",
+    "action_interval_cv",
+    "pause_entropy",
+    "untrusted_event_ratio",
+    "programmatic_input_ratio",
 ]
 
 # Actor class labels — updated terminology
@@ -227,6 +255,99 @@ def compute_brier(y_true: List[str], probs_list: List[Dict[str, float]]) -> floa
     return round(total_brier / len(y_true), 4)
 
 
+def compute_threshold_accuracy(
+    y_true: List[str],
+    probs_list: List[Dict[str, float]],
+    thresholds: Tuple[float, ...] = (0.50, 0.60, 0.70, 0.80, 0.90),
+) -> Dict[str, Dict[str, Any]]:
+    """Computes accuracy and coverage at confidence thresholds from calibrated probabilities."""
+    total = len(y_true)
+    report: Dict[str, Dict[str, Any]] = {}
+    if total == 0 or not probs_list:
+        return report
+
+    preds_and_conf = []
+    for yt, p_dict in zip(y_true, probs_list):
+        top_cls = max(p_dict, key=p_dict.get)
+        conf = float(p_dict.get(top_cls, 0.0))
+        preds_and_conf.append((yt, top_cls, conf))
+
+    for thr in thresholds:
+        subset = [(yt, yp) for yt, yp, c in preds_and_conf if c >= thr]
+        cnt = len(subset)
+        acc = (sum(1 for yt, yp in subset if yt == yp) / cnt) if cnt > 0 else None
+        report[f"{thr:.2f}"] = {
+            "count": cnt,
+            "coverage": round(cnt / total, 4),
+            "accuracy": round(acc, 4) if acc is not None else None,
+        }
+    return report
+
+
+def evaluate_probability_metrics(
+    y_true: List[str],
+    y_pred: List[str],
+    probs_list: List[Dict[str, float]],
+) -> Dict[str, Any]:
+    """Computes full classification & calibration scorecard for a prediction set."""
+    n = len(y_true)
+    if n == 0:
+        return {
+            "accuracy": 0.0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "per_class": {},
+            "confusion_matrix": [[0] * len(CLASS_LABELS) for _ in CLASS_LABELS],
+            "ece": 0.0,
+            "brier": 0.0,
+            "confidence_thresholds": {},
+            "support": 0,
+        }
+
+    cm_dict = {c1: {c2: 0 for c2 in CLASS_LABELS} for c1 in CLASS_LABELS}
+    for yt, yp in zip(y_true, y_pred):
+        if yt in cm_dict:
+            cm_dict[yt][yp] = cm_dict[yt].get(yp, 0) + 1
+    cm = [[cm_dict[r].get(c, 0) for c in CLASS_LABELS] for r in CLASS_LABELS]
+
+    per_class: Dict[str, Dict[str, Any]] = {}
+    present_classes = [c for c in CLASS_LABELS if c in y_true]
+    f1s, precs, recs = [], [], []
+    for c in CLASS_LABELS:
+        tp = cm_dict[c][c]
+        fp = sum(cm_dict[other][c] for other in CLASS_LABELS if other != c)
+        fn = sum(cm_dict[c][other] for other in CLASS_LABELS if other != c)
+        sup = sum(1 for yt in y_true if yt == c)
+        prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
+        per_class[c] = {
+            "precision": round(prec, 4),
+            "recall": round(rec, 4),
+            "f1": round(f1, 4),
+            "support": sup,
+        }
+        if c in present_classes:
+            precs.append(prec)
+            recs.append(rec)
+            f1s.append(f1)
+
+    acc = sum(1 for yt, yp in zip(y_true, y_pred) if yt == yp) / n
+    return {
+        "accuracy": round(acc, 4),
+        "precision": round(sum(precs) / len(precs), 4) if precs else 0.0,
+        "recall": round(sum(recs) / len(recs), 4) if recs else 0.0,
+        "f1": round(sum(f1s) / len(f1s), 4) if f1s else 0.0,
+        "per_class": per_class,
+        "confusion_matrix": cm,
+        "ece": compute_ece(y_true, probs_list, n_bins=10),
+        "brier": compute_brier(y_true, probs_list),
+        "confidence_thresholds": compute_threshold_accuracy(y_true, probs_list),
+        "support": n,
+    }
+
+
 class BehavioralClassifier:
     """Supervised Behavioral Classifier with Feature Importance and Confidence Scoring.
 
@@ -240,7 +361,7 @@ class BehavioralClassifier:
     Calibration Error (ECE).
     """
 
-    def __init__(self, model_type: str = "random_forest"):
+    def __init__(self, model_type: str = "ExtraTrees"):
         self.model_type = model_type
         self.feature_names = FEATURE_NAMES
         self.sklearn_model = None
@@ -277,214 +398,400 @@ class BehavioralClassifier:
         sum_exp = sum(exp_s.values())
         return {c: round(exp_s[c] / sum_exp, 4) for c in CLASS_LABELS}
 
+    def _raw_proba_one(self, vec: List[float]) -> Optional[Dict[str, float]]:
+        """Computes uncalibrated class probabilities for one feature vector."""
+        if self.sklearn_model is not None:
+            try:
+                probs = self.sklearn_model.predict_proba([vec])[0]
+                classes = list(self.sklearn_model.classes_)
+                return {
+                    c: float(probs[classes.index(c)]) if c in classes else 0.0
+                    for c in CLASS_LABELS
+                }
+            except Exception as exc:
+                logger.warning("sklearn predict_proba failed: %s", exc)
+
+        if self.native_trees:
+            accum = {c: 0.0 for c in CLASS_LABELS}
+            for dt in self.native_trees:
+                _, p = dt.predict_one(vec)
+                for c in CLASS_LABELS:
+                    accum[c] += p.get(c, 0.0)
+            n_t = len(self.native_trees)
+            return {c: round(accum[c] / n_t, 4) for c in CLASS_LABELS}
+
+        return None
+
+    def _raw_proba_batch(self, X: List[List[float]]) -> List[Dict[str, float]]:
+        """Computes uncalibrated class probabilities for a batch of feature vectors."""
+        if not X:
+            return []
+        if self.sklearn_model is not None:
+            try:
+                probs_mat = self.sklearn_model.predict_proba(X)
+                classes = list(self.sklearn_model.classes_)
+                idx_map = {c: classes.index(c) for c in CLASS_LABELS if c in classes}
+                return [
+                    {c: float(row[idx_map[c]]) if c in idx_map else 0.0 for c in CLASS_LABELS}
+                    for row in probs_mat
+                ]
+            except Exception as exc:
+                logger.warning("sklearn batch predict_proba failed: %s", exc)
+
+        uniform = {c: 1.0 / len(CLASS_LABELS) for c in CLASS_LABELS}
+        return [self._raw_proba_one(vec) or dict(uniform) for vec in X]
+
     def calibrate(self, X_val: List[List[float]], y_val: List[str]):
         """
-        Optimizes temperature T and class biases to minimize Negative Log-Likelihood (NLL)
-        on validation holdout and calculates Expected Calibration Error (ECE) and Brier score.
+        Optimizes temperature T and zero-centered class biases b_k to minimize
+        regularized Negative Log-Likelihood (NLL) on a dedicated validation set,
+        and records pre/post Expected Calibration Error (ECE) and Brier score.
         """
         if not X_val or not y_val or len(X_val) < 4:
             return
 
-        # Collect raw probabilities for validation set
-        raw_probs_list = []
-        for vec in X_val:
-            if self.sklearn_model:
-                try:
-                    probs = self.sklearn_model.predict_proba([vec])[0]
-                    classes = list(self.sklearn_model.classes_)
-                    p_dict = {c: float(probs[classes.index(c)]) if c in classes else 0.0 for c in CLASS_LABELS}
-                except Exception:
-                    p_dict = {c: 1.0 / len(CLASS_LABELS) for c in CLASS_LABELS}
-            elif self.native_trees:
-                accum = {c: 0.0 for c in CLASS_LABELS}
-                for dt in self.native_trees:
-                    _, p = dt.predict_one(vec)
-                    for c in CLASS_LABELS:
-                        accum[c] += p.get(c, 0.0)
-                n_t = len(self.native_trees)
-                p_dict = {c: accum[c] / n_t for c in CLASS_LABELS}
-            else:
-                p_dict = {c: 1.0 / len(CLASS_LABELS) for c in CLASS_LABELS}
-            raw_probs_list.append(p_dict)
-
+        y_val = [normalize_label(lbl) for lbl in y_val]
+        raw_probs_list = self._raw_proba_batch(X_val)
         pre_ece = compute_ece(y_val, raw_probs_list)
         pre_brier = compute_brier(y_val, raw_probs_list)
 
-        # Optimize temperature T via grid search on NLL
+        # Precompute centered log-probabilities
+        logits_rows = []
+        for p_dict in raw_probs_list:
+            logs = [math.log(max(1e-5, p_dict.get(c, 0.0))) for c in CLASS_LABELS]
+            mean_l = sum(logs) / len(logs)
+            logits_rows.append([l - mean_l for l in logs])
+
+        label_indices = [CLASS_LABELS.index(lbl) if lbl in CLASS_LABELS else 0 for lbl in y_val]
+
+        def _nll(T: float, biases: List[float]) -> float:
+            t_safe = max(0.05, float(T))
+            total = 0.0
+            for z, target_idx in zip(logits_rows, label_indices):
+                scaled = [(z[k] / t_safe) + biases[k] for k in range(len(CLASS_LABELS))]
+                max_s = max(scaled)
+                exps = [math.exp(s - max_s) for s in scaled]
+                p_true = max(1e-7, exps[target_idx] / sum(exps))
+                total -= math.log(p_true)
+            # Mild L2 penalty keeps class biases well-behaved on smaller validation sets
+            reg = 1e-3 * sum(b * b for b in biases)
+            return (total / len(logits_rows)) + reg
+
         best_T = 1.0
-        best_nll = float("inf")
-        candidate_temps = [round(0.3 + i * 0.05, 2) for i in range(55)]  # 0.30 to 3.00
+        best_biases = [0.0] * len(CLASS_LABELS)
+        best_loss = float("inf")
 
-        for T in candidate_temps:
-            nll = 0.0
-            for p_dict, true_lbl in zip(raw_probs_list, y_val):
-                logits = {c: math.log(max(1e-5, p_dict.get(c, 0.0))) for c in CLASS_LABELS}
-                m_l = sum(logits.values()) / len(logits)
-                scaled = {c: (logits[c] - m_l) / T for c in CLASS_LABELS}
-                max_s = max(scaled.values())
-                exp_s = {c: math.exp(scaled[c] - max_s) for c in CLASS_LABELS}
-                sum_e = sum(exp_s.values())
-                p_true = max(1e-7, exp_s.get(true_lbl, 0.0) / sum_e)
-                nll -= math.log(p_true)
-            if nll < best_nll:
-                best_nll = nll
-                best_T = T
+        try:
+            from scipy.optimize import minimize
 
-        self.temperature = best_T
+            def _obj(params):
+                T_val = float(params[0])
+                raw_b = list(params[1:])
+                mean_b = sum(raw_b) / len(raw_b)
+                centered_b = [b - mean_b for b in raw_b]
+                return _nll(T_val, centered_b)
+
+            # Multi-start over candidate temperatures so optimization avoids flat spots
+            for init_T in (0.6, 1.0, 1.5):
+                res = minimize(
+                    _obj,
+                    x0=[init_T, 0.0, 0.0, 0.0],
+                    bounds=[(0.25, 3.5), (-1.5, 1.5), (-1.5, 1.5), (-1.5, 1.5)],
+                    method="L-BFGS-B",
+                )
+                if res.fun < best_loss:
+                    best_loss = float(res.fun)
+                    best_T = float(res.x[0])
+                    raw_b = list(res.x[1:])
+                    mean_b = sum(raw_b) / len(raw_b)
+                    best_biases = [b - mean_b for b in raw_b]
+        except Exception:
+            # Pure-Python grid + coordinate-search fallback when scipy is unavailable
+            for i in range(65):
+                T = round(0.25 + i * 0.05, 2)
+                loss = _nll(T, best_biases)
+                if loss < best_loss:
+                    best_loss = loss
+                    best_T = T
+            for _ in range(2):
+                for k in range(len(CLASS_LABELS)):
+                    for delta in (-0.6, -0.3, -0.15, -0.05, 0.0, 0.05, 0.15, 0.3, 0.6):
+                        cand = list(best_biases)
+                        cand[k] = delta
+                        mean_b = sum(cand) / len(cand)
+                        cand = [b - mean_b for b in cand]
+                        loss = _nll(best_T, cand)
+                        if loss < best_loss:
+                            best_loss = loss
+                            best_biases = cand
+
+        self.temperature = round(best_T, 4)
+        self.class_biases = {c: round(best_biases[i], 4) for i, c in enumerate(CLASS_LABELS)}
         self.is_calibrated = True
 
-        # Compute post-calibration probabilities & metrics
         cal_probs_list = [self.apply_calibration(p) for p in raw_probs_list]
         post_ece = compute_ece(y_val, cal_probs_list)
         post_brier = compute_brier(y_val, cal_probs_list)
 
         self.calibration_metrics = {
             "temperature": round(self.temperature, 3),
+            "class_biases": dict(self.class_biases),
+            "val_samples": len(X_val),
             "pre_ece": pre_ece,
             "post_ece": post_ece,
             "ece_reduction_pct": round(max(0.0, (pre_ece - post_ece) / max(0.001, pre_ece) * 100.0), 1),
             "pre_brier": pre_brier,
             "post_brier": post_brier,
             "brier_reduction_pct": round(max(0.0, (pre_brier - post_brier) / max(0.001, pre_brier) * 100.0), 1),
-            "status": "calibrated"
+            "status": "calibrated",
         }
 
-    def train(self, X: List[List[float]], y: List[str], model_name: str = "RandomForest"):
-        """Train behavioral classifier on labeled dataset.
-        Labels should be HUMAN, TRADITIONAL_AUTOMATION, or AGENTIC_AI.
-        Legacy labels (BOT, AI_AGENT) are automatically normalized.
+    @staticmethod
+    def _build_sklearn_estimator(model_name: str):
+        """Constructs the requested sklearn/gradient-boosting classifier."""
+        from sklearn.ensemble import (
+            ExtraTreesClassifier,
+            GradientBoostingClassifier,
+            HistGradientBoostingClassifier,
+            RandomForestClassifier,
+        )
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
+
+        key = (model_name or "ExtraTrees").strip()
+        if key == "LogisticRegression":
+            return Pipeline([
+                ("scaler", StandardScaler()),
+                ("clf", LogisticRegression(max_iter=1500, C=1.0, random_state=42)),
+            ])
+        if key == "ExtraTrees":
+            return ExtraTreesClassifier(
+                n_estimators=120, max_depth=10, min_samples_leaf=2, random_state=42
+            )
+        if key == "GradientBoosting":
+            return GradientBoostingClassifier(
+                n_estimators=100, max_depth=4, learning_rate=0.08, subsample=0.85, random_state=42
+            )
+        if key == "HistGradientBoosting":
+            return HistGradientBoostingClassifier(
+                max_iter=120, max_depth=6, learning_rate=0.08, random_state=42
+            )
+        if key == "XGBoost":
+            from xgboost import XGBClassifier  # type: ignore
+            return XGBClassifier(
+                n_estimators=120, max_depth=5, learning_rate=0.08, subsample=0.85,
+                colsample_bytree=0.85, eval_metric="mlogloss", random_state=42,
+            )
+        if key == "LightGBM":
+            from lightgbm import LGBMClassifier  # type: ignore
+            return LGBMClassifier(
+                n_estimators=120, max_depth=6, learning_rate=0.08, subsample=0.85,
+                verbose=-1, random_state=42,
+            )
+        return RandomForestClassifier(
+            n_estimators=120, max_depth=8, min_samples_leaf=2, random_state=42
+        )
+
+    def _compute_feature_importances(
+        self, clf: Any, X_eval: List[List[float]], y_eval: List[str]
+    ) -> List[Dict[str, Any]]:
+        """Extracts normalized feature importances from trees, linear coefs, or permutation."""
+        raw_imp = None
+        est = clf.named_steps["clf"] if hasattr(clf, "named_steps") and "clf" in clf.named_steps else clf
+        if hasattr(est, "feature_importances_"):
+            raw_imp = [float(v) for v in est.feature_importances_]
+        elif hasattr(est, "coef_"):
+            coefs = est.coef_
+            raw_imp = [
+                sum(abs(float(row[j])) for row in coefs) / max(1, len(coefs))
+                for j in range(len(self.feature_names))
+            ]
+        elif X_eval and y_eval:
+            try:
+                from sklearn.inspection import permutation_importance
+                perm = permutation_importance(clf, X_eval, y_eval, n_repeats=5, random_state=42)
+                raw_imp = [max(0.0, float(v)) for v in perm.importances_mean]
+            except Exception:
+                raw_imp = None
+
+        if not raw_imp:
+            return []
+        tot = sum(raw_imp)
+        if tot > 0:
+            raw_imp = [v / tot for v in raw_imp]
+        items = [
+            {"feature": k, "importance": round(float(v), 4)}
+            for k, v in zip(self.feature_names, raw_imp)
+        ]
+        items.sort(key=lambda x: x["importance"], reverse=True)
+        return items
+
+    def train(
+        self,
+        X: List[List[float]],
+        y: List[str],
+        model_name: str = "ExtraTrees",
+        X_val: Optional[List[List[float]]] = None,
+        y_val: Optional[List[str]] = None,
+        X_test: Optional[List[List[float]]] = None,
+        y_test: Optional[List[str]] = None,
+    ):
+        """
+        Trains behavioral classifier using strict separation between:
+          1. Training data (model fitting)
+          2. Validation data (temperature & bias calibration)
+          3. Untouched test data (final evaluation metrics)
+
+        When explicit (X_val, y_val) are omitted and len(X) >= 18, automatically
+        performs a 60% train / 20% validation-calibration / 20% untouched test split
+        so calibration NEVER touches the reported test metrics.
         """
         if not X or len(X) < 6:
             return {"error": "Dataset too small for training"}
 
-        # Normalize legacy labels
         y = [normalize_label(lbl) for lbl in y]
+        self.model_type = model_name
+        self.sklearn_model = None
+        self.native_trees = []
+        self.is_calibrated = False
+        self.temperature = 1.0
+        self.class_biases = {c: 0.0 for c in CLASS_LABELS}
 
-        # Try training scikit-learn model
-        try:
-            from sklearn.ensemble import RandomForestClassifier
-            from sklearn.linear_model import LogisticRegression
-            from sklearn.metrics import accuracy_score, precision_recall_fscore_support, confusion_matrix
-            from sklearn.model_selection import train_test_split
-
-            if model_name == "LogisticRegression":
-                clf = LogisticRegression(max_iter=1000, random_state=42)
+        # Partition cleanly when caller does not supply explicit splits
+        if X_val is not None and y_val is not None:
+            X_tr, y_tr = X, [normalize_label(l) for l in y]
+            X_cal, y_cal = X_val, [normalize_label(l) for l in y_val]
+            if X_test is not None and y_test is not None:
+                X_eval, y_eval = X_test, [normalize_label(l) for l in y_test]
+                split_mode = "explicit_train_val_test"
             else:
-                clf = RandomForestClassifier(n_estimators=30, max_depth=6, random_state=42)
+                X_eval, y_eval = X_cal, y_cal
+                split_mode = "explicit_train_val"
+        else:
+            split_mode = "internal_3way_60_20_20"
+            try:
+                from sklearn.model_selection import train_test_split
+                strat = y if len(set(y)) > 1 and min(y.count(c) for c in set(y)) >= 3 else None
+                if len(X) >= 18 and strat is not None:
+                    X_tr, X_tmp, y_tr, y_tmp = train_test_split(
+                        X, y, test_size=0.40, random_state=42, stratify=strat
+                    )
+                    strat_tmp = y_tmp if len(set(y_tmp)) > 1 and min(y_tmp.count(c) for c in set(y_tmp)) >= 2 else None
+                    X_cal, X_eval, y_cal, y_eval = train_test_split(
+                        X_tmp, y_tmp, test_size=0.50, random_state=42, stratify=strat_tmp
+                    )
+                else:
+                    split_mode = "internal_2way_small_sample"
+                    strat_s = y if len(set(y)) > 1 and min(y.count(c) for c in set(y)) >= 2 else None
+                    X_tr, X_cal, y_tr, y_cal = train_test_split(
+                        X, y, test_size=0.25, random_state=42, stratify=strat_s
+                    )
+                    X_eval, y_eval = X_cal, y_cal
+            except Exception:
+                rng_split = random.Random(42)
+                indices = list(range(len(X)))
+                rng_split.shuffle(indices)
+                n_tr = max(2, int(len(X) * 0.60))
+                n_cal = max(1, int(len(X) * 0.20))
+                X_tr = [X[i] for i in indices[:n_tr]]
+                y_tr = [y[i] for i in indices[:n_tr]]
+                X_cal = [X[i] for i in indices[n_tr:n_tr + n_cal]] or X_tr
+                y_cal = [y[i] for i in indices[n_tr:n_tr + n_cal]] or y_tr
+                X_eval = [X[i] for i in indices[n_tr + n_cal:]] or X_cal
+                y_eval = [y[i] for i in indices[n_tr + n_cal:]] or y_cal
 
-            X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42, stratify=y if len(set(y)) > 1 else None)
-            clf.fit(X_train, y_train)
-            y_pred = clf.predict(X_test)
-
-            acc = float(accuracy_score(y_test, y_pred))
-            p, r, f1, _ = precision_recall_fscore_support(y_test, y_pred, average="macro", zero_division=0)
-            cm = confusion_matrix(y_test, y_pred, labels=CLASS_LABELS).tolist()
-
-            importances = []
-            if hasattr(clf, "feature_importances_"):
-                importances = [{"feature": k, "importance": round(float(v), 4)} for k, v in zip(self.feature_names, clf.feature_importances_)]
-                importances.sort(key=lambda x: x["importance"], reverse=True)
-
+        fallback_reason = None
+        try:
+            clf = self._build_sklearn_estimator(model_name)
+            clf.fit(X_tr, y_tr)
             self.sklearn_model = clf
             self.is_trained = True
-            self.calibrate(X_test, y_test)
+
+            # Calibrate strictly on validation set (never X_eval when split_mode is 3-way)
+            self.calibrate(X_cal, y_cal)
+
+            # Evaluate on untouched eval/test split with calibrated probabilities
+            eval_raw_probs = self._raw_proba_batch(X_eval)
+            eval_cal_probs = [
+                self.apply_calibration(p) if self.is_calibrated else p
+                for p in eval_raw_probs
+            ]
+            y_pred_eval = [max(p, key=p.get) for p in eval_cal_probs]
+            eval_metrics = evaluate_probability_metrics(y_eval, y_pred_eval, eval_cal_probs)
+            importances = self._compute_feature_importances(clf, X_eval, y_eval)
+
             self.metrics = {
-                "accuracy": round(acc, 4),
-                "precision": round(float(p), 4),
-                "recall": round(float(r), 4),
-                "f1": round(float(f1), 4),
-                "confusion_matrix": cm,
+                **eval_metrics,
                 "feature_importance": importances,
                 "model_name": model_name,
-                "calibration": self.calibration_metrics
-            }
-            return self.metrics
-        except Exception:
-            # Native Python Ensemble fallback — metrics computed from real hold-out
-            rng_native = random.Random(42)
-            n = len(X)
-            indices = list(range(n))
-            rng_native.shuffle(indices)
-            split = max(1, int(n * 0.75))
-            train_idx = indices[:split]
-            test_idx  = indices[split:]
-
-            X_tr = [X[i] for i in train_idx]
-            y_tr = [y[i] for i in train_idx]
-            X_te = [X[i] for i in test_idx] if test_idx else X_tr
-            y_te = [y[i] for i in test_idx] if test_idx else y_tr
-
-            self.native_trees = []
-            for _ in range(7):
-                sample_idx = [rng_native.randint(0, len(X_tr) - 1) for _ in range(len(X_tr))]
-                X_s = [X_tr[i] for i in sample_idx]
-                y_s = [y_tr[i] for i in sample_idx]
-                dt = SimpleDecisionTree(max_depth=5).fit(X_s, y_s)
-                self.native_trees.append(dt)
-
-            y_pred_te = []
-            for xv in X_te:
-                votes = {c: 0 for c in CLASS_LABELS}
-                for dt in self.native_trees:
-                    lbl, _ = dt.predict_one(xv)
-                    votes[lbl] = votes.get(lbl, 0) + 1
-                y_pred_te.append(max(votes, key=votes.get))
-
-            correct = sum(1 for t, p in zip(y_te, y_pred_te) if t == p)
-            acc = correct / len(y_te) if y_te else 0.0
-
-            prec_sum = recall_sum = f1_sum = 0.0
-            for lbl in CLASS_LABELS:
-                tp = sum(1 for t, p in zip(y_te, y_pred_te) if t == lbl and p == lbl)
-                fp = sum(1 for t, p in zip(y_te, y_pred_te) if t != lbl and p == lbl)
-                fn = sum(1 for t, p in zip(y_te, y_pred_te) if t == lbl and p != lbl)
-                prec   = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-                recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-                f1_v   = 2 * prec * recall / (prec + recall) if (prec + recall) > 0 else 0.0
-                prec_sum += prec; recall_sum += recall; f1_sum += f1_v
-
-            n_cls = len(CLASS_LABELS)
-            
-            # Compute real confusion matrix from hold-out predictions
-            cm_dict = {l1: {l2: 0 for l2 in CLASS_LABELS} for l1 in CLASS_LABELS}
-            for t, p in zip(y_te, y_pred_te):
-                if t in cm_dict and p in cm_dict[t]:
-                    cm_dict[t][p] += 1
-            cm_list = [[cm_dict[r][c] for c in CLASS_LABELS] for r in CLASS_LABELS]
-
-            # Aggregate feature importances across all native trees
-            n_feats = len(self.feature_names)
-            feat_imp_sum = [0.0] * n_feats
-            for dt in self.native_trees:
-                for idx, imp in enumerate(dt.feature_importances_):
-                    if idx < n_feats:
-                        feat_imp_sum[idx] += imp
-            tot_imp = sum(feat_imp_sum)
-            if tot_imp > 0:
-                feat_imp_sum = [v / tot_imp for v in feat_imp_sum]
-            else:
-                feat_imp_sum = [1.0 / max(1, n_feats)] * n_feats
-
-            importances = [
-                {"feature": k, "importance": round(float(v), 4)}
-                for k, v in zip(self.feature_names, feat_imp_sum)
-            ]
-            importances.sort(key=lambda x: x["importance"], reverse=True)
-
-            self.is_trained = True
-            self.calibrate(X_te, y_te)
-            self.metrics = {
-                "accuracy":  round(acc, 4),
-                "precision": round(prec_sum / n_cls, 4),
-                "recall":    round(recall_sum / n_cls, 4),
-                "f1":        round(f1_sum / n_cls, 4),
-                "confusion_matrix": cm_list,
-                "feature_importance": importances,
-                "model_name": f"NativeEnsemble({model_name})",
+                "split_mode": split_mode,
+                "train_size": len(X_tr),
+                "cal_size": len(X_cal),
+                "eval_size": len(X_eval),
                 "calibration": self.calibration_metrics,
-                "note": "Native Python ensemble — real holdout metrics with Platt / temperature calibration.",
             }
             return self.metrics
+        except Exception as exc:
+            fallback_reason = f"{type(exc).__name__}: {exc}"
+            logger.warning(
+                "Falling back to NativeEnsemble(%s) because sklearn training failed: %s",
+                model_name,
+                fallback_reason,
+            )
+
+        # Native Python Ensemble fallback — only used if sklearn/estimator unavailable
+        rng_native = random.Random(42)
+        self.native_trees = []
+        for _ in range(15):
+            sample_idx = [rng_native.randint(0, len(X_tr) - 1) for _ in range(len(X_tr))]
+            X_s = [X_tr[i] for i in sample_idx]
+            y_s = [y_tr[i] for i in sample_idx]
+            dt = SimpleDecisionTree(max_depth=6).fit(X_s, y_s)
+            self.native_trees.append(dt)
+
+        self.is_trained = True
+        self.calibrate(X_cal, y_cal)
+
+        eval_raw_probs = self._raw_proba_batch(X_eval)
+        eval_cal_probs = [
+            self.apply_calibration(p) if self.is_calibrated else p
+            for p in eval_raw_probs
+        ]
+        y_pred_eval = [max(p, key=p.get) for p in eval_cal_probs]
+        eval_metrics = evaluate_probability_metrics(y_eval, y_pred_eval, eval_cal_probs)
+
+        n_feats = len(self.feature_names)
+        feat_imp_sum = [0.0] * n_feats
+        for dt in self.native_trees:
+            for idx, imp in enumerate(dt.feature_importances_):
+                if idx < n_feats:
+                    feat_imp_sum[idx] += imp
+        tot_imp = sum(feat_imp_sum)
+        if tot_imp > 0:
+            feat_imp_sum = [v / tot_imp for v in feat_imp_sum]
+        else:
+            feat_imp_sum = [1.0 / max(1, n_feats)] * n_feats
+
+        importances = [
+            {"feature": k, "importance": round(float(v), 4)}
+            for k, v in zip(self.feature_names, feat_imp_sum)
+        ]
+        importances.sort(key=lambda x: x["importance"], reverse=True)
+
+        self.metrics = {
+            **eval_metrics,
+            "feature_importance": importances,
+            "model_name": f"NativeEnsemble({model_name})",
+            "split_mode": split_mode,
+            "train_size": len(X_tr),
+            "cal_size": len(X_cal),
+            "eval_size": len(X_eval),
+            "calibration": self.calibration_metrics,
+            "fallback_reason": fallback_reason,
+            "note": "Native Python ensemble fallback — separate train/calibration/eval splits.",
+        }
+        return self.metrics
 
     def predict(self, features: Dict[str, Any]) -> Tuple[str, float, Dict[str, float]]:
         """
@@ -492,26 +799,7 @@ class BehavioralClassifier:
         Output is one of: HUMAN, TRADITIONAL_AUTOMATION, AGENTIC_AI
         """
         vec = self.extract_feature_vector(features)
-        raw_prob_dict = None
-
-        # Scikit-learn model inference if available
-        if self.sklearn_model:
-            try:
-                probs = self.sklearn_model.predict_proba([vec])[0]
-                classes = list(self.sklearn_model.classes_)
-                raw_prob_dict = {c: float(probs[classes.index(c)]) if c in classes else 0.0 for c in CLASS_LABELS}
-            except Exception:
-                pass
-
-        # Native Ensemble Inference
-        if raw_prob_dict is None and self.native_trees:
-            accum_probs = {c: 0.0 for c in CLASS_LABELS}
-            for dt in self.native_trees:
-                _, p = dt.predict_one(vec)
-                for c in CLASS_LABELS:
-                    accum_probs[c] += p.get(c, 0.0)
-            n_trees = len(self.native_trees)
-            raw_prob_dict = {c: round(accum_probs[c] / n_trees, 4) for c in CLASS_LABELS}
+        raw_prob_dict = self._raw_proba_one(vec)
 
         if raw_prob_dict is not None:
             calibrated_probs = self.apply_calibration(raw_prob_dict) if self.is_calibrated else raw_prob_dict
@@ -531,19 +819,16 @@ class BehavioralClassifier:
         llm_gap = features.get("llm_inference_gap_ratio", 0.0)
         jerk_ratio = features.get("jerk_to_velocity_ratio", 0.0)
 
-        # 1. Agentic AI profile check
         if (planning_pause > 0.25 and nav_segments >= 2) or (adaptation > 0.35 and planning_pause > 0.15) or llm_gap > 0.20:
             return "AGENTIC_AI", 84.0, {
                 "HUMAN": 0.10, "TRADITIONAL_AUTOMATION": 0.06, "AGENTIC_AI": 0.84
             }
 
-        # 2. Traditional Automation check (uniform keystrokes, short hold times, rigid lines, or Gaussian noise)
         if (key_count >= 4 and (key_cv < 0.18 or (0 < key_hold < 35.0))) or (straightness > 0.94 and (key_cv < 0.22 or micro_c <= 2)) or jerk_ratio > 45.0:
             return "TRADITIONAL_AUTOMATION", 86.0, {
                 "HUMAN": 0.08, "TRADITIONAL_AUTOMATION": 0.86, "AGENTIC_AI": 0.06
             }
 
-        # 3. Organic Human behavior
         if micro_c >= 3 and straightness < 0.88 and (key_count < 4 or (key_cv >= 0.25 and key_hold >= 40.0)):
             return "HUMAN", 88.0, {
                 "HUMAN": 0.88, "TRADITIONAL_AUTOMATION": 0.06, "AGENTIC_AI": 0.06
@@ -572,7 +857,7 @@ class BehavioralClassifier:
         orig_names = self.feature_names
         if feature_names:
             self.feature_names = feature_names
-        result = self.train(X, y, model_name="RandomForest")
+        result = self.train(X, y, model_name="ExtraTrees")
         if feature_names:
             self.feature_names = orig_names
         return result
@@ -581,25 +866,7 @@ class BehavioralClassifier:
         """
         Predicts directly from a pre-projected float vector (used by experiments.py).
         """
-        raw_prob_dict = None
-        if self.sklearn_model:
-            try:
-                probs = self.sklearn_model.predict_proba([x])[0]
-                classes = list(self.sklearn_model.classes_)
-                raw_prob_dict = {c: float(probs[classes.index(c)]) if c in classes else 0.0
-                                 for c in CLASS_LABELS}
-            except Exception:
-                pass
-
-        if raw_prob_dict is None and self.native_trees:
-            accum = {c: 0.0 for c in CLASS_LABELS}
-            for dt in self.native_trees:
-                _, p = dt.predict_one(x)
-                for c in CLASS_LABELS:
-                    accum[c] += p.get(c, 0.0)
-            n = len(self.native_trees)
-            raw_prob_dict = {c: round(accum[c] / n, 4) for c in CLASS_LABELS}
-
+        raw_prob_dict = self._raw_proba_one(x)
         if raw_prob_dict is not None:
             calibrated = self.apply_calibration(raw_prob_dict) if self.is_calibrated else raw_prob_dict
             top_class = max(calibrated, key=calibrated.get)
@@ -610,10 +877,12 @@ class BehavioralClassifier:
     def get_feature_importance(
         self, feature_names: Optional[List[str]] = None
     ) -> List[Dict[str, Any]]:
-        """Returns feature importance from trained sklearn model or native ensemble."""
+        """Returns feature importance from trained sklearn model or cached/native metrics."""
+        if self.metrics.get("feature_importance"):
+            return self.metrics["feature_importance"]
         if self.sklearn_model and hasattr(self.sklearn_model, "feature_importances_"):
             names = feature_names or self.feature_names
             pairs = list(zip(names, self.sklearn_model.feature_importances_))
             pairs.sort(key=lambda x: x[1], reverse=True)
             return [{"feature": k, "importance": round(float(v), 5)} for k, v in pairs]
-        return self.metrics.get("feature_importance", [])
+        return []

@@ -1,0 +1,370 @@
+{
+  "session_id": "dev_traditional_automation_stealth_humanized_bot_forum_120",
+  "visitor_id": "vis_dev_traditional_automation_120",
+  "task": "forum",
+  "start_time": 1724907200000,
+  "end_time": 1724907210157,
+  "duration_ms": 10157.0,
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "stealth_humanized_bot",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_stealth_humanized_bot",
+  "browser_signals": {
+    "webdriver": false,
+    "screen_width": 1366,
+    "screen_height": 840,
+    "viewport_width": 1366,
+    "viewport_height": 840,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 4,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 247,
+      "y": 203,
+      "t": 152,
+      "type": "move"
+    },
+    {
+      "x": 348,
+      "y": 238,
+      "t": 187,
+      "type": "move"
+    },
+    {
+      "x": 393,
+      "y": 245,
+      "t": 213,
+      "type": "move"
+    },
+    {
+      "x": 432,
+      "y": 264,
+      "t": 245,
+      "type": "move"
+    },
+    {
+      "x": 479,
+      "y": 274,
+      "t": 281,
+      "type": "move"
+    },
+    {
+      "x": 522,
+      "y": 291,
+      "t": 321,
+      "type": "move"
+    },
+    {
+      "x": 566,
+      "y": 296,
+      "t": 364,
+      "type": "move"
+    },
+    {
+      "x": 606,
+      "y": 310,
+      "t": 406,
+      "type": "move"
+    },
+    {
+      "x": 652,
+      "y": 319,
+      "t": 449,
+      "type": "move"
+    },
+    {
+      "x": 691,
+      "y": 329,
+      "t": 489,
+      "type": "move"
+    },
+    {
+      "x": 729,
+      "y": 333,
+      "t": 525,
+      "type": "move"
+    },
+    {
+      "x": 767,
+      "y": 339,
+      "t": 557,
+      "type": "move"
+    },
+    {
+      "x": 799,
+      "y": 340,
+      "t": 583,
+      "type": "move"
+    },
+    {
+      "x": 859,
+      "y": 334,
+      "t": 614,
+      "type": "move"
+    },
+    {
+      "x": 879,
+      "y": 327,
+      "t": 618,
+      "type": "move"
+    },
+    {
+      "x": 880,
+      "y": 327,
+      "t": 1785,
+      "type": "move"
+    },
+    {
+      "x": 807,
+      "y": 354,
+      "t": 1805,
+      "type": "move"
+    },
+    {
+      "x": 759,
+      "y": 372,
+      "t": 1841,
+      "type": "move"
+    },
+    {
+      "x": 738,
+      "y": 378,
+      "t": 1865,
+      "type": "move"
+    },
+    {
+      "x": 713,
+      "y": 385,
+      "t": 1892,
+      "type": "move"
+    },
+    {
+      "x": 692,
+      "y": 394,
+      "t": 1923,
+      "type": "move"
+    },
+    {
+      "x": 672,
+      "y": 404,
+      "t": 1957,
+      "type": "move"
+    },
+    {
+      "x": 650,
+      "y": 407,
+      "t": 1994,
+      "type": "move"
+    },
+    {
+      "x": 629,
+      "y": 422,
+      "t": 2033,
+      "type": "move"
+    },
+    {
+      "x": 606,
+      "y": 427,
+      "t": 2073,
+      "type": "move"
+    },
+    {
+      "x": 585,
+      "y": 436,
+      "t": 2116,
+      "type": "move"
+    },
+    {
+      "x": 563,
+      "y": 442,
+      "t": 2159,
+      "type": "move"
+    },
+    {
+      "x": 541,
+      "y": 454,
+      "t": 2203,
+      "type": "move"
+    },
+    {
+      "x": 521,
+      "y": 459,
+      "t": 2246,
+      "type": "move"
+    },
+    {
+      "x": 498,
+      "y": 466,
+      "t": 2289,
+      "type": "move"
+    },
+    {
+      "x": 480,
+      "y": 473,
+      "t": 2332,
+      "type": "move"
+    },
+    {
+      "x": 455,
+      "y": 477,
+      "t": 2372,
+      "type": "move"
+    },
+    {
+      "x": 438,
+      "y": 490,
+      "t": 2411,
+      "type": "move"
+    },
+    {
+      "x": 420,
+      "y": 495,
+      "t": 2448,
+      "type": "move"
+    },
+    {
+      "x": 395,
+      "y": 501,
+      "t": 2482,
+      "type": "move"
+    },
+    {
+      "x": 376,
+      "y": 510,
+      "t": 2513,
+      "type": "move"
+    },
+    {
+      "x": 352,
+      "y": 520,
+      "t": 2540,
+      "type": "move"
+    },
+    {
+      "x": 326,
+      "y": 523,
+      "t": 2564,
+      "type": "move"
+    },
+    {
+      "x": 308,
+      "y": 537,
+      "t": 2584,
+      "type": "move"
+    },
+    {
+      "x": 265,
+      "y": 551,
+      "t": 2611,
+      "type": "move"
+    },
+    {
+      "x": 220,
+      "y": 567,
+      "t": 2620,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 2017,
+      "interval": 0,
+      "hold": 0,
+      "is_paste": false,
+      "is_trusted": true,
+      "is_programmatic": true,
+      "input_type": "insertText",
+      "length_delta": 12
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 507,
+      "scroll_y": 419,
+      "delta_y": 419
+    },
+    {
+      "t": 666,
+      "scroll_y": 838,
+      "delta_y": 419
+    },
+    {
+      "t": 824,
+      "scroll_y": 1257,
+      "delta_y": 419
+    },
+    {
+      "t": 950,
+      "scroll_y": 1676,
+      "delta_y": 419
+    },
+    {
+      "t": 1126,
+      "scroll_y": 2095,
+      "delta_y": 419
+    },
+    {
+      "t": 1236,
+      "scroll_y": 2514,
+      "delta_y": 419
+    },
+    {
+      "t": 1340,
+      "scroll_y": 2933,
+      "delta_y": 419
+    },
+    {
+      "t": 1505,
+      "scroll_y": 3352,
+      "delta_y": 419
+    },
+    {
+      "t": 1636,
+      "scroll_y": 3771,
+      "delta_y": 419
+    },
+    {
+      "t": 1782,
+      "scroll_y": 4190,
+      "delta_y": 419
+    }
+  ],
+  "click_events": [
+    {
+      "x": 880,
+      "y": 327,
+      "t": 1937,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 220,
+      "y": 567,
+      "t": 3935,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "filter_applied",
+      "t": 3554,
+      "details": {}
+    },
+    {
+      "action": "quantity_updated",
+      "t": 6602,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 9141,
+      "details": {}
+    }
+  ]
+}

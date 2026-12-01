@@ -1,0 +1,320 @@
+{
+  "feature_ablation": [
+    {
+      "feature_group": "baseline_26",
+      "n_features": 26,
+      "internal_test": {
+        "accuracy": 0.9924,
+        "macro_f1": 0.9931,
+        "ece": 0.0094
+      },
+      "synth_dev": {
+        "accuracy": 0.975,
+        "macro_f1": 0.9749,
+        "ece": 0.0166
+      },
+      "real_dev_bots": {
+        "accuracy": 0.375,
+        "ece": 0.553
+      }
+    },
+    {
+      "feature_group": "+keyboard_holds_and_paste",
+      "n_features": 29,
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.0158
+      },
+      "synth_dev": {
+        "accuracy": 0.9722,
+        "macro_f1": 0.972,
+        "ece": 0.0217
+      },
+      "real_dev_bots": {
+        "accuracy": 0.5,
+        "ece": 0.4405
+      }
+    },
+    {
+      "feature_group": "+normalized_kinematics",
+      "n_features": 36,
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.0103
+      },
+      "synth_dev": {
+        "accuracy": 0.9722,
+        "macro_f1": 0.972,
+        "ece": 0.0272
+      },
+      "real_dev_bots": {
+        "accuracy": 0.625,
+        "ece": 0.2018
+      }
+    },
+    {
+      "feature_group": "+rhythm_and_trust",
+      "n_features": 42,
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.004
+      },
+      "synth_dev": {
+        "accuracy": 0.975,
+        "macro_f1": 0.9749,
+        "ece": 0.0226
+      },
+      "real_dev_bots": {
+        "accuracy": 0.5,
+        "ece": 0.3384
+      }
+    },
+    {
+      "feature_group": "+presence_and_trust",
+      "n_features": 46,
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.0032
+      },
+      "synth_dev": {
+        "accuracy": 0.9778,
+        "macro_f1": 0.9778,
+        "ece": 0.0217
+      },
+      "real_dev_bots": {
+        "accuracy": 0.625,
+        "ece": 0.2934
+      }
+    },
+    {
+      "feature_group": "+vetted_v2",
+      "n_features": 50,
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.0019
+      },
+      "synth_dev": {
+        "accuracy": 0.9778,
+        "macro_f1": 0.9778,
+        "ece": 0.017
+      },
+      "real_dev_bots": {
+        "accuracy": 0.9375,
+        "ece": 0.1911
+      }
+    },
+    {
+      "feature_group": "vetted_v2_normalized",
+      "n_features": 47,
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.0023
+      },
+      "synth_dev": {
+        "accuracy": 0.9778,
+        "macro_f1": 0.9778,
+        "ece": 0.016
+      },
+      "real_dev_bots": {
+        "accuracy": 0.875,
+        "ece": 0.0989
+      }
+    }
+  ],
+  "selected_feature_group": "+vetted_v2",
+  "selected_features": [
+    "straightness_ratio",
+    "mean_velocity",
+    "velocity_std",
+    "acceleration_std",
+    "jerk_mean",
+    "micro_corrections",
+    "direction_changes",
+    "pause_time_ratio",
+    "jerk_to_velocity_ratio",
+    "target_approach_deceleration_ratio",
+    "velocity_autocorrelation",
+    "key_latency_cv",
+    "key_uniformity_score",
+    "scroll_velocity_std",
+    "scroll_discrete_jump_ratio",
+    "interaction_density",
+    "first_action_delay_ms",
+    "planning_pause_ratio",
+    "llm_inference_gap_ratio",
+    "action_burstiness_score",
+    "cursor_teleport_ratio",
+    "nav_segment_count",
+    "action_interval_variance",
+    "adaptation_score",
+    "interaction_diversity_score",
+    "webdriver_flag",
+    "has_mouse_events",
+    "has_keyboard_events",
+    "has_scroll_events",
+    "key_event_count",
+    "effective_key_hold_ms",
+    "key_hold_valid",
+    "key_has_robotic_hold",
+    "key_hold_time_std",
+    "key_paste_ratio",
+    "segment_straightness_mean",
+    "normalized_path_length",
+    "normalized_mean_velocity",
+    "velocity_cv",
+    "velocity_iqr_ratio",
+    "dt_cv",
+    "micro_corrections_per_event",
+    "micro_corrections_per_sec",
+    "scroll_velocity_cv",
+    "mouse_to_click_gap_mean_ms",
+    "scroll_to_click_ratio",
+    "action_interval_cv",
+    "pause_entropy",
+    "untrusted_event_ratio",
+    "programmatic_input_ratio"
+  ],
+  "model_comparison": [
+    {
+      "model": "LogisticRegression",
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.001,
+        "brier": 0.0001
+      },
+      "synth_dev": {
+        "accuracy": 0.9889,
+        "macro_f1": 0.9889,
+        "ece": 0.0114,
+        "brier": 0.0188
+      },
+      "real_dev_bots": {
+        "accuracy": 0.4375,
+        "ece": 0.556
+      },
+      "loso_mean_accuracy": 0.8427,
+      "loso_by_subtype": {
+        "stealth_humanized_bot": 1.0,
+        "straight_mouse_human": 0.7692,
+        "fast_agent": 0.9667,
+        "evasive": 0.7083,
+        "mobile_touch": 0.7692
+      }
+    },
+    {
+      "model": "RandomForest",
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.0046,
+        "brier": 0.0009
+      },
+      "synth_dev": {
+        "accuracy": 0.9833,
+        "macro_f1": 0.9833,
+        "ece": 0.013,
+        "brier": 0.0242
+      },
+      "real_dev_bots": {
+        "accuracy": 0.375,
+        "ece": 0.4556
+      },
+      "loso_mean_accuracy": 0.656,
+      "loso_by_subtype": {
+        "stealth_humanized_bot": 0.2917,
+        "straight_mouse_human": 1.0,
+        "fast_agent": 0.5333,
+        "evasive": 0.9167,
+        "mobile_touch": 0.5385
+      }
+    },
+    {
+      "model": "ExtraTrees",
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.0019,
+        "brier": 0.0002
+      },
+      "synth_dev": {
+        "accuracy": 0.9778,
+        "macro_f1": 0.9778,
+        "ece": 0.017,
+        "brier": 0.0321
+      },
+      "real_dev_bots": {
+        "accuracy": 0.9375,
+        "ece": 0.1911
+      },
+      "loso_mean_accuracy": 0.891,
+      "loso_by_subtype": {
+        "stealth_humanized_bot": 1.0,
+        "straight_mouse_human": 1.0,
+        "fast_agent": 1.0,
+        "evasive": 0.9167,
+        "mobile_touch": 0.5385
+      }
+    },
+    {
+      "model": "GradientBoosting",
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.0005,
+        "brier": 0.0
+      },
+      "synth_dev": {
+        "accuracy": 0.9944,
+        "macro_f1": 0.9944,
+        "ece": 0.0053,
+        "brier": 0.0105
+      },
+      "real_dev_bots": {
+        "accuracy": 0.8125,
+        "ece": 0.1765
+      },
+      "loso_mean_accuracy": 0.5349,
+      "loso_by_subtype": {
+        "stealth_humanized_bot": 0.4583,
+        "straight_mouse_human": 1.0,
+        "fast_agent": 0.3667,
+        "evasive": 0.5417,
+        "mobile_touch": 0.3077
+      }
+    },
+    {
+      "model": "HistGradientBoosting",
+      "internal_test": {
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "ece": 0.0,
+        "brier": 0.0
+      },
+      "synth_dev": {
+        "accuracy": 0.9861,
+        "macro_f1": 0.9861,
+        "ece": 0.0127,
+        "brier": 0.0246
+      },
+      "real_dev_bots": {
+        "accuracy": 0.625,
+        "ece": 0.3402
+      },
+      "loso_mean_accuracy": 0.6431,
+      "loso_by_subtype": {
+        "stealth_humanized_bot": 0.4583,
+        "straight_mouse_human": 1.0,
+        "fast_agent": 0.6,
+        "evasive": 0.5417,
+        "mobile_touch": 0.6154
+      }
+    }
+  ]
+}

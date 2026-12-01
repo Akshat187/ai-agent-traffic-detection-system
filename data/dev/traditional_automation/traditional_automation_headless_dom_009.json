@@ -1,0 +1,61 @@
+{
+  "session_id": "dev_traditional_automation_headless_dom_forum_009",
+  "visitor_id": "vis_dev_traditional_automation_009",
+  "task": "forum",
+  "start_time": 1724900540000,
+  "end_time": 1724900540485,
+  "duration_ms": 485.0,
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "headless_dom",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_headless_dom",
+  "browser_signals": {
+    "webdriver": true,
+    "screen_width": 1280,
+    "screen_height": 800,
+    "viewport_width": 1280,
+    "viewport_height": 800,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 2,
+    "platform": "Linux x86_64",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [],
+  "keyboard_events": [],
+  "scroll_events": [],
+  "click_events": [
+    {
+      "x": 400,
+      "y": 300,
+      "t": 78,
+      "target_category": "button",
+      "is_trusted": false
+    },
+    {
+      "x": 600,
+      "y": 500,
+      "t": 122,
+      "target_category": "button",
+      "is_trusted": false
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 58,
+      "details": {}
+    },
+    {
+      "action": "item_selected",
+      "t": 122,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 237,
+      "details": {}
+    }
+  ]
+}

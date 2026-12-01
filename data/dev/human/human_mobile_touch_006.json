@@ -1,0 +1,166 @@
+{
+  "session_id": "dev_human_mobile_touch_forum_006",
+  "visitor_id": "vis_dev_human_006",
+  "task": "forum",
+  "start_time": 1724900360000,
+  "end_time": 1724900374107,
+  "duration_ms": 14107.0,
+  "ground_truth_label": "HUMAN",
+  "subtype": "mobile_touch",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_mobile_touch",
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "touch",
+    "screen_width": 390,
+    "screen_height": 844,
+    "viewport_width": 1440,
+    "viewport_height": 720,
+    "device_pixel_ratio": 1.25,
+    "touch_support": true,
+    "hardware_concurrency": 4,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [],
+  "keyboard_events": [
+    {
+      "t": 3654,
+      "interval": 135.2,
+      "hold": 122,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3810,
+      "interval": 156.1,
+      "hold": 87,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4010,
+      "interval": 200.9,
+      "hold": 157,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4184,
+      "interval": 174.0,
+      "hold": 154,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4311,
+      "interval": 127.3,
+      "hold": 161,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4451,
+      "interval": 140.7,
+      "hold": 164,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4611,
+      "interval": 161.0,
+      "hold": 97,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4862,
+      "interval": 251.8,
+      "hold": 138,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4941,
+      "interval": 79.6,
+      "hold": 63,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 5113,
+      "interval": 173.0,
+      "hold": 154,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 5243,
+      "interval": 130.0,
+      "hold": 45,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 5420,
+      "interval": 177.5,
+      "hold": 48,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 5537,
+      "interval": 118.0,
+      "hold": 137,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 5676,
+      "interval": 139.7,
+      "hold": 141,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 5742,
+      "interval": 66.5,
+      "hold": 61,
+      "is_paste": false,
+      "is_trusted": true
+    }
+  ],
+  "scroll_events": [],
+  "click_events": [
+    {
+      "x": 917,
+      "y": 474,
+      "t": 8182,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 1729,
+      "details": {}
+    },
+    {
+      "action": "filter_applied",
+      "t": 5343,
+      "details": {}
+    },
+    {
+      "action": "item_selected",
+      "t": 7990,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 12819,
+      "details": {}
+    }
+  ]
+}

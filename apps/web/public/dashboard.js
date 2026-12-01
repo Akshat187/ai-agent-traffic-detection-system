@@ -1328,8 +1328,9 @@ async function loadSessionDetails(sessionId) {
     document.getElementById("l1-badge").textContent = `Score: ${v.l1_rule_score}`;
     document.getElementById("l1-badge").className = v.l1_rule_score > 50 ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30";
     
-    document.getElementById("l2-badge").textContent = `Pred: ${v.l2_ml_pred}`;
-    document.getElementById("l2-badge").className = v.l2_ml_pred === "HUMAN" ? "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30" : "font-bold text-indigo-700 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200";
+    const mlConfText = v.l2_ml_confidence != null ? ` (${Number(v.l2_ml_confidence).toFixed(0)}%)` : "";
+    document.getElementById("l2-badge").textContent = `Pred: ${v.l2_ml_pred}${mlConfText}`;
+    document.getElementById("l2-badge").className = v.l2_ml_pred === "HUMAN" ? "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30" : "font-bold text-indigo-300 px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-400/30";
 
     document.getElementById("l3-badge").textContent = v.l3_is_anomaly ? "OUTLIER" : `Normal (${v.l3_anomaly_score > 0 ? '+' : ''}${v.l3_anomaly_score})`;
     document.getElementById("l3-badge").className = v.l3_is_anomaly ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-slate-300 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10";
@@ -1337,16 +1338,22 @@ async function loadSessionDetails(sessionId) {
     document.getElementById("l4-badge").textContent = v.l4_is_replay ? `REPLAY (${(v.l4_replay_similarity * 100).toFixed(0)}%)` : "No Replay";
     document.getElementById("l4-badge").className = v.l4_is_replay ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30";
 
-    document.getElementById("l5-badge").textContent = v.l5_context_valid ? "Valid ✓" : "Violation ⚠️";
-    document.getElementById("l5-badge").className = v.l5_context_valid ? "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30" : "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30";
+    const l5Status = v.l5_status || (v.l5_context_valid ? "valid" : "violated");
+    document.getElementById("l5-badge").textContent = l5Status === "not_applicable" ? "N/A" : (v.l5_context_valid ? "Valid ✓" : "Violation ⚠️");
+    document.getElementById("l5-badge").className = l5Status === "not_applicable"
+      ? "font-bold text-slate-300 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10"
+      : (v.l5_context_valid ? "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30" : "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30");
 
-    // Explainability
+    // Explainability & Layer Conflict Analysis
     document.getElementById("explorer-explanation-text").textContent = v.human_explanation;
     const sigList = document.getElementById("explorer-signals-list");
     if (sigList) {
+      const conflictNote = (v.conflict_analysis && v.conflict_analysis.has_conflict)
+        ? `<div class="text-amber-300 font-semibold border border-amber-400/30 bg-amber-500/10 rounded px-2 py-1 mb-1">⚠ Layer conflict: ${escapeHTML(v.conflict_analysis.formatted || "")}</div>`
+        : "";
       const pos = (v.contributing_signals || []).map(s => `<div class="text-rose-400 font-semibold">+ ${escapeHTML(s)}</div>`).join("");
       const neg = (v.counter_signals || []).map(s => `<div class="text-emerald-300 font-semibold">- ${escapeHTML(s)}</div>`).join("");
-      sigList.innerHTML = pos + neg || '<div class="text-slate-500">No strong anomalies flagged.</div>';
+      sigList.innerHTML = conflictNote + pos + neg || '<div class="text-slate-500">No strong anomalies flagged.</div>';
     }
 
     // Kinematic Feature Grid

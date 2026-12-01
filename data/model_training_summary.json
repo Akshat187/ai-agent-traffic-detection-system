@@ -1,141 +1,203 @@
 {
+  "model_name": "ExtraTrees",
+  "model_version": "v1.2.1-actor-inference",
+  "n_features": 50,
+  "feature_names": [
+    "straightness_ratio",
+    "mean_velocity",
+    "velocity_std",
+    "acceleration_std",
+    "jerk_mean",
+    "micro_corrections",
+    "direction_changes",
+    "pause_time_ratio",
+    "jerk_to_velocity_ratio",
+    "target_approach_deceleration_ratio",
+    "velocity_autocorrelation",
+    "key_latency_cv",
+    "key_uniformity_score",
+    "scroll_velocity_std",
+    "scroll_discrete_jump_ratio",
+    "interaction_density",
+    "first_action_delay_ms",
+    "planning_pause_ratio",
+    "llm_inference_gap_ratio",
+    "action_burstiness_score",
+    "cursor_teleport_ratio",
+    "nav_segment_count",
+    "action_interval_variance",
+    "adaptation_score",
+    "interaction_diversity_score",
+    "webdriver_flag",
+    "has_mouse_events",
+    "has_keyboard_events",
+    "has_scroll_events",
+    "key_event_count",
+    "effective_key_hold_ms",
+    "key_hold_valid",
+    "key_has_robotic_hold",
+    "key_hold_time_std",
+    "key_paste_ratio",
+    "segment_straightness_mean",
+    "normalized_path_length",
+    "normalized_mean_velocity",
+    "velocity_cv",
+    "velocity_iqr_ratio",
+    "dt_cv",
+    "micro_corrections_per_event",
+    "micro_corrections_per_sec",
+    "scroll_velocity_cv",
+    "mouse_to_click_gap_mean_ms",
+    "scroll_to_click_ratio",
+    "action_interval_cv",
+    "pause_entropy",
+    "untrusted_event_ratio",
+    "programmatic_input_ratio"
+  ],
+  "split_mode": "explicit_train_val_test",
+  "train_size": 387,
+  "val_size": 129,
+  "test_size": 132,
   "accuracy": 1.0,
   "precision": 1.0,
   "recall": 1.0,
   "f1": 1.0,
+  "ece": 0.0019,
+  "brier": 0.0002,
   "confusion_matrix": [
     [
-      30,
+      57,
       0,
       0
     ],
     [
       0,
-      16,
+      42,
       0
     ],
     [
       0,
       0,
-      34
+      33
     ]
   ],
   "feature_importance": [
     {
-      "feature": "action_interval_variance",
-      "importance": 0.5644
+      "feature": "programmatic_input_ratio",
+      "importance": 0.0796
     },
     {
-      "feature": "planning_pause_ratio",
-      "importance": 0.1423
-    },
-    {
-      "feature": "micro_corrections",
-      "importance": 0.0769
-    },
-    {
-      "feature": "adaptation_score",
-      "importance": 0.0667
-    },
-    {
-      "feature": "llm_inference_gap_ratio",
-      "importance": 0.0626
-    },
-    {
-      "feature": "velocity_std",
-      "importance": 0.0553
-    },
-    {
-      "feature": "acceleration_std",
-      "importance": 0.0246
-    },
-    {
-      "feature": "straightness_ratio",
-      "importance": 0.0071
-    },
-    {
-      "feature": "mean_velocity",
-      "importance": 0.0
-    },
-    {
-      "feature": "jerk_mean",
-      "importance": 0.0
-    },
-    {
-      "feature": "direction_changes",
-      "importance": 0.0
-    },
-    {
-      "feature": "pause_time_ratio",
-      "importance": 0.0
-    },
-    {
-      "feature": "jerk_to_velocity_ratio",
-      "importance": 0.0
-    },
-    {
-      "feature": "target_approach_deceleration_ratio",
-      "importance": 0.0
-    },
-    {
-      "feature": "velocity_autocorrelation",
-      "importance": 0.0
-    },
-    {
-      "feature": "key_latency_cv",
-      "importance": 0.0
-    },
-    {
-      "feature": "key_uniformity_score",
-      "importance": 0.0
-    },
-    {
-      "feature": "scroll_velocity_std",
-      "importance": 0.0
-    },
-    {
-      "feature": "scroll_discrete_jump_ratio",
-      "importance": 0.0
-    },
-    {
-      "feature": "interaction_density",
-      "importance": 0.0
-    },
-    {
-      "feature": "first_action_delay_ms",
-      "importance": 0.0
-    },
-    {
-      "feature": "action_burstiness_score",
-      "importance": 0.0
-    },
-    {
-      "feature": "cursor_teleport_ratio",
-      "importance": 0.0
-    },
-    {
-      "feature": "nav_segment_count",
-      "importance": 0.0
-    },
-    {
-      "feature": "interaction_diversity_score",
-      "importance": 0.0
+      "feature": "scroll_to_click_ratio",
+      "importance": 0.0615
     },
     {
       "feature": "webdriver_flag",
-      "importance": 0.0
+      "importance": 0.0597
+    },
+    {
+      "feature": "effective_key_hold_ms",
+      "importance": 0.0583
+    },
+    {
+      "feature": "key_hold_time_std",
+      "importance": 0.0507
+    },
+    {
+      "feature": "straightness_ratio",
+      "importance": 0.0413
+    },
+    {
+      "feature": "scroll_velocity_cv",
+      "importance": 0.0403
+    },
+    {
+      "feature": "planning_pause_ratio",
+      "importance": 0.0392
+    },
+    {
+      "feature": "adaptation_score",
+      "importance": 0.0314
+    },
+    {
+      "feature": "action_interval_cv",
+      "importance": 0.0296
+    },
+    {
+      "feature": "velocity_autocorrelation",
+      "importance": 0.0275
+    },
+    {
+      "feature": "pause_time_ratio",
+      "importance": 0.0261
+    },
+    {
+      "feature": "untrusted_event_ratio",
+      "importance": 0.0257
+    },
+    {
+      "feature": "action_interval_variance",
+      "importance": 0.0243
+    },
+    {
+      "feature": "has_keyboard_events",
+      "importance": 0.024
+    },
+    {
+      "feature": "key_has_robotic_hold",
+      "importance": 0.0238
+    },
+    {
+      "feature": "micro_corrections_per_event",
+      "importance": 0.0234
+    },
+    {
+      "feature": "dt_cv",
+      "importance": 0.0215
+    },
+    {
+      "feature": "key_hold_valid",
+      "importance": 0.021
+    },
+    {
+      "feature": "key_latency_cv",
+      "importance": 0.0191
+    },
+    {
+      "feature": "micro_corrections_per_sec",
+      "importance": 0.0167
+    },
+    {
+      "feature": "key_uniformity_score",
+      "importance": 0.0163
+    },
+    {
+      "feature": "nav_segment_count",
+      "importance": 0.0161
+    },
+    {
+      "feature": "scroll_velocity_std",
+      "importance": 0.0156
+    },
+    {
+      "feature": "velocity_cv",
+      "importance": 0.0151
     }
   ],
-  "model_name": "NativeEnsemble(RandomForest)",
   "calibration": {
-    "temperature": 0.3,
-    "pre_ece": 0.0321,
-    "post_ece": 0.0062,
-    "ece_reduction_pct": 80.7,
-    "pre_brier": 0.0194,
-    "post_brier": 0.0011,
-    "brier_reduction_pct": 94.3,
+    "temperature": 0.25,
+    "class_biases": {
+      "HUMAN": 0.0537,
+      "TRADITIONAL_AUTOMATION": -0.2638,
+      "AGENTIC_AI": 0.2101
+    },
+    "val_samples": 129,
+    "pre_ece": 0.0486,
+    "post_ece": 0.0006,
+    "ece_reduction_pct": 98.8,
+    "pre_brier": 0.0113,
+    "post_brier": 0.0001,
+    "brier_reduction_pct": 99.1,
     "status": "calibrated"
   },
-  "note": "Native Python ensemble \u2014 real holdout metrics with Platt / temperature calibration."
+  "note": "Trained strictly on 3-way visitor-grouped synthetic training split; holdout splits and real browser captures are completely excluded."
 }

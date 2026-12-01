@@ -21,6 +21,7 @@ Signal Hierarchy:
 """
 
 import json
+import logging
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 from packages.detection.rules import RuleEngine
@@ -29,6 +30,8 @@ from packages.detection.anomaly import AnomalyDetector
 from packages.detection.replay import ReplayDetector
 from packages.detection.context import ContextValidator
 from packages.version import MODEL_VERSION
+
+logger = logging.getLogger("websense.engine")
 
 # Tasks that have Layer-5 workflow rules. Every other task is "not_applicable".
 WORKFLOW_TASKS = ("shopping", "travel", "forum")
@@ -75,6 +78,121 @@ def load_thresholds(thresholds_path: Optional[Path] = None) -> Dict[str, float]:
     return cfg
 
 
+def build_layer_evidence_and_conflict(
+    ml_pred: str,
+    ml_conf: float,
+    ml_probs: Optional[Dict[str, float]],
+    rule_score: float,
+    rule_flags: List[str],
+    rule_mitigations: Optional[List[str]],
+    anom_score: float,
+    is_anom: bool,
+    anom_reasons: List[str],
+    replay_sim: float,
+    is_replay: bool,
+    matched_id: Optional[str],
+    l5_status: str,
+    ctx_valid: bool,
+    ctx_violations: List[str],
+    final_verdict: str,
+    thresholds: Optional[Dict[str, float]] = None,
+    override_reason: Optional[str] = None,
+) -> tuple:
+    """
+    Constructs structured per-layer evidence (ML probability, Rule, Anomaly,
+    Replay, Context, final Status) and conflict analysis comparing Layer-2 ML
+    against deterministic/anomaly/replay/context layers.
+    """
+    th = thresholds or DEFAULT_THRESHOLDS
+    flags = list(rule_flags or [])
+    mitigations = list(rule_mitigations or [])
+
+    agentic_flags = {
+        "PLANNING_PAUSE_DELIBERATION_PATTERN",
+        "LLM_TOKEN_INFERENCE_DELIBERATION_CADENCE",
+        "SEGMENTED_GOAL_DIRECTED_TRAJECTORY",
+    }
+    if (agentic_flags & set(flags)) and rule_score < th["rule_automation_high"]:
+        rule_implied = "AGENTIC_AI"
+    elif rule_score >= th["rule_automation_med"]:
+        rule_implied = "TRADITIONAL_AUTOMATION"
+    elif rule_score <= th["human_max_rule_score"] and "ABNORMAL_LINEAR_MOUSE_PATH" not in flags:
+        rule_implied = "HUMAN"
+    else:
+        rule_implied = "UNCERTAIN"
+
+    disagreeing_layers: List[str] = []
+    if ml_pred != "UNCERTAIN" and ml_pred != final_verdict:
+        disagreeing_layers.append("ML")
+    if rule_implied != "UNCERTAIN" and rule_implied != final_verdict:
+        disagreeing_layers.append("Rule")
+    if is_anom and final_verdict == "HUMAN":
+        disagreeing_layers.append("Anomaly")
+    if is_replay and final_verdict != "TRADITIONAL_AUTOMATION":
+        disagreeing_layers.append("Replay")
+    if not ctx_valid and final_verdict == "HUMAN":
+        disagreeing_layers.append("Context")
+
+    ctx_label = (
+        "Valid"
+        if l5_status == "valid"
+        else ("Violated" if l5_status == "violated" or not ctx_valid else "N/A")
+    )
+
+    layer_evidence = {
+        "ml_probability": {
+            "predicted": ml_pred,
+            "confidence": round(float(ml_conf), 2),
+            "probabilities": {k: round(float(v), 4) for k, v in (ml_probs or {}).items()},
+        },
+        "rule_evidence": {
+            "score": round(float(rule_score), 2),
+            "flags": flags,
+            "mitigations": mitigations,
+            "implied_class": rule_implied,
+        },
+        "anomaly_evidence": {
+            "score": round(float(anom_score), 3),
+            "is_anomaly": bool(is_anom),
+            "reasons": list(anom_reasons or []),
+        },
+        "replay_evidence": {
+            "similarity": round(float(replay_sim), 4),
+            "is_replay": bool(is_replay),
+            "matched_session_id": matched_id,
+        },
+        "context_evidence": {
+            "status": l5_status,
+            "valid": bool(ctx_valid),
+            "violations": list(ctx_violations or []),
+        },
+        "status": final_verdict,
+    }
+
+    ml_overridden = ml_pred != "UNCERTAIN" and ml_pred != final_verdict
+    conflict_analysis = {
+        "has_conflict": ml_overridden or bool(disagreeing_layers),
+        "ml_overridden": ml_overridden,
+        "ml_prediction": ml_pred,
+        "ml_confidence": round(float(ml_conf), 2),
+        "rule_score": round(float(rule_score), 2),
+        "rule_implied": rule_implied,
+        "anomaly": bool(is_anom),
+        "replay": bool(is_replay),
+        "context_status": l5_status,
+        "context_valid": bool(ctx_valid),
+        "final_prediction": final_verdict,
+        "disagreeing_layers": disagreeing_layers,
+        "override_reason": override_reason,
+        "formatted": (
+            f"ML prediction: {ml_pred} | ML confidence: {ml_conf:.1f}% | "
+            f"Rule score: {rule_score:.1f} | Anomaly: {is_anom} | "
+            f"Replay: {is_replay} | Context: {ctx_label} | Final prediction: {final_verdict}"
+        ),
+    }
+    return layer_evidence, conflict_analysis
+
+
 class DecisionEngine:
     """Master Actor Inference Engine for WebSense.
 
@@ -102,11 +220,14 @@ class DecisionEngine:
         self.anomaly = AnomalyDetector()
         self.replay = ReplayDetector(similarity_threshold=0.96)
         self.context = ContextValidator()
+        self.conflict_log: List[Dict[str, Any]] = []
+        self.ml_init_status = "uninitialized"
+        self.ml_init_error: Optional[str] = None
         if not skip_bootstrap:
             self._bootstrap_ml()
 
     def _bootstrap_ml(self):
-        """Loads pre-trained behavioral classifier artifact if present, else trains & calibrates from data/dev/ or seeds (NEVER data/test/)."""
+        """Loads pre-trained behavioral classifier artifact if present, else trains on disjoint procedural seeds (NEVER dev or frozen test data)."""
         try:
             import pickle
             from packages.core.features import extract_all_features
@@ -120,53 +241,59 @@ class DecisionEngine:
                     except ImportError:
                         with open(model_path, "rb") as mf:
                             artifact = pickle.load(mf)
-                    if isinstance(artifact, BehavioralClassifier):
-                        self.ml = artifact
+                    loaded_clf = (
+                        artifact["classifier"]
+                        if isinstance(artifact, dict) and "classifier" in artifact
+                        else artifact
+                    )
+                    if isinstance(loaded_clf, BehavioralClassifier) and getattr(loaded_clf, "is_trained", False):
+                        self.ml = loaded_clf
+                        self.ml_init_status = "loaded_artifact"
+                        self.ml_init_error = None
                         return
-                    elif isinstance(artifact, dict) and "classifier" in artifact:
-                        self.ml = artifact["classifier"]
-                        return
-                except Exception:
-                    pass
+                    logger.warning("Model artifact at %s was invalid or untrained; retraining from procedural seeds.", model_path)
+                    self.ml_init_error = f"Invalid or untrained artifact at {model_path}"
+                except Exception as load_exc:
+                    logger.warning("Failed to load model artifact %s (%s); retraining from procedural seeds.", model_path, load_exc)
+                    self.ml_init_error = f"Artifact load failed: {type(load_exc).__name__}: {load_exc}"
 
-            dev_dir = Path(__file__).resolve().parent.parent.parent / "data" / "dev"
+            # Fallback bootstrap strictly uses disjoint procedural training seeds (never dev/ or frozen holdout)
+            from packages.generators.seed_data import generate_synthetic_session
+            import random
+            rng = random.Random(202601)
             X, y = [], []
+            subtypes = {
+                "HUMAN": [
+                    "organic_mouse", "browsing_human", "keyboard_focused", "prompt_typing",
+                    "fast_power_user", "mobile_touch", "copy_paste_filler",
+                    "slow_network_lag", "straight_mouse_human",
+                ],
+                "TRADITIONAL_AUTOMATION": [
+                    "deterministic", "randomized", "evasive", "headless_dom",
+                    "stealth_humanized_bot",
+                ],
+                "AGENTIC_AI": ["trajectory_agent", "dom_agent", "hybrid_agent", "fast_agent"],
+            }
+            for cls, st_list in subtypes.items():
+                for task in ["shopping", "travel", "forum"]:
+                    for st in st_list:
+                        for i in range(6):
+                            s = generate_synthetic_session(cls, task, index=i, subtype=st, seed=rng.randint(1000000, 9999999))
+                            f = extract_all_features(s)
+                            X.append(self.ml.extract_feature_vector(f))
+                            y.append(cls)
 
-            if dev_dir.exists():
-                for cls in ["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"]:
-                    cls_dir = dev_dir / cls.lower()
-                    if cls_dir.exists():
-                        for json_file in cls_dir.glob("*.json"):
-                            try:
-                                with open(json_file, "r", encoding="utf-8") as f:
-                                    s = json.load(f)
-                                f_dict = extract_all_features(s)
-                                X.append(self.ml.extract_feature_vector(f_dict))
-                                y.append(cls)
-                            except Exception:
-                                pass
-
-            # If benchmark directory is empty or insufficient (< 12 samples), supplement with procedural seeds
-            if len(X) < 12:
-                from packages.generators.seed_data import generate_synthetic_session
-                import random
-                rng = random.Random(42)
-                subtypes = {
-                    "HUMAN": ["organic_mouse", "keyboard_focused"],
-                    "TRADITIONAL_AUTOMATION": ["deterministic", "randomized", "evasive", "headless_dom"],
-                    "AGENTIC_AI": ["trajectory_agent", "dom_agent", "hybrid_agent"],
-                }
-                for cls, st_list in subtypes.items():
-                    for task in ["shopping", "travel", "forum"]:
-                        for st in st_list:
-                            for i in range(5):
-                                s = generate_synthetic_session(cls, task, index=i, subtype=st, seed=rng.randint(0, 1000000))
-                                f = extract_all_features(s)
-                                X.append(self.ml.extract_feature_vector(f))
-                                y.append(cls)
-
-            self.ml.train(X, y)
+            metrics = self.ml.train(X, y)
+            if isinstance(metrics, dict) and "error" in metrics:
+                self.ml_init_status = "training_error"
+                self.ml_init_error = str(metrics["error"])
+                logger.warning("Procedural ML bootstrap returned error: %s", self.ml_init_error)
+            else:
+                self.ml_init_status = "bootstrapped_procedural"
         except Exception as e:
+            self.ml_init_status = "heuristic_fallback"
+            self.ml_init_error = f"{type(e).__name__}: {e}"
+            logger.warning("ML bootstrap failed — classifier will use heuristic fallback. Error: %s", self.ml_init_error)
             print(f"[WebSense] WARNING: ML bootstrap failed — classifier will use heuristic fallback. Error: {e}")
 
     def evaluate_session(
@@ -220,8 +347,29 @@ class DecisionEngine:
                 if total_interactions == 0
                 else f"insufficient events ({total_interactions} recorded; minimum 5 diverse events required for kinematic analysis)"
             )
+            layer_evidence, conflict_analysis = build_layer_evidence_and_conflict(
+                ml_pred="UNCERTAIN",
+                ml_conf=50.0,
+                ml_probs={"UNCERTAIN": 1.0},
+                rule_score=rule_score if rule_score > 0 else 0.0,
+                rule_flags=rule_flags,
+                rule_mitigations=rule_mitigations,
+                anom_score=0.0,
+                is_anom=False,
+                anom_reasons=[],
+                replay_sim=0.0,
+                is_replay=False,
+                matched_id=None,
+                l5_status="not_applicable",
+                ctx_valid=True,
+                ctx_violations=[],
+                final_verdict="UNCERTAIN",
+                thresholds=self.thresholds,
+                override_reason="low_signal_gate",
+            )
             return {
                 "final_verdict": "UNCERTAIN",
+                "decision_status": "UNCERTAIN",
                 "confidence": 50.0,
                 "risk_score": 0.0,
                 "l1_rule_score": rule_score if rule_score > 0 else 0.0,
@@ -246,6 +394,8 @@ class DecisionEngine:
                     f"The session does not contain sufficient kinematic or temporal data to reliably determine actor class. "
                     f"Classification is an evidence-based behavioral estimate."
                 ),
+                "layer_evidence": layer_evidence,
+                "conflict_analysis": conflict_analysis,
                 "fallback_used": True,
                 "model_version": MODEL_VERSION,
             }
@@ -304,6 +454,7 @@ class DecisionEngine:
         key_count = features.get("key_event_count", 0)
         key_hold = features.get("key_mean_hold_time", 0.0)
         has_robotic_hold = (0.0 < key_hold < 18.0) or (0.0 < key_hold < 25.0 and key_cv < 0.10)
+        is_uniform_keys = (key_count >= 10 and key_cv < th["key_cv_automation_max"]) or (key_count >= 4 and key_cv < 0.11)
 
         # Evasive bots injecting Gaussian coordinate noise:
         # Evasive bots add artificial jitter to simulate tremor, but they lack human neuromuscular
@@ -333,19 +484,19 @@ class DecisionEngine:
                 f"Abnormally linear mouse trajectory (straightness: {straightness:.2f}) — consistent with scripted automation"
             )
             risk += 25.0
-        elif (straightness < 0.90 or features.get("micro_corrections", 0) >= 3) and not is_artificial_jitter and (key_count < 4 or (key_cv >= 0.20 and not has_robotic_hold)):
+        elif (straightness < 0.90 or features.get("micro_corrections", 0) >= 3) and not is_artificial_jitter and (key_count < 4 or (key_cv >= 0.18 and not has_robotic_hold)):
             counter_signals.append(
                 f"Natural human trajectory dynamics with {features.get('micro_corrections', 0)} micro-corrections"
             )
             risk -= 25.0
 
         # Keystroke cadence
-        if key_count >= 4 and (key_cv < th["key_cv_automation_max"] or has_robotic_hold):
+        if key_count >= 4 and (is_uniform_keys or has_robotic_hold):
             contributing_signals.append(
                 f"Synthetic uniform typing cadence (CV: {key_cv:.3f}, hold: {key_hold:.0f}ms) — characteristic of automation"
             )
             risk += 30.0
-        elif key_count >= 4 and key_cv > 0.20 and not has_robotic_hold:
+        elif key_count >= 4 and key_cv >= 0.18 and not has_robotic_hold:
             counter_signals.append(f"Organic typing rhythm variation (CV: {key_cv:.2f}, hold: {key_hold:.0f}ms)")
             risk -= 15.0
 
@@ -431,11 +582,12 @@ class DecisionEngine:
 
         # Note: env signals are summarized in rule_flags but NOT used as primary classifier
 
-        # ── ACTOR CLASSIFICATION LOGIC ────────────────────────────────────────
+        # ── ACTOR CLASSIFICATION LOGIC (Evidence-Based Multi-Layer Fusion) ──────
 
         final_verdict = "UNCERTAIN"
         confidence = 50.0
         fallback_used = False
+        override_reason: Optional[str] = None
 
         # Organic human kinematics protection: humans naturally have micro-corrections (hand tremor)
         # and curved Bézier paths. An organic human pausing to read must not be called AGENTIC_AI.
@@ -445,18 +597,34 @@ class DecisionEngine:
             and not is_artificial_jitter
             and (features.get("micro_corrections", 0) >= 4 or (features.get("micro_corrections", 0) >= 2 and straightness < 0.88))
             and not features.get("webdriver_flag")
-            and (key_count < 4 or (key_cv >= 0.20 and not has_robotic_hold))
+            and (key_count < 4 or (not is_uniform_keys and not has_robotic_hold))
         )
 
         untrusted_ratio = features.get("untrusted_event_ratio", 0.0)
         prog_input_ratio = features.get("programmatic_input_ratio", 0.0)
         has_scripted_input = (
-            (key_count >= 4 and (key_cv < th["key_cv_automation_max"] or has_robotic_hold))
+            (key_count >= 4 and (is_uniform_keys or has_robotic_hold))
             or is_artificial_jitter
         )
+
+        # Calibrated ML strength flags (tuned against dev/real conflicts rather than blind overrides)
+        strong_human_ml = (
+            ml_pred == "HUMAN"
+            and ml_conf >= th["ml_human_override_conf"]
+            and not features.get("webdriver_flag")
+            and not is_artificial_jitter
+            and not has_robotic_hold
+            and untrusted_ratio <= 0.15
+            and prog_input_ratio <= 0.25
+        )
+        strong_agentic_ml = (
+            ml_pred == "AGENTIC_AI"
+            and ml_conf >= th["ml_agentic_conf_med"]
+        )
+
         # Programmatic DOM / untrusted events are produced by Playwright/Selenium scripts as well
-        # as DOM agents, so only use them to corroborate LLM deliberation when scripted-input
-        # automation signatures are absent and automation rules are below the high threshold.
+        # as DOM agents, so only use them to corroborate LLM deliberation when hard scripted-bot
+        # signatures are absent and automation rules are below the high threshold.
         has_agent_corroboration = (
             cursor_teleport > th["cursor_teleport_min"]
             or action_burst > th["action_burst_min"]
@@ -470,7 +638,7 @@ class DecisionEngine:
             llm_gap_ratio > th["llm_gap_min"]
             or (action_interval_mean >= 1200 and action_interval_var >= 400 and has_agent_corroboration)
             or (action_burst > th["action_burst_min"] and planning_pause_ratio > 0.15)
-        ) and not (has_scripted_input and ml_pred != "AGENTIC_AI")
+        ) and not (has_scripted_input and not strong_agentic_ml)
 
         has_agency_signal = (
             has_llm_deliberation or
@@ -479,14 +647,40 @@ class DecisionEngine:
             adaptation_score > 0.35 or
             action_interval_var > 800
         )
-        strong_automation_evidence = (
-            has_scripted_input
+        # Hard automation evidence that can override even strong_agentic_ml:
+        hard_bot_blocker = (
+            is_artificial_jitter
+            or untrusted_ratio > 0.30
+            or prog_input_ratio > 0.50
+            or (features.get("duration_ms", 1000) < 500 and features.get("total_event_count", 0) >= 5)
+            or (has_robotic_hold and planning_pause_ratio < 0.25)
             or (rule_score >= th["rule_automation_high"] and ml_pred == "TRADITIONAL_AUTOMATION")
+        )
+        strong_automation_evidence = (
+            hard_bot_blocker
+            or (has_scripted_input and not strong_agentic_ml)
+        )
+        # High-confidence HUMAN prediction should not be flipped to AGENTIC_AI on reading dwell alone
+        human_safe_against_agentic = (
+            strong_human_ml
+            and not (llm_gap_ratio > 0.35 and (cursor_teleport > th["cursor_teleport_min"] or untrusted_ratio > 0.20 or action_burst > th["action_burst_min"]))
+        )
+        # Scripted automation (ML=TRADITIONAL_AUTOMATION) waiting on single DOM/page-load delay
+        # without multi-segment trajectory navigation, cursor teleportation, or action burstiness
+        # should not be re-branded as AGENTIC_AI merely due to one slow wait gap.
+        single_wait_automation_guard = (
+            ml_pred == "TRADITIONAL_AUTOMATION"
+            and (features.get("webdriver_flag", 0.0) == 1.0 or is_replay)
+            and nav_segments <= 1
+            and action_burst <= th["action_burst_min"]
+            and cursor_teleport <= th["cursor_teleport_min"]
         )
         is_agentic_profile = (
             has_agency_signal
             and not is_organic_human_kinematics
             and not strong_automation_evidence
+            and not human_safe_against_agentic
+            and not single_wait_automation_guard
             and not (is_touch_human and action_burst <= th["action_burst_min"])
             and not (is_keyboard_human and action_burst <= th["action_burst_min"] and untrusted_ratio == 0.0 and prog_input_ratio == 0.0)
             and (
@@ -494,32 +688,42 @@ class DecisionEngine:
                 (planning_pause_ratio > th["planning_pause_min"] and nav_segments >= 3 and straightness > 0.80) or
                 (adaptation_score > 0.45 and features.get("micro_corrections", 0) <= 2 and nav_segments >= 3) or
                 (features.get("first_action_delay_ms", 0) > 500 and nav_segments >= 4 and straightness > 0.80) or
-                (action_interval_var > 1200 and nav_segments >= 3 and straightness > 0.80) or  # Strong LLM inference-delay signature
-                (len(task_actions) >= 2 and action_interval_var > 800 and planning_pause_ratio > 0.20 and features.get("micro_corrections", 0) <= 2 and ml_pred != "TRADITIONAL_AUTOMATION") or  # Workflow / computer-use agent
-                (path_len < 50 and len(task_actions) >= 2 and (planning_pause_ratio > 0.20 or llm_gap_ratio > th["llm_gap_min"])) or  # DOM-driven agent without cursor trajectory
-                (ml_pred == "AGENTIC_AI" and ml_conf >= th["ml_agentic_conf_med"] and rule_score < 60.0) or  # Corroborated ML prediction
-                (ml_pred == "AGENTIC_AI" and ml_conf >= th["ml_agentic_conf_high"] and rule_score < 70.0)     # High-confidence ML agentic trajectory
+                (action_interval_var > 1200 and nav_segments >= 3 and straightness > 0.80) or
+                (len(task_actions) >= 2 and action_interval_var > 800 and planning_pause_ratio > 0.20 and features.get("micro_corrections", 0) <= 2 and ml_pred != "TRADITIONAL_AUTOMATION") or
+                (path_len < 50 and len(task_actions) >= 2 and (planning_pause_ratio > 0.20 or llm_gap_ratio > th["llm_gap_min"])) or
+                (ml_pred == "AGENTIC_AI" and ml_conf >= th["ml_agentic_conf_med"] and rule_score < 60.0) or
+                (ml_pred == "AGENTIC_AI" and ml_conf >= th["ml_agentic_conf_high"] and rule_score < 85.0)
             )
         )
 
-        # Traditional automation profile: highly uniform, deterministic behavior.
-        # Blocked if genuine LLM deliberation or strong organic human kinematics are present.
+        # Traditional automation profile: multi-layer corroboration & hard automation markers.
+        # Protected when ML shows strong calibrated HUMAN without hard bot evidence.
         strong_organic_human = (
             (
                 (features.get("micro_corrections", 0) >= 15 and target_decel < th["target_decel_human_max"])
-                or (features.get("micro_corrections", 0) >= 10 and straightness < 0.88 and (key_count < 4 or key_cv >= 0.22))
+                or (features.get("micro_corrections", 0) >= 10 and straightness < 0.88 and (key_count < 4 or key_cv >= 0.18))
             )
             and not is_artificial_jitter
-            and not (key_count >= 4 and (key_cv < th["key_cv_automation_max"] or has_robotic_hold))
+            and not (key_count >= 4 and (is_uniform_keys or has_robotic_hold))
             and untrusted_ratio <= 0.15
             and prog_input_ratio <= 0.25
             and not features.get("webdriver_flag")
             and ml_pred == "HUMAN"
         )
-        effective_replay = is_replay and (not strong_organic_human or replay_sim >= 0.99)
+        effective_replay = is_replay and (
+            replay_sim >= 0.995
+            or (not strong_organic_human and not strong_human_ml)
+        )
         rule_automation_trigger = (
             rule_score >= th["rule_automation_high"]
-            or (rule_score >= th["rule_automation_med"] and not (ml_pred == "HUMAN" and ml_conf >= th["ml_human_override_conf"]))
+            or (rule_score >= th["rule_automation_med"] and not strong_human_ml)
+        )
+        linear_script_trigger = (
+            path_len > 100
+            and straightness > th["linear_straightness_med"]
+            and features.get("micro_corrections", 0) <= 1
+            and not strong_human_ml
+            and ml_pred != "HUMAN"
         )
         is_automation_profile = (
             (
@@ -528,18 +732,20 @@ class DecisionEngine:
                 untrusted_ratio > 0.30 or
                 prog_input_ratio > 0.50 or
                 rule_automation_trigger or
-                (key_count >= 4 and (key_cv < th["key_cv_automation_max"] or has_robotic_hold) and not strong_organic_human) or
-                (path_len > 100 and straightness > th["linear_straightness_med"] and (key_count < 4 or key_cv < 0.20 or has_robotic_hold or (features.get("micro_corrections", 0) <= 1 and ml_pred != "HUMAN"))) or
+                (key_count >= 4 and (is_uniform_keys or has_robotic_hold) and not strong_organic_human and not strong_human_ml) or
+                linear_script_trigger or
                 (features.get("duration_ms", 1000) < 500 and features.get("total_event_count", 0) >= 5) or
                 (ml_pred == "TRADITIONAL_AUTOMATION" and ml_conf >= th["ml_automation_conf"] and not is_keyboard_human and not is_touch_human)
-            ) and not is_agentic_profile and not has_llm_deliberation and not (is_touch_human and rule_score < 50.0 and not is_artificial_jitter)
+            )
+            and not is_agentic_profile
+            and not (has_llm_deliberation and not hard_bot_blocker and not single_wait_automation_guard)
+            and not (is_touch_human and rule_score < 50.0 and not is_artificial_jitter)
         )
 
         # Calibrated confidence computation:
         # Harmonize Layer-2 calibrated posterior probability (65%) with multi-layer corroboration (35%)
         calibrated_conf = ml_conf
         if ml_probs and isinstance(ml_probs, dict):
-            # If ml_probs contains calibrated probabilities for the predicted class
             top_prob = ml_probs.get(ml_pred, 0.5)
             calibrated_conf = top_prob * 100.0 if top_prob <= 1.0 else top_prob
 
@@ -553,6 +759,8 @@ class DecisionEngine:
                 "Agentic behavior profile: autonomous goal-directed navigation, "
                 "planning pause cadence, and context-dependent action selection"
             )
+            if ml_pred != "AGENTIC_AI":
+                override_reason = "agentic_deliberation_evidence"
 
         elif is_automation_profile:
             final_verdict = "TRADITIONAL_AUTOMATION"
@@ -561,6 +769,15 @@ class DecisionEngine:
             confidence = round(min(99.0, max(52.0, (c_target * 0.65) + (heuristic_conf * 0.35))), 1)
             risk_score = max(50.0, risk_score)
             contributing_signals.append("Deterministic scripted behavior signature: uniform timing, predictable sequence")
+            if ml_pred != "TRADITIONAL_AUTOMATION":
+                if effective_replay:
+                    override_reason = "l4_trajectory_replay"
+                elif is_artificial_jitter:
+                    override_reason = "artificial_jitter_override"
+                elif rule_score >= th["rule_automation_high"]:
+                    override_reason = "high_rule_score_corroboration"
+                else:
+                    override_reason = "multi_layer_automation_evidence"
 
         # Webdriver detected but behavior is not clearly automation — could be unmasked agent
         elif features.get("webdriver_flag", 0.0) == 1.0:
@@ -575,16 +792,27 @@ class DecisionEngine:
                 final_verdict = "TRADITIONAL_AUTOMATION"
                 confidence = round(min(92.0, max(58.0, calibrated_conf)), 1)
                 risk_score = max(50.0, risk_score)
+                if ml_pred != "TRADITIONAL_AUTOMATION":
+                    override_reason = "webdriver_with_ambiguous_behavior"
             else:
                 final_verdict = "UNCERTAIN"
                 confidence = 48.0
                 fallback_used = True
+                if ml_pred != "UNCERTAIN":
+                    override_reason = "webdriver_low_ml_confidence"
 
-        elif risk_score <= th["human_max_risk_score"] and rule_score < th["human_max_rule_score"] and (ml_pred == "HUMAN" or is_keyboard_human or is_touch_human):
+        elif (
+            strong_human_ml
+            or (risk_score <= th["human_max_risk_score"] and rule_score < th["human_max_rule_score"] and ml_pred == "HUMAN")
+            or is_keyboard_human
+            or is_touch_human
+        ):
             final_verdict = "HUMAN"
             c_target = ml_probs.get("HUMAN", calibrated_conf / 100.0) * 100.0 if ml_probs else calibrated_conf
             heuristic_conf = min(98.0, max(68.0, 100.0 - (risk_score * 1.1)))
             confidence = round(min(98.0, max(68.0, (c_target * 0.65) + (heuristic_conf * 0.35))), 1)
+            if ml_pred != "HUMAN":
+                override_reason = "touch_human_safeguard" if is_touch_human else "keyboard_human_safeguard"
 
         elif ml_conf >= th["ml_fallback_conf"]:
             final_verdict = ml_pred
@@ -596,6 +824,8 @@ class DecisionEngine:
             final_verdict = "UNCERTAIN"
             confidence = round(max(40.0, min(65.0, 50.0 + (calibrated_conf - 50.0) * 0.5)), 1)
             fallback_used = True
+            if ml_pred != "UNCERTAIN":
+                override_reason = "low_confidence_fallback"
 
         # Gate agentic contributing_signals: only emit when AGENTIC_AI or secondary
         # burstiness/teleportation condition is met; otherwise classify as neutral reading dwell.
@@ -646,6 +876,40 @@ class DecisionEngine:
                 f"{disclaimer}"
             )
 
+        layer_evidence, conflict_analysis = build_layer_evidence_and_conflict(
+            ml_pred=ml_pred,
+            ml_conf=ml_conf,
+            ml_probs=ml_probs,
+            rule_score=rule_score,
+            rule_flags=rule_flags,
+            rule_mitigations=rule_mitigations,
+            anom_score=anom_score,
+            is_anom=is_anom,
+            anom_reasons=anom_reasons,
+            replay_sim=replay_sim,
+            is_replay=is_replay,
+            matched_id=matched_id,
+            l5_status=l5_status,
+            ctx_valid=ctx_valid,
+            ctx_violations=ctx_violations,
+            final_verdict=final_verdict,
+            thresholds=th,
+            override_reason=override_reason,
+        )
+        if conflict_analysis["ml_overridden"]:
+            self.conflict_log.append({
+                "session_id": session_id,
+                **conflict_analysis,
+            })
+            if len(self.conflict_log) > 500:
+                self.conflict_log.pop(0)
+            logger.info(
+                "layer_conflict session_id=%s %s reason=%s",
+                session_id,
+                conflict_analysis["formatted"],
+                override_reason or "-",
+            )
+
         return {
             "l1_rule_score": rule_score,
             "l1_flags": rule_flags,
@@ -661,12 +925,32 @@ class DecisionEngine:
             "l5_context_violations": ctx_violations,
             "l5_status": l5_status,
             "final_verdict": final_verdict,
+            "decision_status": final_verdict,
             "confidence": confidence,
             "risk_score": risk_score,
             "contributing_signals": contributing_signals,
             "counter_signals": counter_signals,
             "human_explanation": explanation,
+            "layer_evidence": layer_evidence,
+            "conflict_analysis": conflict_analysis,
             "fallback_used": fallback_used,
             "model_version": MODEL_VERSION
+        }
+
+    def get_conflict_summary(self) -> Dict[str, Any]:
+        """Returns aggregate summary of Layer-2 ML vs final decision overrides logged on this engine."""
+        total = len(self.conflict_log)
+        by_transition: Dict[str, int] = {}
+        by_reason: Dict[str, int] = {}
+        for entry in self.conflict_log:
+            trans = f"{entry.get('ml_prediction')}->{entry.get('final_prediction')}"
+            by_transition[trans] = by_transition.get(trans, 0) + 1
+            reason = entry.get("override_reason") or "unknown"
+            by_reason[reason] = by_reason.get(reason, 0) + 1
+        return {
+            "total_overrides": total,
+            "by_transition": by_transition,
+            "by_reason": by_reason,
+            "recent": self.conflict_log[-20:],
         }
 

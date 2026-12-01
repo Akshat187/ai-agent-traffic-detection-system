@@ -1,0 +1,341 @@
+{
+  "session_id": "dev_human_keyboard_focused_forum_030",
+  "visitor_id": "vis_dev_human_030",
+  "task": "forum",
+  "start_time": 1724901800000,
+  "end_time": 1724901814525,
+  "duration_ms": 14525.0,
+  "ground_truth_label": "HUMAN",
+  "subtype": "keyboard_focused",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_keyboard_focused",
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "mouse",
+    "screen_width": 1920,
+    "screen_height": 800,
+    "viewport_width": 1280,
+    "viewport_height": 680,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 12,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [],
+  "keyboard_events": [
+    {
+      "t": 2284,
+      "interval": 106.7,
+      "hold": 102,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2453,
+      "interval": 169.4,
+      "hold": 82,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2630,
+      "interval": 177.0,
+      "hold": 41,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2783,
+      "interval": 153.2,
+      "hold": 71,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2863,
+      "interval": 80.2,
+      "hold": 102,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3015,
+      "interval": 152.0,
+      "hold": 56,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3068,
+      "interval": 53.6,
+      "hold": 98,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3206,
+      "interval": 138.1,
+      "hold": 71,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3336,
+      "interval": 130.9,
+      "hold": 79,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3539,
+      "interval": 203.1,
+      "hold": 85,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3812,
+      "interval": 273.8,
+      "hold": 76,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3847,
+      "interval": 35,
+      "hold": 49,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3898,
+      "interval": 51.2,
+      "hold": 43,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4167,
+      "interval": 269.9,
+      "hold": 101,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4499,
+      "interval": 332.1,
+      "hold": 55,
+      "is_paste": false,
+      "is_trusted": true
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 1452,
+      "scroll_y": 180,
+      "delta_y": 180
+    },
+    {
+      "t": 1575,
+      "scroll_y": 525,
+      "delta_y": 345
+    },
+    {
+      "t": 1684,
+      "scroll_y": 782,
+      "delta_y": 257
+    },
+    {
+      "t": 1787,
+      "scroll_y": 858,
+      "delta_y": 76
+    },
+    {
+      "t": 1909,
+      "scroll_y": 821,
+      "delta_y": -37
+    },
+    {
+      "t": 2445,
+      "scroll_y": 1180,
+      "delta_y": 359
+    },
+    {
+      "t": 2886,
+      "scroll_y": 1074,
+      "delta_y": -106
+    },
+    {
+      "t": 3254,
+      "scroll_y": 1190,
+      "delta_y": 116
+    },
+    {
+      "t": 3555,
+      "scroll_y": 1340,
+      "delta_y": 150
+    },
+    {
+      "t": 4012,
+      "scroll_y": 1399,
+      "delta_y": 59
+    },
+    {
+      "t": 4592,
+      "scroll_y": 1514,
+      "delta_y": 115
+    },
+    {
+      "t": 5041,
+      "scroll_y": 1555,
+      "delta_y": 41
+    },
+    {
+      "t": 5241,
+      "scroll_y": 1836,
+      "delta_y": 281
+    },
+    {
+      "t": 5401,
+      "scroll_y": 1879,
+      "delta_y": 43
+    },
+    {
+      "t": 5552,
+      "scroll_y": 2232,
+      "delta_y": 353
+    },
+    {
+      "t": 5904,
+      "scroll_y": 2575,
+      "delta_y": 343
+    },
+    {
+      "t": 6150,
+      "scroll_y": 2858,
+      "delta_y": 283
+    },
+    {
+      "t": 6216,
+      "scroll_y": 2975,
+      "delta_y": 117
+    },
+    {
+      "t": 6684,
+      "scroll_y": 3028,
+      "delta_y": 53
+    },
+    {
+      "t": 7281,
+      "scroll_y": 3264,
+      "delta_y": 236
+    },
+    {
+      "t": 7875,
+      "scroll_y": 3377,
+      "delta_y": 113
+    },
+    {
+      "t": 7960,
+      "scroll_y": 3666,
+      "delta_y": 289
+    },
+    {
+      "t": 8280,
+      "scroll_y": 3591,
+      "delta_y": -75
+    },
+    {
+      "t": 8475,
+      "scroll_y": 3675,
+      "delta_y": 84
+    },
+    {
+      "t": 8957,
+      "scroll_y": 3829,
+      "delta_y": 154
+    },
+    {
+      "t": 9092,
+      "scroll_y": 4133,
+      "delta_y": 304
+    },
+    {
+      "t": 9358,
+      "scroll_y": 4264,
+      "delta_y": 131
+    },
+    {
+      "t": 9510,
+      "scroll_y": 4190,
+      "delta_y": -74
+    },
+    {
+      "t": 10128,
+      "scroll_y": 4136,
+      "delta_y": -54
+    },
+    {
+      "t": 10213,
+      "scroll_y": 4078,
+      "delta_y": -58
+    },
+    {
+      "t": 10576,
+      "scroll_y": 4410,
+      "delta_y": 332
+    },
+    {
+      "t": 10933,
+      "scroll_y": 4285,
+      "delta_y": -125
+    },
+    {
+      "t": 11111,
+      "scroll_y": 4159,
+      "delta_y": -126
+    },
+    {
+      "t": 11498,
+      "scroll_y": 4297,
+      "delta_y": 138
+    },
+    {
+      "t": 11984,
+      "scroll_y": 4468,
+      "delta_y": 171
+    },
+    {
+      "t": 12548,
+      "scroll_y": 4674,
+      "delta_y": 206
+    }
+  ],
+  "click_events": [
+    {
+      "x": 420,
+      "y": 380,
+      "t": 12346,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 2905,
+      "details": {
+        "trusted": true
+      }
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 12346,
+      "details": {
+        "trusted": true
+      }
+    }
+  ]
+}

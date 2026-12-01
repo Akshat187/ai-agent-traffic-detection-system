@@ -204,8 +204,8 @@ def download_huggingface_keystrokes() -> List[Dict[str, Any]]:
                             "end_time": 1724900000000 + curr_t,
                             "duration_ms": float(curr_t),
                             "ground_truth_label": "HUMAN",
-                            "is_synthetic": False,
-                            "data_source": "huggingface_dishamodi_keystroke",
+                            "is_synthetic": True,
+                            "data_source": "synthetic_from_hf_keystroke",
                             "browser_signals": {
                                 "webdriver": False,
                                 "screen_width": 1440,
@@ -278,8 +278,8 @@ def download_huggingface_web_agent_traces() -> List[Dict[str, Any]]:
                         "end_time": 1724900000000 + curr_t,
                         "duration_ms": float(curr_t),
                         "ground_truth_label": "AGENTIC_AI",
-                        "is_synthetic": False,
-                        "data_source": "huggingface_lumos_web_agent",
+                        "is_synthetic": True,
+                        "data_source": "synthetic_from_hf_lumos",
                         "browser_signals": {
                             "webdriver": random.choice([True, False]),  # Modern AI agents run both headful and headless
                             "screen_width": 1920,
@@ -325,24 +325,7 @@ def assemble_complete_dataset(
         y.append("AGENTIC_AI")
         all_sessions.append(s)
 
-    # 3. Add optional dev traces only (NEVER touch frozen data/test/ or data/benchmarks/)
-    dev_dir = BASE_DIR / "data" / "dev"
-    if dev_dir.exists():
-        for cls in ["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"]:
-            cls_dir = dev_dir / cls.lower()
-            if cls_dir.exists():
-                for json_file in cls_dir.glob("*.json"):
-                    try:
-                        with open(json_file, "r", encoding="utf-8") as f:
-                            s = json.load(f)
-                        f_dict = extract_all_features(s)
-                        X.append(classifier.extract_feature_vector(f_dict))
-                        y.append(cls)
-                        all_sessions.append(s)
-                    except Exception:
-                        pass
-
-    # 4. Balance classes to an equal target count
+    # 3. Balance classes with disjoint procedural training seeds (NEVER load dev or test holdout splits)
     counts = {c: y.count(c) for c in CLASS_LABELS}
     print(f"      Current distribution before rebalancing: {counts}")
     target_count = max(70, max(counts.values()))

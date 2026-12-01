@@ -1,0 +1,240 @@
+{
+  "session_id": "dev_traditional_automation_deterministic_travel_101",
+  "visitor_id": "vis_dev_traditional_automation_101",
+  "task": "travel",
+  "start_time": 1724906060000,
+  "end_time": 1724906061705,
+  "duration_ms": 1705.0,
+  "ground_truth_label": "TRADITIONAL_AUTOMATION",
+  "subtype": "deterministic",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_deterministic",
+  "browser_signals": {
+    "webdriver": true,
+    "screen_width": 1280,
+    "screen_height": 800,
+    "viewport_width": 1280,
+    "viewport_height": 800,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 2,
+    "platform": "Linux x86_64",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 191,
+      "y": 265,
+      "t": 0,
+      "type": "move"
+    },
+    {
+      "x": 265,
+      "y": 276,
+      "t": 30,
+      "type": "move"
+    },
+    {
+      "x": 339,
+      "y": 288,
+      "t": 60,
+      "type": "move"
+    },
+    {
+      "x": 413,
+      "y": 299,
+      "t": 90,
+      "type": "move"
+    },
+    {
+      "x": 487,
+      "y": 310,
+      "t": 120,
+      "type": "move"
+    },
+    {
+      "x": 561,
+      "y": 321,
+      "t": 151,
+      "type": "move"
+    },
+    {
+      "x": 635,
+      "y": 332,
+      "t": 181,
+      "type": "move"
+    },
+    {
+      "x": 709,
+      "y": 344,
+      "t": 211,
+      "type": "move"
+    },
+    {
+      "x": 783,
+      "y": 355,
+      "t": 241,
+      "type": "move"
+    },
+    {
+      "x": 783,
+      "y": 355,
+      "t": 976,
+      "type": "move"
+    },
+    {
+      "x": 725,
+      "y": 394,
+      "t": 1006,
+      "type": "move"
+    },
+    {
+      "x": 667,
+      "y": 432,
+      "t": 1036,
+      "type": "move"
+    },
+    {
+      "x": 609,
+      "y": 471,
+      "t": 1066,
+      "type": "move"
+    },
+    {
+      "x": 550,
+      "y": 510,
+      "t": 1096,
+      "type": "move"
+    },
+    {
+      "x": 492,
+      "y": 548,
+      "t": 1126,
+      "type": "move"
+    },
+    {
+      "x": 434,
+      "y": 587,
+      "t": 1156,
+      "type": "move"
+    },
+    {
+      "x": 376,
+      "y": 625,
+      "t": 1186,
+      "type": "move"
+    },
+    {
+      "x": 318,
+      "y": 664,
+      "t": 1216,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 86,
+      "interval": 36,
+      "hold": 9,
+      "is_paste": false
+    },
+    {
+      "t": 125,
+      "interval": 39,
+      "hold": 6,
+      "is_paste": false
+    },
+    {
+      "t": 161,
+      "interval": 36,
+      "hold": 7,
+      "is_paste": false
+    },
+    {
+      "t": 200,
+      "interval": 39,
+      "hold": 15,
+      "is_paste": false
+    },
+    {
+      "t": 237,
+      "interval": 37,
+      "hold": 7,
+      "is_paste": false
+    },
+    {
+      "t": 273,
+      "interval": 36,
+      "hold": 20,
+      "is_paste": false
+    },
+    {
+      "t": 312,
+      "interval": 39,
+      "hold": 12,
+      "is_paste": false
+    },
+    {
+      "t": 347,
+      "interval": 35,
+      "hold": 5,
+      "is_paste": false
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 204,
+      "scroll_y": 377,
+      "delta_y": 377
+    },
+    {
+      "t": 971,
+      "scroll_y": 1337,
+      "delta_y": 960
+    },
+    {
+      "t": 1607,
+      "scroll_y": 2042,
+      "delta_y": 705
+    },
+    {
+      "t": 1976,
+      "scroll_y": 2678,
+      "delta_y": 636
+    }
+  ],
+  "click_events": [
+    {
+      "x": 783,
+      "y": 355,
+      "t": 310,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 318,
+      "y": 664,
+      "t": 1276,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "filter_applied",
+      "t": 596,
+      "details": {}
+    },
+    {
+      "action": "quantity_updated",
+      "t": 1023,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 1364,
+      "details": {}
+    }
+  ]
+}

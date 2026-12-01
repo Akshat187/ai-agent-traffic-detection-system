@@ -144,7 +144,104 @@ def main():
 
     print(f"\nPASS: Structural metadata accuracy {accuracy:.3f} <= threshold {args.threshold:.3f}")
     print("      No systemic task-to-label leakage detected.")
-    sys.exit(0)
+
+    disk_ok = check_disk_split_leakage(quiet=args.quiet)
+    sys.exit(0 if disk_ok else 1)
+
+
+def check_disk_split_leakage(quiet: bool = False) -> bool:
+    """
+    Audits disk dataset splits (data/dev, data/test, data/real/dev, data/real/test)
+    and training loaders for:
+      1. Cross-split session_id or visitor_id overlap
+      2. Exact feature-vector overlap between training corpus and eval splits
+      3. Provenance errors (synthetic benchmarks labeled is_synthetic=False)
+    """
+    from packages.core.features import extract_all_features
+    from packages.detection.dataset_splits import (
+        DEV_DIR,
+        REAL_DEV_DIR,
+        REAL_TEST_DIR,
+        TEST_DIR,
+        load_traces_from_dir,
+    )
+    from packages.detection.ml_classifier import BehavioralClassifier
+    from scripts.train_model import load_labeled_dataset
+
+    splits = {
+        "dev": load_traces_from_dir(DEV_DIR),
+        "test": load_traces_from_dir(TEST_DIR),
+        "real_dev": load_traces_from_dir(REAL_DEV_DIR),
+        "real_test": load_traces_from_dir(REAL_TEST_DIR),
+    }
+
+    ok = True
+    pairs = [("dev", "test"), ("real_dev", "real_test"), ("dev", "real_dev"), ("test", "real_test")]
+    if not quiet:
+        print("\n" + "=" * 65)
+        print("  DISK SPLIT LEAKAGE & PROVENANCE AUDIT")
+        print("=" * 65)
+
+    for a, b in pairs:
+        ta, tb = splits[a], splits[b]
+        if not ta or not tb:
+            continue
+        sids_a = {t.get("session_id") for t in ta}
+        sids_b = {t.get("session_id") for t in tb}
+        vids_a = {str(t.get("visitor_id") or t.get("session_id")) for t in ta}
+        vids_b = {str(t.get("visitor_id") or t.get("session_id")) for t in tb}
+        sid_ov = sids_a & sids_b
+        vid_ov = vids_a & vids_b
+        if sid_ov or vid_ov:
+            ok = False
+        if not quiet:
+            print(f"  {a:<10} vs {b:<10}: session_overlap={len(sid_ov)}, visitor_overlap={len(vid_ov)}")
+
+    # Check train_model.py training vectors vs dev/test/real splits
+    probe = BehavioralClassifier()
+    train_samples = load_labeled_dataset()
+    train_vecs = {tuple(round(float(x), 4) for x in vec) for vec, _, _ in train_samples}
+    train_groups = {grp for _, _, grp in train_samples}
+
+    for name, traces in splits.items():
+        if not traces:
+            continue
+        vec_ov = 0
+        vid_ov = 0
+        for tr in traces:
+            vid = str(tr.get("visitor_id") or tr.get("session_id"))
+            if vid in train_groups:
+                vid_ov += 1
+            vec = tuple(round(float(x), 4) for x in probe.extract_feature_vector(extract_all_features(tr)))
+            if vec in train_vecs:
+                vec_ov += 1
+        if vec_ov > 0 or vid_ov > 0:
+            ok = False
+        if not quiet:
+            print(f"  train      vs {name:<10}: visitor_overlap={vid_ov}, exact_vec_overlap={vec_ov}")
+
+    # Check mutable synthetic provenance honesty
+    mutable_bad_prov = [
+        t.get("session_id")
+        for t in splits["dev"]
+        if (str(t.get("data_source", "")).startswith(("benchmark_", "synthetic_"))) and not t.get("is_synthetic")
+    ]
+    if mutable_bad_prov:
+        ok = False
+        if not quiet:
+            print(f"  FAIL: data/dev has {len(mutable_bad_prov)} synthetic traces marked is_synthetic=False!")
+    elif not quiet:
+        print("  data/dev provenance    : PASS (all synthetic traces marked is_synthetic=True)")
+
+    if not quiet:
+        legacy_test_bad = sum(
+            1 for t in splits["test"]
+            if str(t.get("data_source", "")).startswith("benchmark_") and not t.get("is_synthetic")
+        )
+        if legacy_test_bad:
+            print(f"  NOTE: frozen data/test has {legacy_test_bad} legacy v1.2 simulator traces (read-only SHA-256 locked).")
+
+    return ok
 
 
 if __name__ == "__main__":

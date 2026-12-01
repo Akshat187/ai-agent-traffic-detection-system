@@ -1,0 +1,226 @@
+{
+  "session_id": "dev_human_prompt_typing_shopping_031",
+  "visitor_id": "vis_dev_human_031",
+  "task": "shopping",
+  "start_time": 1724901860000,
+  "end_time": 1724901869855,
+  "duration_ms": 9855.0,
+  "ground_truth_label": "HUMAN",
+  "subtype": "prompt_typing",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_prompt_typing",
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "mouse",
+    "screen_width": 1280,
+    "screen_height": 1080,
+    "viewport_width": 1200,
+    "viewport_height": 720,
+    "device_pixel_ratio": 2.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 281,
+      "y": 366,
+      "t": 0,
+      "type": "move"
+    },
+    {
+      "x": 315,
+      "y": 401,
+      "t": 30,
+      "type": "move"
+    },
+    {
+      "x": 333,
+      "y": 427,
+      "t": 66,
+      "type": "move"
+    },
+    {
+      "x": 358,
+      "y": 450,
+      "t": 112,
+      "type": "move"
+    },
+    {
+      "x": 375,
+      "y": 474,
+      "t": 167,
+      "type": "move"
+    },
+    {
+      "x": 395,
+      "y": 498,
+      "t": 225,
+      "type": "move"
+    },
+    {
+      "x": 411,
+      "y": 521,
+      "t": 283,
+      "type": "move"
+    },
+    {
+      "x": 430,
+      "y": 545,
+      "t": 337,
+      "type": "move"
+    },
+    {
+      "x": 443,
+      "y": 562,
+      "t": 384,
+      "type": "move"
+    },
+    {
+      "x": 452,
+      "y": 585,
+      "t": 420,
+      "type": "move"
+    },
+    {
+      "x": 459,
+      "y": 602,
+      "t": 442,
+      "type": "move"
+    },
+    {
+      "x": 459,
+      "y": 617,
+      "t": 450,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 773,
+      "interval": 173.0,
+      "hold": 87,
+      "is_paste": true,
+      "is_trusted": true
+    },
+    {
+      "t": 893,
+      "interval": 120.0,
+      "hold": 71,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 946,
+      "interval": 53.0,
+      "hold": 88,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1017,
+      "interval": 71.4,
+      "hold": 66,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1153,
+      "interval": 136.8,
+      "hold": 86,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1218,
+      "interval": 65.3,
+      "hold": 81,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1393,
+      "interval": 175.5,
+      "hold": 28,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1509,
+      "interval": 116.2,
+      "hold": 40,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1638,
+      "interval": 129.1,
+      "hold": 32,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1779,
+      "interval": 141.1,
+      "hold": 29,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1926,
+      "interval": 147.4,
+      "hold": 49,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2113,
+      "interval": 187.8,
+      "hold": 72,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2239,
+      "interval": 126.2,
+      "hold": 79,
+      "is_paste": false,
+      "is_trusted": true
+    }
+  ],
+  "scroll_events": [],
+  "click_events": [
+    {
+      "x": 459,
+      "y": 617,
+      "t": 460,
+      "target_category": "input",
+      "is_trusted": true
+    },
+    {
+      "x": 579,
+      "y": 627,
+      "t": 8869,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "input_focus",
+      "t": 460,
+      "details": {
+        "trusted": true
+      }
+    },
+    {
+      "action": "button_trigger",
+      "t": 8869,
+      "details": {
+        "trusted": true
+      }
+    }
+  ]
+}

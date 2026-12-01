@@ -1,13 +1,14 @@
 {
-  "session_id": "bm_agentic_ai_dom_agent_shopping_136",
-  "visitor_id": "vis_agentic_ai_136",
-  "task": "shopping",
-  "start_time": 1724908160000,
-  "end_time": 1724908170908,
-  "duration_ms": 10908.0,
+  "session_id": "dev_agentic_ai_dom_agent_travel_065",
+  "visitor_id": "vis_dev_agentic_ai_065",
+  "task": "travel",
+  "start_time": 1724903900000,
+  "end_time": 1724903907744,
+  "duration_ms": 7744.0,
   "ground_truth_label": "AGENTIC_AI",
-  "is_synthetic": false,
-  "data_source": "benchmark_dom_agent",
+  "subtype": "dom_agent",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_dom_agent",
   "browser_signals": {
     "webdriver": false,
     "screen_width": 1920,
@@ -25,80 +26,65 @@
   "keyboard_events": [],
   "scroll_events": [
     {
-      "t": 2181,
-      "scroll_y": 390,
-      "delta_y": 390
+      "t": 1548,
+      "scroll_y": 373,
+      "delta_y": 373
     },
     {
-      "t": 3910,
-      "scroll_y": 683,
-      "delta_y": 293
-    },
-    {
-      "t": 4779,
-      "scroll_y": 904,
-      "delta_y": 221
-    },
-    {
-      "t": 5997,
-      "scroll_y": 1253,
-      "delta_y": 349
-    },
-    {
-      "t": 7155,
-      "scroll_y": 1624,
-      "delta_y": 371
+      "t": 2538,
+      "scroll_y": 740,
+      "delta_y": 367
     }
   ],
   "click_events": [
     {
       "x": 300,
       "y": 250,
-      "t": 1176,
+      "t": 431,
       "target_category": "input"
     },
     {
       "x": 520,
       "y": 380,
-      "t": 4756,
+      "t": 2556,
       "target_category": "button"
     },
     {
       "x": 750,
       "y": 620,
-      "t": 7233,
+      "t": 5096,
       "target_category": "button"
     }
   ],
   "task_actions": [
     {
       "action": "browsed_listing",
-      "t": 1176,
+      "t": 431,
       "details": {
         "target": "search_input"
       }
     },
     {
       "action": "item_selected",
-      "t": 4756,
+      "t": 2556,
       "details": {
         "target": "item_card"
       }
     },
     {
       "action": "quantity_updated",
-      "t": 7233,
+      "t": 5096,
       "details": {
         "target": "action_button"
       }
     },
     {
       "action": "checkout_initiated",
-      "t": 10505,
+      "t": 7215,
       "details": {
         "target": "confirm_button"
       }
     }
   ],
-  "active_duration_ms": 10908.0
+  "active_duration_ms": 7744.0
 }

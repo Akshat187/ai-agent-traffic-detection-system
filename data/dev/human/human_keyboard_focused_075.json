@@ -1,0 +1,296 @@
+{
+  "session_id": "dev_human_keyboard_focused_forum_075",
+  "visitor_id": "vis_dev_human_075",
+  "task": "forum",
+  "start_time": 1724904500000,
+  "end_time": 1724904509950,
+  "duration_ms": 9950.0,
+  "ground_truth_label": "HUMAN",
+  "subtype": "keyboard_focused",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_keyboard_focused",
+  "browser_signals": {
+    "webdriver": false,
+    "pointer_type": "mouse",
+    "screen_width": 1440,
+    "screen_height": 1080,
+    "viewport_width": 1200,
+    "viewport_height": 680,
+    "device_pixel_ratio": 1.5,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "MacIntel",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [],
+  "keyboard_events": [
+    {
+      "t": 1631,
+      "interval": 139.8,
+      "hold": 51,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 1841,
+      "interval": 210.8,
+      "hold": 54,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2036,
+      "interval": 195.8,
+      "hold": 44,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2146,
+      "interval": 110.4,
+      "hold": 49,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2372,
+      "interval": 226.5,
+      "hold": 45,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2581,
+      "interval": 209.7,
+      "hold": 55,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2731,
+      "interval": 150.4,
+      "hold": 43,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 2879,
+      "interval": 148.3,
+      "hold": 104,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3203,
+      "interval": 324.4,
+      "hold": 103,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3529,
+      "interval": 326.0,
+      "hold": 50,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3737,
+      "interval": 208.5,
+      "hold": 93,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 3987,
+      "interval": 250.0,
+      "hold": 69,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4160,
+      "interval": 173.3,
+      "hold": 62,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4403,
+      "interval": 243.1,
+      "hold": 56,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4566,
+      "interval": 163.7,
+      "hold": 87,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4684,
+      "interval": 118.8,
+      "hold": 100,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 4863,
+      "interval": 179.2,
+      "hold": 40,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 5020,
+      "interval": 157.3,
+      "hold": 76,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 5290,
+      "interval": 270.5,
+      "hold": 104,
+      "is_paste": false,
+      "is_trusted": true
+    },
+    {
+      "t": 5532,
+      "interval": 242.3,
+      "hold": 92,
+      "is_paste": false,
+      "is_trusted": true
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 995,
+      "scroll_y": 245,
+      "delta_y": 245
+    },
+    {
+      "t": 1320,
+      "scroll_y": 388,
+      "delta_y": 143
+    },
+    {
+      "t": 1663,
+      "scroll_y": 699,
+      "delta_y": 311
+    },
+    {
+      "t": 1816,
+      "scroll_y": 870,
+      "delta_y": 171
+    },
+    {
+      "t": 2178,
+      "scroll_y": 944,
+      "delta_y": 74
+    },
+    {
+      "t": 2693,
+      "scroll_y": 1026,
+      "delta_y": 82
+    },
+    {
+      "t": 2906,
+      "scroll_y": 905,
+      "delta_y": -121
+    },
+    {
+      "t": 3342,
+      "scroll_y": 1007,
+      "delta_y": 102
+    },
+    {
+      "t": 3894,
+      "scroll_y": 1260,
+      "delta_y": 253
+    },
+    {
+      "t": 4142,
+      "scroll_y": 1322,
+      "delta_y": 62
+    },
+    {
+      "t": 4760,
+      "scroll_y": 1506,
+      "delta_y": 184
+    },
+    {
+      "t": 4825,
+      "scroll_y": 1585,
+      "delta_y": 79
+    },
+    {
+      "t": 5350,
+      "scroll_y": 1677,
+      "delta_y": 92
+    },
+    {
+      "t": 5668,
+      "scroll_y": 1719,
+      "delta_y": 42
+    },
+    {
+      "t": 6116,
+      "scroll_y": 1948,
+      "delta_y": 229
+    },
+    {
+      "t": 6578,
+      "scroll_y": 1823,
+      "delta_y": -125
+    },
+    {
+      "t": 7155,
+      "scroll_y": 2130,
+      "delta_y": 307
+    },
+    {
+      "t": 7804,
+      "scroll_y": 2301,
+      "delta_y": 171
+    },
+    {
+      "t": 8308,
+      "scroll_y": 2603,
+      "delta_y": 302
+    },
+    {
+      "t": 8405,
+      "scroll_y": 2953,
+      "delta_y": 350
+    }
+  ],
+  "click_events": [
+    {
+      "x": 420,
+      "y": 380,
+      "t": 8457,
+      "target_category": "button",
+      "is_trusted": true
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 1990,
+      "details": {
+        "trusted": true
+      }
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 8457,
+      "details": {
+        "trusted": true
+      }
+    }
+  ]
+}

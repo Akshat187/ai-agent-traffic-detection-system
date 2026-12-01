@@ -392,6 +392,7 @@ def get_session_detail(session_id: str, db: Session = Depends(get_db)):
             "l5_context_violations": v.l5_context_violations or [],
             "l5_status": v.l5_status or "not_applicable",
             "final_verdict": v.final_verdict,
+            "decision_status": v.final_verdict,
             "confidence": v.confidence,
             "risk_score": v.risk_score,
             "contributing_signals": v.contributing_signals or [],
@@ -399,6 +400,27 @@ def get_session_detail(session_id: str, db: Session = Depends(get_db)):
             "human_explanation": v.human_explanation,
             "model_version": v.model_version
         }
+        from packages.detection.engine import build_layer_evidence_and_conflict
+        _layer_ev, _conflict = build_layer_evidence_and_conflict(
+            ml_pred=v.l2_ml_pred or "UNCERTAIN",
+            ml_conf=float(v.l2_ml_confidence or 0.0),
+            ml_probs=v.l2_ml_probabilities or {},
+            rule_score=float(v.l1_rule_score or 0.0),
+            rule_flags=v.l1_flags or [],
+            rule_mitigations=[],
+            anom_score=float(v.l3_anomaly_score or 0.0),
+            is_anom=bool(v.l3_is_anomaly),
+            anom_reasons=[],
+            replay_sim=float(v.l4_replay_similarity or 0.0),
+            is_replay=bool(v.l4_is_replay),
+            matched_id=v.l4_matched_session_id,
+            l5_status=v.l5_status or "not_applicable",
+            ctx_valid=bool(v.l5_context_valid),
+            ctx_violations=v.l5_context_violations or [],
+            final_verdict=v.final_verdict or "UNCERTAIN",
+        )
+        verdict_dict["layer_evidence"] = _layer_ev
+        verdict_dict["conflict_analysis"] = _conflict
 
     telem_dict = {}
     if session.telemetry:

@@ -21,7 +21,7 @@ import json
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
@@ -56,25 +56,49 @@ def _load_dev_pool(include_real_dev: bool = True) -> List[Dict[str, Any]]:
     return traces
 
 
+class _CachedBatchML:
+    """Caches vectorized Layer-2 predictions across LOSO evaluation passes."""
+
+    def __init__(self, base_ml: BehavioralClassifier, feats_list: List[Dict[str, Any]]):
+        self.base_ml = base_ml
+        self.cache: Dict[int, tuple] = {}
+        vectors = [base_ml.extract_feature_vector(f) for f in feats_list]
+        raw_probs = base_ml._raw_proba_batch(vectors) if vectors else []
+        for f, raw in zip(feats_list, raw_probs):
+            cal = base_ml.apply_calibration(raw) if base_ml.is_calibrated else raw
+            pred = max(cal, key=cal.get)
+            conf = round(cal[pred] * 100.0, 2)
+            self.cache[id(f)] = (pred, conf, cal)
+
+    def predict(self, features: Dict[str, Any]):
+        key = id(features)
+        if key in self.cache:
+            return self.cache[key]
+        return self.base_ml.predict(features)
+
+
 def run_loso_for_subtype(
     target_subtype: str,
     dev_traces: List[Dict[str, Any]],
     ext_samples: List,
+    full_train_pool: Optional[List] = None,
+    precomputed_dev_feats: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    # 1. Build training + calibration set strictly WITHOUT target_subtype
-    train_pool = load_labeled_dataset_with_subtypes(
-        exclude_subtypes=(target_subtype,),
-        include_real_dev=True,
-    )
+    # 1. Build training + calibration set strictly WITHOUT target_subtype or dev leakage
+    if full_train_pool is not None:
+        train_pool = [item for item in full_train_pool if item[3] != target_subtype]
+    else:
+        train_pool = load_labeled_dataset_with_subtypes(
+            exclude_subtypes=(target_subtype,),
+            include_real_dev=False,
+        )
     samples = [(vec, lbl, grp) for vec, lbl, grp, _ in train_pool]
     if ext_samples:
         samples.extend(ext_samples)
 
     X_train, y_train, X_val, y_val = visitor_grouped_split(samples, val_ratio=0.25, seed=42)
     clf = BehavioralClassifier()
-    clf.train(X_train, y_train)
-    if X_val and y_val:
-        clf.calibrate(X_val, y_val)
+    clf.train(X_train, y_train, X_val=X_val, y_val=y_val)
 
     # 2. Partition dev_traces into left-out subtype vs remaining seen subtypes
     heldout = [t for t in dev_traces if extract_subtype(t) == target_subtype]
@@ -84,9 +108,16 @@ def run_loso_for_subtype(
 
     true_class = normalize_class_label(heldout[0].get("ground_truth_label") or heldout[0].get("label"))
 
+    feat_map = (
+        precomputed_dev_feats
+        if precomputed_dev_feats is not None
+        else {tr["session_id"]: extract_all_features(tr) for tr in dev_traces}
+    )
+    cached_ml = _CachedBatchML(clf, list(feat_map.values()))
+
     # 3. Evaluate Layer-2 ML alone and full 5-Layer DecisionEngine on held-out subtype
     engine = DecisionEngine(skip_bootstrap=True)
-    engine.ml = clf
+    engine.ml = cached_ml
     engine.replay = ReplayDetector(similarity_threshold=0.96)
 
     ml_preds: List[str] = []
@@ -97,8 +128,8 @@ def run_loso_for_subtype(
     misclassified_examples: List[Dict[str, Any]] = []
 
     for tr in heldout:
-        feats = extract_all_features(tr)
-        ml_cls, ml_conf, _ = clf.predict(feats)
+        feats = feat_map[tr["session_id"]]
+        ml_cls, ml_conf, _ = cached_ml.predict(feats)
         ml_preds.append(ml_cls)
         ml_confs.append(ml_conf)
 
@@ -129,8 +160,8 @@ def run_loso_for_subtype(
     seen_eng_correct = 0
     for tr in seen:
         lbl = normalize_class_label(tr.get("ground_truth_label") or tr.get("label"))
-        feats = extract_all_features(tr)
-        ml_cls, _, _ = clf.predict(feats)
+        feats = feat_map[tr["session_id"]]
+        ml_cls, _, _ = cached_ml.predict(feats)
         if ml_cls == lbl:
             seen_ml_correct += 1
         verdict = engine.evaluate_session(
@@ -182,13 +213,16 @@ def run_leave_one_subtype_out(
     subtypes: List[str] = None,
     output_path: Path = BASE_DIR / "data" / "loso_report.json",
     include_real_dev: bool = True,
+    include_external: bool = False,
 ) -> Dict[str, Any]:
     dev_traces = _load_dev_pool(include_real_dev=include_real_dev)
     available_subtypes = sorted({extract_subtype(t) for t in dev_traces})
     targets = subtypes or [s for s in DEFAULT_LOSO_SUBTYPES if s in available_subtypes]
 
     probe = BehavioralClassifier()
-    ext_samples = load_external_empirical_dataset(probe)
+    ext_samples = load_external_empirical_dataset(probe) if include_external else []
+    full_train_pool = load_labeled_dataset_with_subtypes(include_real_dev=False)
+    precomputed_dev_feats = {tr["session_id"]: extract_all_features(tr) for tr in dev_traces}
 
     print("=" * 78)
     print("SENTINELTRACE — LEAVE-ONE-SUBTYPE-OUT (LOSO) GENERALIZATION SUITE (DEV ONLY)")
@@ -196,7 +230,13 @@ def run_leave_one_subtype_out(
 
     results = []
     for st in targets:
-        res = run_loso_for_subtype(st, dev_traces, ext_samples)
+        res = run_loso_for_subtype(
+            st,
+            dev_traces,
+            ext_samples,
+            full_train_pool=full_train_pool,
+            precomputed_dev_feats=precomputed_dev_feats,
+        )
         results.append(res)
         if "error" in res:
             print(f"[SKIP] {st}: {res['error']}")
@@ -253,6 +293,11 @@ if __name__ == "__main__":
         default=BASE_DIR / "data" / "loso_report.json",
         help="Output JSON report path.",
     )
+    parser.add_argument(
+        "--include-external",
+        action="store_true",
+        help="Opt-in external traces (default matches train_model.py without synthetic download fallback).",
+    )
     args = parser.parse_args()
 
     selected = None
@@ -262,4 +307,4 @@ if __name__ == "__main__":
     elif args.subtypes:
         selected = args.subtypes
 
-    run_leave_one_subtype_out(subtypes=selected, output_path=args.output)
+    run_leave_one_subtype_out(subtypes=selected, output_path=args.output, include_external=args.include_external)

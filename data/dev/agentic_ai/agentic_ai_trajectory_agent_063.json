@@ -1,0 +1,251 @@
+{
+  "session_id": "dev_agentic_ai_trajectory_agent_forum_063",
+  "visitor_id": "vis_dev_agentic_ai_063",
+  "task": "forum",
+  "start_time": 1724903780000,
+  "end_time": 1724903792132,
+  "duration_ms": 12132.0,
+  "ground_truth_label": "AGENTIC_AI",
+  "subtype": "trajectory_agent",
+  "is_synthetic": true,
+  "data_source": "synthetic_benchmark_trajectory_agent",
+  "browser_signals": {
+    "webdriver": false,
+    "screen_width": 1920,
+    "screen_height": 1080,
+    "viewport_width": 1280,
+    "viewport_height": 800,
+    "device_pixel_ratio": 1.0,
+    "touch_support": false,
+    "hardware_concurrency": 8,
+    "platform": "Win32",
+    "language": "en-US",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+  },
+  "mouse_events": [
+    {
+      "x": 150,
+      "y": 200,
+      "t": 0,
+      "type": "move"
+    },
+    {
+      "x": 201,
+      "y": 221,
+      "t": 243,
+      "type": "move"
+    },
+    {
+      "x": 252,
+      "y": 243,
+      "t": 487,
+      "type": "move"
+    },
+    {
+      "x": 303,
+      "y": 264,
+      "t": 730,
+      "type": "move"
+    },
+    {
+      "x": 353,
+      "y": 285,
+      "t": 973,
+      "type": "move"
+    },
+    {
+      "x": 404,
+      "y": 306,
+      "t": 1217,
+      "type": "move"
+    },
+    {
+      "x": 455,
+      "y": 328,
+      "t": 1460,
+      "type": "move"
+    },
+    {
+      "x": 506,
+      "y": 349,
+      "t": 1704,
+      "type": "move"
+    },
+    {
+      "x": 506,
+      "y": 349,
+      "t": 2830,
+      "type": "move"
+    },
+    {
+      "x": 530,
+      "y": 370,
+      "t": 3079,
+      "type": "move"
+    },
+    {
+      "x": 555,
+      "y": 390,
+      "t": 3328,
+      "type": "move"
+    },
+    {
+      "x": 579,
+      "y": 411,
+      "t": 3577,
+      "type": "move"
+    },
+    {
+      "x": 604,
+      "y": 431,
+      "t": 3826,
+      "type": "move"
+    },
+    {
+      "x": 628,
+      "y": 452,
+      "t": 4075,
+      "type": "move"
+    },
+    {
+      "x": 653,
+      "y": 472,
+      "t": 4324,
+      "type": "move"
+    },
+    {
+      "x": 677,
+      "y": 493,
+      "t": 4573,
+      "type": "move"
+    },
+    {
+      "x": 677,
+      "y": 493,
+      "t": 5660,
+      "type": "move"
+    },
+    {
+      "x": 713,
+      "y": 516,
+      "t": 5978,
+      "type": "move"
+    },
+    {
+      "x": 749,
+      "y": 539,
+      "t": 6296,
+      "type": "move"
+    },
+    {
+      "x": 785,
+      "y": 562,
+      "t": 6614,
+      "type": "move"
+    },
+    {
+      "x": 820,
+      "y": 584,
+      "t": 6932,
+      "type": "move"
+    },
+    {
+      "x": 856,
+      "y": 607,
+      "t": 7250,
+      "type": "move"
+    },
+    {
+      "x": 892,
+      "y": 630,
+      "t": 7568,
+      "type": "move"
+    },
+    {
+      "x": 928,
+      "y": 653,
+      "t": 7886,
+      "type": "move"
+    }
+  ],
+  "keyboard_events": [
+    {
+      "t": 3143,
+      "interval": 110,
+      "hold": 48,
+      "is_paste": false
+    },
+    {
+      "t": 3205,
+      "interval": 62,
+      "hold": 26,
+      "is_paste": false
+    },
+    {
+      "t": 3278,
+      "interval": 73,
+      "hold": 25,
+      "is_paste": false
+    },
+    {
+      "t": 3418,
+      "interval": 140,
+      "hold": 47,
+      "is_paste": false
+    },
+    {
+      "t": 4124,
+      "interval": 706,
+      "hold": 53,
+      "is_paste": false
+    }
+  ],
+  "scroll_events": [
+    {
+      "t": 2426,
+      "scroll_y": 399,
+      "delta_y": 399
+    },
+    {
+      "t": 3638,
+      "scroll_y": 640,
+      "delta_y": 241
+    }
+  ],
+  "click_events": [
+    {
+      "x": 506,
+      "y": 349,
+      "t": 4246,
+      "target_category": "input"
+    },
+    {
+      "x": 928,
+      "y": 653,
+      "t": 9705,
+      "target_category": "button"
+    }
+  ],
+  "task_actions": [
+    {
+      "action": "browsed_listing",
+      "t": 2426,
+      "details": {}
+    },
+    {
+      "action": "item_selected",
+      "t": 6066,
+      "details": {}
+    },
+    {
+      "action": "quantity_updated",
+      "t": 9099,
+      "details": {}
+    },
+    {
+      "action": "checkout_initiated",
+      "t": 10918,
+      "details": {}
+    }
+  ]
+}

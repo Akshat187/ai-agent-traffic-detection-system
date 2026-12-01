@@ -815,6 +815,16 @@
       for (let i = 0; i < CONSENT_KEYS.length; i++) {
         try { localStorage.setItem(CONSENT_KEYS[i], 'declined'); } catch (_) {}
       }
+      if (currentVisit) {
+        currentVisit.pendingMouse = [];
+        currentVisit.pendingKeyboard = [];
+        currentVisit.pendingScroll = [];
+        currentVisit.pendingClicks = [];
+        currentVisit.pendingActions = [];
+        currentVisit.inFlight = null;
+        currentVisit.totalEventsCount = 0;
+        currentVisit.hasSignificantSignal = false;
+      }
     },
 
     setTask: function (task) {

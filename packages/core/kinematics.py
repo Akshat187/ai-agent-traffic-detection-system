@@ -25,35 +25,51 @@ def angle_diff(a1: float, a2: float) -> float:
     return diff
 
 
-def calculate_kinematics(mouse_events: List[Dict[str, Any]]) -> Dict[str, float]:
+def _empty_kinematics(n: int = 0) -> Dict[str, float]:
+    return {
+        "mouse_event_count": n,
+        "path_length": 0.0,
+        "direct_distance": 0.0,
+        "straightness_ratio": 1.0,
+        "segment_straightness_mean": 1.0,
+        "normalized_path_length": 0.0,
+        "mean_velocity": 0.0,
+        "normalized_mean_velocity": 0.0,
+        "velocity_std": 0.0,
+        "velocity_cv": 0.0,
+        "velocity_iqr_ratio": 0.0,
+        "max_velocity": 0.0,
+        "mean_acceleration": 0.0,
+        "acceleration_std": 0.0,
+        "jerk_mean": 0.0,
+        "jerk_std": 0.0,
+        "direction_changes": 0,
+        "micro_corrections": 0,
+        "micro_corrections_per_event": 0.0,
+        "micro_corrections_per_sec": 0.0,
+        "dt_cv": 0.0,
+        "pause_count": 0,
+        "pause_time_ratio": 0.0,
+        "low_speed_ratio": 0.0,
+        "curvature_mean": 0.0,
+        "angular_velocity_mean": 0.0,
+        "jerk_to_velocity_ratio": 0.0,
+        "target_approach_deceleration_ratio": 1.0,
+        "velocity_autocorrelation": 0.0,
+    }
+
+
+def calculate_kinematics(
+    mouse_events: List[Dict[str, Any]],
+    viewport_width: float = 1280.0,
+    viewport_height: float = 720.0,
+) -> Dict[str, float]:
     """
     Extracts deep kinematic motion features from raw mouse events.
     Events format: [{'x': float, 'y': float, 't': float, 'type': str}, ...]
     """
     if not mouse_events or len(mouse_events) < 2:
-        return {
-            "mouse_event_count": len(mouse_events) if mouse_events else 0,
-            "path_length": 0.0,
-            "direct_distance": 0.0,
-            "straightness_ratio": 1.0,
-            "mean_velocity": 0.0,
-            "velocity_std": 0.0,
-            "max_velocity": 0.0,
-            "mean_acceleration": 0.0,
-            "acceleration_std": 0.0,
-            "jerk_mean": 0.0,
-            "jerk_std": 0.0,
-            "direction_changes": 0,
-            "micro_corrections": 0,
-            "pause_count": 0,
-            "pause_time_ratio": 0.0,
-            "low_speed_ratio": 0.0,
-            "curvature_mean": 0.0,
-            "angular_velocity_mean": 0.0,
-            "jerk_to_velocity_ratio": 0.0,
-            "target_approach_deceleration_ratio": 1.0,
-            "velocity_autocorrelation": 0.0,
-        }
+        return _empty_kinematics(len(mouse_events) if mouse_events else 0)
 
     # Filter distinct temporal points
     cleaned_events = [mouse_events[0]]
@@ -63,29 +79,7 @@ def calculate_kinematics(mouse_events: List[Dict[str, Any]]) -> Dict[str, float]
 
     n = len(cleaned_events)
     if n < 2:
-        return {
-            "mouse_event_count": n,
-            "path_length": 0.0,
-            "direct_distance": 0.0,
-            "straightness_ratio": 1.0,
-            "mean_velocity": 0.0,
-            "velocity_std": 0.0,
-            "max_velocity": 0.0,
-            "mean_acceleration": 0.0,
-            "acceleration_std": 0.0,
-            "jerk_mean": 0.0,
-            "jerk_std": 0.0,
-            "direction_changes": 0,
-            "micro_corrections": 0,
-            "pause_count": 0,
-            "pause_time_ratio": 0.0,
-            "low_speed_ratio": 0.0,
-            "curvature_mean": 0.0,
-            "angular_velocity_mean": 0.0,
-            "jerk_to_velocity_ratio": 0.0,
-            "target_approach_deceleration_ratio": 1.0,
-            "velocity_autocorrelation": 0.0,
-        }
+        return _empty_kinematics(n)
 
     # 1. Trajectory segments
     distances = []
@@ -205,6 +199,48 @@ def calculate_kinematics(mouse_events: List[Dict[str, Any]]) -> Dict[str, float]
     mean_acc, std_acc = mean_std([abs(a) for a in accelerations])
     mean_jerk, std_jerk = mean_std(jerks)
     mean_curv, _ = mean_std(angle_diffs)
+    mean_dt, std_dt = mean_std(dt_list)
+
+    # Scale-normalized & distribution metrics (viewport- and sample-rate-invariant)
+    vp_diag = max(100.0, math.hypot(float(viewport_width or 1280.0), float(viewport_height or 720.0)))
+    norm_path_length = path_length / vp_diag
+    norm_mean_vel = mean_vel / vp_diag
+    velocity_cv = (std_vel / mean_vel) if mean_vel > 1e-5 else 0.0
+    dt_cv = (std_dt / mean_dt) if mean_dt > 1e-5 else 0.0
+
+    if len(velocities) >= 4:
+        sorted_v = sorted(velocities)
+        p25 = sorted_v[len(sorted_v) // 4]
+        p50 = sorted_v[len(sorted_v) // 2]
+        p75 = sorted_v[(3 * len(sorted_v)) // 4]
+        velocity_iqr_ratio = (p75 - p25) / max(1.0, p50)
+    else:
+        velocity_iqr_ratio = 0.0
+
+    # Per-stroke straightness (avoids multi-target back-and-forth collapse to ~0.1)
+    seg_straight_vals = []
+    seg_start = 0
+    for i in range(1, n):
+        gap = float(cleaned_events[i]["t"] - cleaned_events[i - 1]["t"])
+        if gap > 180.0 or i == n - 1:
+            end_idx = i - 1 if gap > 180.0 else i
+            if end_idx - seg_start >= 2:
+                seg_len = sum(distances[seg_start:end_idx])
+                if seg_len > 25.0:
+                    seg_direct = compute_distance(
+                        (cleaned_events[seg_start]["x"], cleaned_events[seg_start]["y"]),
+                        (cleaned_events[end_idx]["x"], cleaned_events[end_idx]["y"]),
+                    )
+                    seg_straight_vals.append(min(1.0, seg_direct / seg_len))
+            seg_start = i
+    segment_straightness_mean = (
+        sum(seg_straight_vals) / len(seg_straight_vals)
+        if seg_straight_vals
+        else straightness_ratio
+    )
+
+    micro_per_event = micro_corrections / max(1, n)
+    micro_per_sec = micro_corrections / max(0.1, total_time / 1000.0) if total_time > 0 else 0.0
 
     # 8. Jerk-to-Velocity Ratio (Minimum Jerk Principle)
     # Biological arm movement minimizes jerk relative to movement scale.
@@ -216,8 +252,13 @@ def calculate_kinematics(mouse_events: List[Dict[str, Any]]) -> Dict[str, float]
         "path_length": round(path_length, 2),
         "direct_distance": round(direct_distance, 2),
         "straightness_ratio": round(straightness_ratio, 4),
+        "segment_straightness_mean": round(segment_straightness_mean, 4),
+        "normalized_path_length": round(norm_path_length, 4),
         "mean_velocity": round(mean_vel, 2),
+        "normalized_mean_velocity": round(norm_mean_vel, 4),
         "velocity_std": round(std_vel, 2),
+        "velocity_cv": round(velocity_cv, 4),
+        "velocity_iqr_ratio": round(velocity_iqr_ratio, 4),
         "max_velocity": round(max(velocities) if velocities else 0.0, 2),
         "mean_acceleration": round(mean_acc, 2),
         "acceleration_std": round(std_acc, 2),
@@ -225,6 +266,9 @@ def calculate_kinematics(mouse_events: List[Dict[str, Any]]) -> Dict[str, float]
         "jerk_std": round(std_jerk, 2),
         "direction_changes": direction_changes,
         "micro_corrections": micro_corrections,
+        "micro_corrections_per_event": round(micro_per_event, 4),
+        "micro_corrections_per_sec": round(micro_per_sec, 4),
+        "dt_cv": round(dt_cv, 4),
         "pause_count": pause_count,
         "pause_time_ratio": round(pause_time_ratio, 4),
         "low_speed_ratio": round(low_speed_ratio, 4),
@@ -232,6 +276,6 @@ def calculate_kinematics(mouse_events: List[Dict[str, Any]]) -> Dict[str, float]
         "angular_velocity_mean": round(mean_curv / (total_time / 1000.0), 4) if total_time > 0 else 0.0,
         "jerk_to_velocity_ratio": round(jerk_to_vel_ratio, 4),
         "target_approach_deceleration_ratio": round(target_approach_decel, 4),
-        "velocity_autocorrelation": round(autocorr, 4)
+        "velocity_autocorrelation": round(autocorr, 4),
     }
 
