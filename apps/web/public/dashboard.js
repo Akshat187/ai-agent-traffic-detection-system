@@ -489,7 +489,7 @@ async function handleRegisterSite(event) {
   }
 
   const name = (nameInput?.value || "").trim();
-  const allowedOrigins = (originsInput?.value || "").trim() || "*";
+  const allowedOrigins = (originsInput?.value || "").trim();
   const defaultTask = taskSelect?.value || "general";
   const enforcementMode = modeSelect?.value || "monitor";
   const riskThreshold = parseInt(thresholdInput?.value || "80", 10);
@@ -498,6 +498,14 @@ async function handleRegisterSite(event) {
   if (name.length < 2) {
     if (errEl) {
       errEl.textContent = "Site Name must be at least 2 characters.";
+      errEl.classList.remove("hidden");
+    }
+    return;
+  }
+
+  if (!allowedOrigins || allowedOrigins === "*") {
+    if (errEl) {
+      errEl.textContent = "Explicit Allowed Origins are required (e.g. https://example.com). Wildcard '*' is not permitted.";
       errEl.classList.remove("hidden");
     }
     return;
@@ -598,6 +606,29 @@ async function fetchOverviewStats() {
     const data = await res.json();
 
     document.getElementById("stat-total").textContent = data.total_sessions || 0;
+    const totalDeltaEl = document.getElementById("stat-total-delta");
+    if (totalDeltaEl) {
+      if (data.demo_mode) {
+        totalDeltaEl.textContent = "DEMO MODE active (synthetic included)";
+        totalDeltaEl.className = "text-[11px] text-amber-400 mt-1 font-medium";
+      } else if (data.synthetic_excluded && (data.synthetic_session_count || 0) > 0) {
+        totalDeltaEl.textContent = `Live traffic only (${data.synthetic_session_count} synthetic excluded)`;
+        totalDeltaEl.className = "text-[11px] text-emerald-400 mt-1 font-medium";
+      } else {
+        totalDeltaEl.textContent = "Live traffic stream active";
+        totalDeltaEl.className = "text-[11px] text-emerald-400 mt-1 font-medium";
+      }
+    }
+    const seedBtn = document.getElementById("seed-demo-btn");
+    if (seedBtn) {
+      const canSeed = Boolean(data.demo_seed_enabled || data.demo_mode);
+      seedBtn.disabled = !canSeed;
+      seedBtn.classList.toggle("opacity-50", !canSeed);
+      seedBtn.classList.toggle("cursor-not-allowed", !canSeed);
+      seedBtn.title = canSeed
+        ? "Seed synthetic evaluation sessions (DEMO)"
+        : "Demo seeding disabled in production (set ENABLE_DEMO_SEED=true or DEMO_MODE=true)";
+    }
     document.getElementById("stat-human").textContent = `${data.human_count} (${data.human_pct.toFixed(1)}%)`;
     document.getElementById("stat-bot").textContent = `${(data.automation_count ?? data.bot_count)} (${(data.automation_pct ?? data.bot_pct).toFixed(1)}%)`;
     document.getElementById("stat-agent").textContent = `${(data.agentic_count ?? data.ai_agent_count)} (${(data.agentic_pct ?? data.ai_agent_pct).toFixed(1)}%)`;
@@ -1685,15 +1716,20 @@ async function handleSeedDemo() {
   try {
     const res = await apiFetch("/api/v1/seed/demo", { method: "POST" });
     const data = await res.json();
+    if (!res.ok) {
+      alert(data?.detail || `Demo seeding blocked (HTTP ${res.status})`);
+      return;
+    }
     await fetchOverviewStats();
     await fetchSessions();
     await loadLabData();
     fetchAuditLogs();
-    
+
     // Quick notification banner/toast
     const notice = document.createElement("div");
     notice.className = "fixed bottom-5 right-5 bg-[#0d0e14]/95 backdrop-blur-xl border border-emerald-400/35 text-emerald-200 px-5 py-3.5 rounded-2xl shadow-xl z-50 flex items-center gap-3 animate-fade-in font-medium";
-    notice.innerHTML = `<span class="text-emerald-600 font-bold text-lg">✓</span><span>Generated <strong>${data.count || 90}</strong> ground-truth sessions across all archetypes and tasks!</span>`;
+    const createdCount = data.created ?? data.count ?? 90;
+    notice.innerHTML = `<span class="text-emerald-600 font-bold text-lg">✓</span><span>Generated <strong>${createdCount}</strong> synthetic DEMO sessions across all archetypes and tasks!</span>`;
     document.body.appendChild(notice);
     setTimeout(() => notice.remove(), 4000);
   } catch (err) {

@@ -55,6 +55,7 @@ from apps.api.dependencies import get_detection_engine, DecisionEngine
 from apps.api.config import settings
 from apps.api.observability import correlation_session_id, correlation_site_id, metrics_registry
 from apps.api.routes.ws import ws_manager
+from apps.api.security import origin_matches_policy, resolve_bool_setting, send_safe_webhook
 from packages.database.repository import build_session_summary, ingest_chunk, IngestError, apply_source_filter
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions"])
@@ -118,23 +119,7 @@ def _client_ip(request: Request) -> str:
 
 def _origin_matches_allowed_origins(origin: Optional[str], allowed_origins: Optional[str]) -> bool:
     """Returns True if an origin string matches a comma-separated site allowed_origins policy."""
-    if not allowed_origins or allowed_origins.strip() == "*":
-        return True
-    if not origin:
-        return False
-
-    parsed_origin = urlparse(origin)
-    origin_host = f"{parsed_origin.scheme}://{parsed_origin.netloc}".rstrip("/")
-    allowed_list = [o.strip().rstrip("/") for o in allowed_origins.split(",") if o.strip()]
-
-    for allowed in allowed_list:
-        if allowed == "*" or allowed == origin_host:
-            return True
-        if allowed.startswith("*."):
-            suffix = allowed[1:]  # .example.com
-            if parsed_origin.netloc.endswith(suffix):
-                return True
-    return False
+    return origin_matches_policy(origin, allowed_origins)
 
 
 def _validate_site_origin(site: SiteRecord, request: Request, require_origin_when_restricted: bool = True):
@@ -215,15 +200,23 @@ def verify_site_access(
 
 
 def _compute_mitigation_action(site: Optional[SiteRecord], predicted_label: str, risk_score: float) -> str:
-    """Computes active mitigation action (ALLOW | CHALLENGE | BLOCK) from site policy."""
+    """
+    Computes advisory mitigation action (ALLOW | CHALLENGE | BLOCK) from site policy.
+    Safety guard: never hard-BLOCK sessions classified as UNCERTAIN; downgrade to CHALLENGE.
+    Actual blocking/challenging is only enforced by the customer's edge/backend integration.
+    """
     if not site:
         return "ALLOW"
     threshold = site.risk_threshold if site.risk_threshold is not None else 80
     mode = (site.enforcement_mode or "monitor").lower()
+    if mode == "monitor":
+        return "ALLOW"
     triggered = (risk_score >= threshold) or (predicted_label == "AGENTIC_AI")
-    if not triggered or mode == "monitor":
+    if not triggered:
         return "ALLOW"
     if mode == "block":
+        if predicted_label == "UNCERTAIN":
+            return "CHALLENGE"
         return "BLOCK"
     if mode == "challenge":
         return "CHALLENGE"
@@ -231,17 +224,8 @@ def _compute_mitigation_action(site: Optional[SiteRecord], predicted_label: str,
 
 
 def _send_webhook_alert(webhook_url: str, secret_key: str, payload: Dict) -> None:
-    """Sends an HMAC-SHA256 signed webhook alert for high-risk detections."""
-    try:
-        body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
-        sig = hmac.new(secret_key.encode("utf-8"), body, hashlib.sha256).hexdigest()
-        headers = {
-            "Content-Type": "application/json",
-            "X-SentinelTrace-Signature": f"sha256={sig}",
-        }
-        httpx.post(webhook_url, content=body, headers=headers, timeout=3.0)
-    except Exception as exc:
-        logger.warning("webhook_delivery_failed url=%s err=%s", webhook_url, exc)
+    """Sends an SSRF-validated, HMAC-SHA256 signed webhook alert for high-risk detections."""
+    send_safe_webhook(webhook_url, secret_key, payload)
 
 
 @router.post("", response_model=ClassificationResponse)
@@ -295,6 +279,9 @@ def ingest_session(
             float(result.get("risk_score", 0.0)),
         )
         result["action"] = action
+        site_mode = (site.enforcement_mode or "monitor").lower() if site else "monitor"
+        result["advisory_only"] = site_mode == "monitor"
+        result["enforcement_enforced_by"] = "customer_integration"
         metrics_registry.record_classification(result.get("predicted_label", "UNCERTAIN"))
 
         if not result.get("duplicate") and not result.get("stale"):
@@ -365,6 +352,7 @@ def list_sessions(
     label: Optional[str] = Query(None),
     site_id: Optional[str] = Query(None),
     source: Optional[str] = Query(None),
+    include_synthetic: Optional[bool] = Query(None, description="Explicitly include synthetic sessions when DEMO_MODE=false"),
     journey_id: Optional[str] = Query(None, description="Only page visits of this tab journey"),
     visitor_id: Optional[str] = Query(None, description="Filter by visitor_id"),
     _admin: AdminPrincipal = Depends(require_admin),
@@ -376,7 +364,9 @@ def list_sessions(
         query = query.filter(SessionRecord.predicted_label == label)
     if site_id and site_id != "ALL":
         query = query.filter(SessionRecord.site_id == site_id)
-    query = apply_source_filter(query, source)
+    demo_mode = resolve_bool_setting("DEMO_MODE", settings.DEMO_MODE)
+    exclude_synth = (not demo_mode) and (include_synthetic is not True)
+    query = apply_source_filter(query, source, exclude_synthetic_when_unfiltered=exclude_synth)
     if journey_id:
         query = query.filter(SessionRecord.journey_id == journey_id)
     if visitor_id:

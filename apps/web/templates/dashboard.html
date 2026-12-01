@@ -6,9 +6,9 @@
   <title>SentinelTrace — Behavioral Intelligence &amp; Security Operations</title>
   
   <!-- CSS, Fonts & Icons -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.tailwindcss.com" referrerpolicy="no-referrer"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js" integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -1132,9 +1132,9 @@
 
               <div>
                 <label for="reg-site-origins" class="block text-xs font-medium text-slate-300 mb-1">Allowed Origins (comma-separated)</label>
-                <input id="reg-site-origins" type="text" placeholder="https://acmestore.com, https://staging.acmestore.com"
+                <input id="reg-site-origins" type="text" required minlength="7" placeholder="https://acmestore.com, https://staging.acmestore.com"
                        class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
-                <p class="text-[11px] text-slate-500 mt-1">Leave blank or use <code class="font-mono">*</code> for local/demo testing.</p>
+                <p class="text-[11px] text-slate-500 mt-1">Specify explicit origins such as <code class="font-mono">https://acmestore.com</code> or <code class="font-mono">*.acmestore.com</code> (bare <code class="font-mono">*</code> rejected).</p>
               </div>
 
               <div class="grid grid-cols-2 gap-3">
@@ -1151,7 +1151,7 @@
                 <div>
                   <label for="reg-site-mode" class="block text-xs font-medium text-slate-300 mb-1">Enforcement Mode</label>
                   <select id="reg-site-mode" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-blue-500">
-                    <option value="monitor">monitor (log only)</option>
+                    <option value="monitor">monitor (advisory log only)</option>
                     <option value="challenge">challenge</option>
                     <option value="block">block</option>
                   </select>

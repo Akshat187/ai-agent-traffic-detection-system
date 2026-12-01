@@ -34,6 +34,7 @@ from apps.api.observability import configure_structured_logging, metrics_registr
 from apps.api.routes import sessions, stats, experiments, adversarial, seed, sites, ws, model
 from apps.api.routes.auth import auth_router, audit_router
 from apps.api.routes.sessions import _origin_matches_allowed_origins
+from apps.api.security import resolve_bool_setting, resolve_default_site_allowed_origins
 
 configure_structured_logging()
 
@@ -76,11 +77,24 @@ def _migrate_legacy_labels(db) -> int:
 
 def _ensure_default_sites(db):
     """
-    Provisions default sites with randomized hashed keys (no hardcoded secrets)
-    and migrates/rotates any legacy default keys still present in existing DB rows.
+    Provisions default sites with restrictive origins and randomized hashed keys
+    (no wildcard defaults, no hardcoded secrets), rotating legacy keys on startup.
     """
     legacy_hashes = {hash_site_api_key(k) for k in LEGACY_DEFAULT_SITE_KEYS}
-    default_origin_policy = settings.DEFAULT_SITE_ALLOWED_ORIGINS or "*"
+    default_origin_policy = resolve_default_site_allowed_origins(
+        settings.DEFAULT_SITE_ALLOWED_ORIGINS,
+        settings.PUBLIC_BASE_URL,
+    )
+    extension_origin_policy = (
+        os.getenv("EXTENSION_ALLOWED_ORIGINS", "").strip()
+        or settings.EXTENSION_ALLOWED_ORIGINS
+        or "chrome-extension://*"
+    )
+    enforce_existing_tightening = bool(
+        os.getenv("DEFAULT_SITE_ALLOWED_ORIGINS", "").strip()
+        or os.getenv("PUBLIC_BASE_URL", "").strip()
+        or os.getenv("RAILWAY_ENVIRONMENT", "").strip()
+    )
 
     default_sites = [
         {
@@ -92,7 +106,7 @@ def _ensure_default_sites(db):
         {
             "site_id": settings.EXTENSION_SITE_ID,
             "name": "WebSense Chrome Extension",
-            "allowed_origins": "*",
+            "allowed_origins": extension_origin_policy,
             "is_active": True,
         },
     ]
@@ -110,6 +124,17 @@ def _ensure_default_sites(db):
                     api_key_prefix=mask_site_api_key(raw_key),
                     is_active=site_data["is_active"],
                 )
+            )
+        elif enforce_existing_tightening and (existing.allowed_origins or "").strip() in ("", "*"):
+            existing.allowed_origins = site_data["allowed_origins"]
+            record_audit_log(
+                db,
+                actor="system",
+                auth_method="system",
+                action="site.origins.hardened",
+                target_type="site",
+                target_id=site_data["site_id"],
+                details={"allowed_origins": site_data["allowed_origins"]},
             )
 
     db.flush()
@@ -167,12 +192,15 @@ async def lifespan(app: FastAPI):
         # Phase 2: Ensure default sites exist and legacy keys are rotated/hashed
         _ensure_default_sites(db)
 
-        # Phase 3: Seed demo data if database is empty
+        # Phase 3: Seed demo data ONLY when explicitly opted in via ENABLE_DEMO_SEED=true
         count = db.query(SessionRecord).count()
         if count == 0:
-            from apps.api.dependencies import detection_engine
-            seed._seed_demo_sessions(count_per_class=10, seed=42, db=db, engine=detection_engine)
-            print("[WebSense] Demo dataset seeded.")
+            if resolve_bool_setting("ENABLE_DEMO_SEED", settings.ENABLE_DEMO_SEED):
+                from apps.api.dependencies import detection_engine
+                seed._seed_demo_sessions(count_per_class=10, seed=42, db=db, engine=detection_engine)
+                print("[WebSense] Demo dataset seeded (ENABLE_DEMO_SEED=true).")
+            else:
+                print("[WebSense] Database initialized empty; startup demo seeding disabled (ENABLE_DEMO_SEED=false).")
     finally:
         db.close()
     yield
@@ -293,6 +321,35 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
             response.headers.setdefault("Vary", "Origin")
 
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if not is_sdk_script:
+        response.headers.setdefault("X-Frame-Options", "DENY" if path.startswith(("/api/", "/login")) else "SAMEORIGIN")
+        content_type = response.headers.get("content-type", "").lower()
+        if content_type.startswith("text/html"):
+            frame_ancestors = "'none'" if path == "/login" else "'self'"
+            csp = (
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; "
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
+                "font-src 'self' https://fonts.gstatic.com data:; "
+                "img-src 'self' data: blob:; "
+                "connect-src 'self' ws: wss:; "
+                f"frame-ancestors {frame_ancestors}; "
+                "base-uri 'self'; "
+                "form-action 'self'; "
+                "object-src 'none'"
+            )
+            response.headers.setdefault("Content-Security-Policy", csp)
+
+    forwarded_proto = (
+        request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        if settings.TRUST_PROXY_HEADERS
+        else ""
+    )
+    if request.url.scheme == "https" or forwarded_proto == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
     duration_ms = round((time.perf_counter() - start) * 1000, 1)
     metrics_registry.record_http(method, response.status_code)
     http_logger.info(

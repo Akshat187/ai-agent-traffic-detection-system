@@ -10,7 +10,7 @@ Key guarantees:
 
 import random
 from typing import Dict, Any
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from packages.database.db import get_db
@@ -20,6 +20,7 @@ from packages.core.features import extract_all_features
 from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_admin
 from apps.api.dependencies import get_detection_engine, DecisionEngine
 from apps.api.config import settings
+from apps.api.security import resolve_bool_setting
 
 router = APIRouter(prefix="/api/v1/seed", tags=["Seed"])
 
@@ -112,7 +113,15 @@ def seed_demo_data(
     db: Session = Depends(get_db),
     engine: DecisionEngine = Depends(get_detection_engine),
 ) -> Dict[str, Any]:
-    """Admin-only endpoint populating the DB with balanced synthetic demo sessions."""
+    """Admin-only endpoint populating the DB with balanced synthetic demo sessions when demo mode/seeding is enabled."""
+    enable_seed = resolve_bool_setting("ENABLE_DEMO_SEED", settings.ENABLE_DEMO_SEED) or resolve_bool_setting(
+        "DEMO_MODE", settings.DEMO_MODE
+    )
+    if not enable_seed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo seeding is disabled in production (set ENABLE_DEMO_SEED=true or DEMO_MODE=true to allow).",
+        )
     summary = _seed_demo_sessions(
         count_per_class=count_per_class,
         seed=seed,

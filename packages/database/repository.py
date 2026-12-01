@@ -65,18 +65,29 @@ def _fmt_dt(dt: Optional[datetime]) -> Optional[str]:
     return dt.strftime("%Y-%m-%d %H:%M:%S") if dt else None
 
 
-def apply_source_filter(query, source: Optional[str]):
+def apply_source_filter(query, source: Optional[str], *, exclude_synthetic_when_unfiltered: bool = False):
     """Filter sessions by data source.
 
     Accepts:
-      - ALL / None / "" → no filter
+      - ALL / None / "" → no filter (or excludes synthetic when exclude_synthetic_when_unfiltered=True)
+      - ALL_WITH_DEMO → explicitly returns both live and synthetic sessions
       - LIVE → non-synthetic / non-demo traffic
       - DEMO → synthetic / demo traffic
       - any exact data_source value (e.g. realtime_sdk, chrome_extension)
     """
     if not source or source == "ALL":
+        if exclude_synthetic_when_unfiltered:
+            return query.filter(
+                SessionRecord.is_synthetic.isnot(True),
+                or_(
+                    SessionRecord.data_source.is_(None),
+                    ~SessionRecord.data_source.like("synthetic%"),
+                ),
+            )
         return query
     key = source.upper()
+    if key == "ALL_WITH_DEMO":
+        return query
     if key == "LIVE":
         return query.filter(
             SessionRecord.is_synthetic.isnot(True),

@@ -23,7 +23,8 @@ Inspired by contemporary research (*FP-Agent: Fingerprinting AI Browsing Agents,
 
 2. **Real-Time Threat Stream & Active Mitigation**:
    - **WebSocket Live Feed (`WS /ws/sessions`)** — Streams incoming session verdicts instantaneously to `/dashboard` without full-page refreshes.
-   - **Policy Engine & Signed Webhooks** — Per-site `risk_threshold` and `enforcement_mode` (`monitor | challenge | block`) returning `ALLOW | CHALLENGE | BLOCK` in `POST /api/v1/sessions` and dispatching **HMAC-SHA256** signed webhook alerts via `BackgroundTasks`.
+   - **Policy Engine & Signed Webhooks** — Per-site `risk_threshold` and `enforcement_mode` (`monitor | challenge | block`, defaulting strictly to `monitor`). `POST /api/v1/sessions` returns advisory policy actions (`ALLOW | CHALLENGE | BLOCK`, never hard-blocking `UNCERTAIN` verdicts) that customer edge/backend integrations must explicitly enforce; alerts are delivered via **SSRF-protected HTTPS webhooks** signed with **HMAC-SHA256**.
+   - **Safe Production Defaults** — `ENABLE_DEMO_SEED=false` and `DEMO_MODE=false` keep synthetic demo data out of empty production databases and production analytics by default; customer sites must declare explicit non-wildcard `allowed_origins`.
    - **Multi-Site Auth & Tenant-Isolated Rate Limiting** — Enforces `site_id` + `Origin` (browser SDK) or `Authorization: Bearer ws_live_...` (server-to-server) with per-`(site_id, client_ip)` sliding-window rate limits.
 
 3. **Hosted SDK, Honey Sites & Analyst Tools**:
@@ -68,11 +69,15 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 2. Database Migrations, Model Training & Demo Seed
+### 2. Environment Configuration, Migrations, Model Training & Optional Demo Seed
 ```bash
+cp .env.example .env
+# Set ADMIN_PASSWORD (or ADMIN_PASSWORD_HASH), ADMIN_API_KEY, ADMIN_SESSION_SECRET, CORS_ORIGINS, DEFAULT_SITE_ALLOWED_ORIGINS
+# Production defaults: ENABLE_DEMO_SEED=false, DEMO_MODE=false (synthetic sessions disabled & excluded from live stats)
+
 make migrate   # Runs alembic upgrade head
 make train     # Trains & saves models/behavioral_v1.2.joblib
-make seed      # Populates demo sessions across HUMAN, TRADITIONAL_AUTOMATION, AGENTIC_AI
+# Optional local demo only: set ENABLE_DEMO_SEED=true or run `make seed` explicitly
 ```
 
 ### 3. Start the Application

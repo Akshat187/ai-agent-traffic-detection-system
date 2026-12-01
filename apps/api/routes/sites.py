@@ -20,6 +20,12 @@ from apps.api.auth import (
     require_admin,
 )
 from apps.api.config import settings
+from apps.api.security import (
+    WebhookValidationError,
+    resolve_bool_setting,
+    validate_allowed_origins,
+    validate_webhook_url,
+)
 from packages.database.db import get_db
 from packages.database.models import SiteRecord, SessionRecord
 from packages.database.schemas import (
@@ -102,6 +108,25 @@ def register_site(
     Generates a unique site_id, stores a SHA-256 hashed API key, and returns
     the plaintext secret ONCE alongside the hosted <script> embed snippet.
     """
+    try:
+        validated_origins = validate_allowed_origins(payload.allowed_origins)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    validated_webhook: Optional[str] = None
+    if payload.webhook_url and payload.webhook_url.strip():
+        try:
+            target = validate_webhook_url(
+                payload.webhook_url,
+                allow_http=resolve_bool_setting("ALLOW_INSECURE_WEBHOOKS", settings.ALLOW_INSECURE_WEBHOOKS),
+                allow_private=resolve_bool_setting("ALLOW_PRIVATE_WEBHOOKS", settings.ALLOW_PRIVATE_WEBHOOKS),
+                resolve_dns=True,
+                require_dns_resolution=False,
+            )
+            validated_webhook = target.normalized_url
+        except WebhookValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
     site_id = f"site_{uuid.uuid4().hex[:12]}"
     raw_api_key = generate_site_api_key()
     key_prefix = mask_site_api_key(raw_api_key)
@@ -109,11 +134,11 @@ def register_site(
     site = SiteRecord(
         site_id=site_id,
         name=payload.name,
-        allowed_origins=payload.allowed_origins.strip(),
+        allowed_origins=validated_origins,
         api_key=None,
         api_key_hash=hash_site_api_key(raw_api_key),
         api_key_prefix=key_prefix,
-        webhook_url=payload.webhook_url,
+        webhook_url=validated_webhook,
         risk_threshold=payload.risk_threshold,
         enforcement_mode=payload.enforcement_mode,
         is_active=True,
@@ -128,7 +153,7 @@ def register_site(
         target_id=site_id,
         details={
             "name": payload.name,
-            "allowed_origins": payload.allowed_origins.strip(),
+            "allowed_origins": validated_origins,
             "enforcement_mode": payload.enforcement_mode,
             "api_key_prefix": key_prefix,
         },
@@ -198,10 +223,27 @@ def update_site(
         site.name = payload.name
         changed["name"] = payload.name
     if payload.allowed_origins is not None:
-        site.allowed_origins = payload.allowed_origins.strip() or "*"
+        try:
+            site.allowed_origins = validate_allowed_origins(payload.allowed_origins)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
         changed["allowed_origins"] = site.allowed_origins
     if payload.webhook_url is not None:
-        site.webhook_url = payload.webhook_url.strip() or None
+        raw_wh = payload.webhook_url.strip()
+        if not raw_wh:
+            site.webhook_url = None
+        else:
+            try:
+                target = validate_webhook_url(
+                    raw_wh,
+                    allow_http=resolve_bool_setting("ALLOW_INSECURE_WEBHOOKS", settings.ALLOW_INSECURE_WEBHOOKS),
+                    allow_private=resolve_bool_setting("ALLOW_PRIVATE_WEBHOOKS", settings.ALLOW_PRIVATE_WEBHOOKS),
+                    resolve_dns=True,
+                    require_dns_resolution=False,
+                )
+                site.webhook_url = target.normalized_url
+            except WebhookValidationError as exc:
+                raise HTTPException(status_code=422, detail=str(exc))
         changed["webhook_url_set"] = bool(site.webhook_url)
     if payload.risk_threshold is not None:
         site.risk_threshold = payload.risk_threshold

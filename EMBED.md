@@ -128,7 +128,9 @@ Sentinel is strictly engineered for privacy and security compliance (GDPR / CCPA
 
 ---
 
-## 4. Multi-Site Analytics on Dashboard
+## 4. Multi-Site Analytics & Safe Policy Enforcement
 
 1. Open the Analyst Dashboard at `/dashboard`.
-2. Use the **Site Selector** in the top navigation bar to filter overview statistics, live session stream, and experiment metrics specifically for your registered site ID.
+2. Use the **Site Selector** in the top navigation bar to filter overview statistics, live session stream, and experiment metrics specifically for your registered site ID (`DEMO_MODE=false` excludes synthetic sessions by default).
+3. **Advisory Policy Actions (`ALLOW | CHALLENGE | BLOCK`)**: When `POST /api/v1/sessions` returns `action`, treat it as an advisory signal computed from `enforcement_mode` (defaults to `monitor`, never hard-blocking `UNCERTAIN` verdicts). SentinelTrace never intercepts traffic directly on your domain—your backend or edge middleware must consume `action` and apply your own fail-open/fail-closed challenge/block policy after server-side verification.
+4. **Webhook Security**: Webhook destinations require public HTTPS URLs (private/loopback/link-local IPs and HTTP redirects are blocked) and are signed with `X-SentinelTrace-Signature: sha256=<hmac>`.

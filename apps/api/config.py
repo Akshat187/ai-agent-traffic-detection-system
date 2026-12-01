@@ -6,6 +6,7 @@ Behavioral Intelligence for the Modern Web.
 import os
 from pydantic import BaseModel
 
+from apps.api.security import resolve_bool_setting, resolve_default_site_allowed_origins
 from packages.version import APP_VERSION, MODEL_VERSION, FEATURE_SCHEMA_VERSION
 
 
@@ -36,7 +37,22 @@ class Settings(BaseModel):
     ADMIN_SESSION_TTL_SECONDS: int = int(os.getenv("ADMIN_SESSION_TTL_SECONDS", "43200"))  # 12h
     ADMIN_LOGIN_MAX_ATTEMPTS: int = int(os.getenv("ADMIN_LOGIN_MAX_ATTEMPTS", "10"))
     COOKIE_SECURE: bool = os.getenv("COOKIE_SECURE", "").lower() in ("true", "1")
-    DEFAULT_SITE_ALLOWED_ORIGINS: str = os.getenv("DEFAULT_SITE_ALLOWED_ORIGINS", "").strip()
+    DEFAULT_SITE_ALLOWED_ORIGINS: str = resolve_default_site_allowed_origins(
+        os.getenv("DEFAULT_SITE_ALLOWED_ORIGINS", ""),
+        os.getenv("PUBLIC_BASE_URL", ""),
+    )
+    EXTENSION_ALLOWED_ORIGINS: str = (
+        os.getenv("EXTENSION_ALLOWED_ORIGINS", "chrome-extension://*").strip()
+        or "chrome-extension://*"
+    )
+
+    # Demo seeding & analytics separation (safe production defaults: both disabled)
+    ENABLE_DEMO_SEED: bool = resolve_bool_setting("ENABLE_DEMO_SEED", False)
+    DEMO_MODE: bool = resolve_bool_setting("DEMO_MODE", False)
+
+    # Webhook outbound SSRF safety toggles (strictly restricted in production)
+    ALLOW_PRIVATE_WEBHOOKS: bool = resolve_bool_setting("ALLOW_PRIVATE_WEBHOOKS", False)
+    ALLOW_INSECURE_WEBHOOKS: bool = resolve_bool_setting("ALLOW_INSECURE_WEBHOOKS", False)
 
     # Model & Schema Versioning (single source: packages/version.py)
     MODEL_VERSION: str = MODEL_VERSION

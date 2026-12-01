@@ -1,0 +1,375 @@
+"""
+Security Helpers for Origin Policy Validation, Webhook SSRF Prevention, and Runtime Config.
+
+Centralizes:
+- Non-wildcard site origin validation (rejects bare '*', empty origins, invalid schemes)
+- Webhook URL validation and SSRF protection (HTTPS required by default, blocks loopback/
+  private/link-local/multicast/reserved/CGNAT/IPv4-mapped IPv6 targets, disables redirects
+  and proxy env smuggling, pins DNS-resolved IP with TLS SNI, and redacts query secrets in logs)
+- Dynamic env/settings resolution for production-safe defaults (ENABLE_DEMO_SEED, DEMO_MODE)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import json
+import logging
+import os
+import socket
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
+
+import httpx
+
+logger = logging.getLogger("websense.security")
+
+_ALLOWED_ORIGIN_SCHEMES = frozenset({"http", "https", "chrome-extension"})
+_BLOCKED_INTERNAL_HOSTNAMES = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "metadata",
+        "metadata.google.internal",
+        "instance-data",
+    }
+)
+
+
+class WebhookValidationError(ValueError):
+    """Raised when a configured webhook URL fails scheme, hostname, or SSRF IP checks."""
+
+
+@dataclass(frozen=True)
+class ValidatedWebhookTarget:
+    normalized_url: str
+    redacted_url: str
+    scheme: str
+    hostname: str
+    port: int
+    path_and_query: str
+    host_header: str
+    resolved_ips: Tuple[str, ...]
+
+
+def resolve_bool_setting(env_name: str, fallback_val: bool = False) -> bool:
+    """Reads an overrideable boolean flag from os.environ first, falling back to Settings."""
+    raw = os.getenv(env_name)
+    if raw is not None:
+        return raw.strip().lower() in ("true", "1", "yes", "on")
+    return bool(fallback_val)
+
+
+def resolve_default_site_allowed_origins(configured_origins: str = "", public_base_url: str = "") -> str:
+    """
+    Resolves allowed_origins for DEFAULT_SITE_ID without defaulting to wildcard '*'.
+    Precedence: explicit DEFAULT_SITE_ALLOWED_ORIGINS env -> explicit PUBLIC_BASE_URL env ->
+    configured non-default origins -> settings PUBLIC_BASE_URL -> local development origin list.
+    """
+    env_origins = os.getenv("DEFAULT_SITE_ALLOWED_ORIGINS", "").strip()
+    if env_origins:
+        return env_origins
+    env_pub = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if env_pub:
+        return env_pub
+    if configured_origins and configured_origins.strip() and configured_origins.strip() != "*":
+        return configured_origins.strip()
+    if public_base_url and public_base_url.strip():
+        return public_base_url.strip().rstrip("/")
+    return "http://localhost:8000,http://127.0.0.1:8000"
+
+
+def validate_allowed_origins(raw: Optional[str], *, allow_wildcard: bool = False) -> str:
+    """
+    Validates comma-separated allowed_origins policies for customer sites.
+    Rejects empty policies and bare '*' wildcards unless allow_wildcard=True.
+    Permits explicit http(s)://host[:port], chrome-extension://<id|*>, or '*.domain.tld'.
+    """
+    if raw is None:
+        raise ValueError("allowed_origins is required; specify explicit origins like https://example.com.")
+
+    tokens = [tok.strip().rstrip("/") for tok in raw.split(",") if tok.strip()]
+    if not tokens:
+        raise ValueError("allowed_origins cannot be empty; specify explicit origins like https://example.com.")
+
+    normalized: List[str] = []
+    for tok in tokens:
+        if any(ch.isspace() for ch in tok):
+            raise ValueError(f"Invalid whitespace inside allowed origin: {tok!r}")
+        if tok == "*":
+            if not allow_wildcard:
+                raise ValueError(
+                    "Wildcard '*' is not allowed for allowed_origins. "
+                    "Specify explicit origins such as https://example.com or *.example.com."
+                )
+            normalized.append("*")
+            continue
+
+        if tok.startswith("*."):
+            domain_part = tok[2:]
+            if not domain_part or "*" in domain_part or "/" in domain_part or "." not in domain_part:
+                raise ValueError(f"Invalid wildcard subdomain origin pattern: {tok!r}")
+            normalized.append(tok.lower())
+            continue
+
+        parsed = urlparse(tok)
+        scheme = (parsed.scheme or "").lower()
+        if scheme not in _ALLOWED_ORIGIN_SCHEMES:
+            raise ValueError(
+                f"Unsupported scheme in allowed origin {tok!r}. Use https://, http://, or chrome-extension://."
+            )
+        if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ("", "/"):
+            raise ValueError(
+                f"Allowed origin must contain only scheme, host, and optional port (got {tok!r})."
+            )
+        if not parsed.netloc:
+            raise ValueError(f"Missing host in allowed origin: {tok!r}")
+
+        if scheme == "chrome-extension":
+            normalized.append(f"chrome-extension://{parsed.netloc.lower()}")
+        else:
+            normalized.append(f"{scheme}://{parsed.netloc.lower()}")
+
+    return ",".join(dict.fromkeys(normalized))
+
+
+def origin_matches_policy(origin: Optional[str], allowed_origins: Optional[str]) -> bool:
+    """Checks whether an Origin/Referer URL matches a site's allowed_origins policy."""
+    if not allowed_origins or not allowed_origins.strip():
+        return False
+    if allowed_origins.strip() == "*":
+        return True
+    if not origin:
+        return False
+
+    parsed_origin = urlparse(origin.strip())
+    scheme = (parsed_origin.scheme or "").lower()
+    netloc = (parsed_origin.netloc or "").lower()
+    if not scheme or not netloc:
+        return False
+
+    origin_host = f"{scheme}://{netloc}".rstrip("/")
+    hostname = (parsed_origin.hostname or "").lower()
+
+    for raw_allowed in allowed_origins.split(","):
+        allowed = raw_allowed.strip().rstrip("/").lower()
+        if not allowed:
+            continue
+        if allowed == "*" or allowed == origin_host:
+            return True
+        if allowed == "chrome-extension://*" and scheme == "chrome-extension":
+            return True
+        if allowed.startswith("*."):
+            suffix = allowed[1:]  # e.g. ".example.com"
+            if hostname and hostname.endswith(suffix) and len(hostname) > len(suffix):
+                return True
+    return False
+
+
+def redact_url_for_log(raw_url: str) -> str:
+    """Returns scheme://host[:port]/path with credentials, query strings, and fragments stripped."""
+    try:
+        parsed = urlparse(raw_url)
+        host = parsed.hostname or "<invalid>"
+        if ":" in host:
+            host = f"[{host}]"
+        port = f":{parsed.port}" if parsed.port else ""
+        path = parsed.path or "/"
+        suffix = "?<redacted>" if parsed.query else ""
+        return f"{parsed.scheme or 'unknown'}://{host}{port}{path}{suffix}"
+    except Exception:
+        return "<invalid-url>"
+
+
+def _is_disallowed_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Returns True if IP falls in loopback, private, link-local, metadata, multicast, reserved, or CGNAT space."""
+    candidates = [ip_obj]
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        candidates.append(ip_obj.ipv4_mapped)
+    for ip in candidates:
+        if (
+            ip.is_loopback
+            or ip.is_private
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+            or not ip.is_global
+        ):
+            return True
+    return False
+
+
+def validate_webhook_url(
+    raw_url: str,
+    *,
+    allow_http: bool = False,
+    allow_private: bool = False,
+    resolve_dns: bool = True,
+    require_dns_resolution: bool = True,
+) -> ValidatedWebhookTarget:
+    """
+    Validates a webhook destination URL against SSRF rules.
+    Enforces HTTPS (unless allow_http=True), rejects credentials/localhost/internal names,
+    and optionally resolves DNS to guarantee all target IPs are globally routable public IPs.
+    """
+    cleaned = (raw_url or "").strip()
+    if not cleaned:
+        raise WebhookValidationError("Webhook URL cannot be empty.")
+
+    parsed = urlparse(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    allowed_schemes = ("https", "http") if allow_http else ("https",)
+    if scheme not in allowed_schemes:
+        req = "HTTPS (or HTTP if explicitly permitted)" if allow_http else "HTTPS"
+        raise WebhookValidationError(f"Webhook URL must use {req}.")
+
+    if parsed.username or parsed.password:
+        raise WebhookValidationError("Webhook URL must not include embedded credentials.")
+    if parsed.fragment:
+        raise WebhookValidationError("Webhook URL must not contain a URL fragment.")
+
+    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not hostname:
+        raise WebhookValidationError("Webhook URL is missing a valid hostname.")
+
+    port = parsed.port or (443 if scheme == "https" else 80)
+
+    if not allow_private:
+        if (
+            hostname in _BLOCKED_INTERNAL_HOSTNAMES
+            or hostname.endswith((".localhost", ".local", ".internal", ".arpa"))
+        ):
+            raise WebhookValidationError("Webhook host cannot target localhost or internal network domains.")
+
+        # Direct IP literal check before DNS lookup
+        try:
+            literal_ip = ipaddress.ip_address(hostname)
+        except ValueError:
+            if "." not in hostname:
+                raise WebhookValidationError("Webhook host must be a fully qualified public domain name.")
+            resolved_ips = ()
+        else:
+            if _is_disallowed_ip(literal_ip):
+                raise WebhookValidationError(
+                    f"Webhook destination IP {literal_ip} is in a restricted/private range."
+                )
+            resolved_ips = (str(literal_ip),)
+    else:
+        resolved_ips = ()
+
+    if resolve_dns and not resolved_ips:
+        try:
+            infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            if require_dns_resolution:
+                raise WebhookValidationError(f"Could not resolve webhook host '{hostname}': {exc}") from exc
+            infos = []
+
+        ips: List[str] = []
+        for _family, _socktype, _proto, _canon, sockaddr in infos:
+            addr_str = sockaddr[0]
+            try:
+                ip_obj = ipaddress.ip_address(addr_str)
+            except ValueError as exc:
+                raise WebhookValidationError(f"Invalid resolved address for webhook host '{hostname}'.") from exc
+            if not allow_private and _is_disallowed_ip(ip_obj):
+                raise WebhookValidationError(
+                    f"Webhook host '{hostname}' resolves to a restricted/private IP address."
+                )
+            if addr_str not in ips:
+                ips.append(addr_str)
+
+        if require_dns_resolution and not ips:
+            raise WebhookValidationError(f"Webhook host '{hostname}' resolved to no usable IP addresses.")
+        resolved_ips = tuple(ips)
+
+    path = parsed.path or "/"
+    path_and_query = f"{path}?{parsed.query}" if parsed.query else path
+    default_port = 443 if scheme == "https" else 80
+    host_header = hostname if port == default_port else f"{hostname}:{port}"
+    return ValidatedWebhookTarget(
+        normalized_url=cleaned,
+        redacted_url=redact_url_for_log(cleaned),
+        scheme=scheme,
+        hostname=hostname,
+        port=port,
+        path_and_query=path_and_query,
+        host_header=host_header,
+        resolved_ips=resolved_ips,
+    )
+
+
+def send_safe_webhook(
+    webhook_url: str,
+    secret_key: str,
+    payload: Dict[str, Any],
+    *,
+    allow_private: bool = False,
+    timeout: float = 3.0,
+) -> bool:
+    """
+    Re-validates and dispatches an HMAC-SHA256 signed webhook POST without following redirects,
+    using the freshly resolved public IP (anti-DNS-rebinding) and TLS SNI verification.
+    """
+    allow_insecure = allow_private or resolve_bool_setting("ALLOW_INSECURE_WEBHOOKS", False)
+    allow_priv = allow_private or resolve_bool_setting("ALLOW_PRIVATE_WEBHOOKS", False)
+    try:
+        target = validate_webhook_url(
+            webhook_url,
+            allow_http=allow_insecure,
+            allow_private=allow_priv,
+            resolve_dns=True,
+        )
+    except WebhookValidationError as exc:
+        logger.warning(
+            "webhook_blocked_ssrf url=%s reason=%s",
+            redact_url_for_log(webhook_url),
+            exc,
+        )
+        return False
+
+    body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    sig = hmac.new(secret_key.encode("utf-8"), body, hashlib.sha256).hexdigest()
+
+    connect_ip = target.resolved_ips[0] if target.resolved_ips else target.hostname
+    formatted_ip = f"[{connect_ip}]" if ":" in connect_ip else connect_ip
+    default_port = 443 if target.scheme == "https" else 80
+    port_suffix = "" if target.port == default_port else f":{target.port}"
+    pinned_url = f"{target.scheme}://{formatted_ip}{port_suffix}{target.path_and_query}"
+
+    headers = {
+        "Content-Type": "application/json",
+        "Host": target.host_header,
+        "X-SentinelTrace-Signature": f"sha256={sig}",
+    }
+    extensions = {"sni_hostname": target.hostname} if target.scheme == "https" else {}
+
+    try:
+        with httpx.Client(follow_redirects=False, timeout=timeout, trust_env=False) as client:
+            resp = client.post(
+                pinned_url,
+                content=body,
+                headers=headers,
+                extensions=extensions,
+            )
+        if 300 <= resp.status_code < 400:
+            logger.warning(
+                "webhook_redirect_blocked url=%s status=%d",
+                target.redacted_url,
+                resp.status_code,
+            )
+            return False
+        if resp.status_code >= 400:
+            logger.warning(
+                "webhook_delivery_http_error url=%s status=%d",
+                target.redacted_url,
+                resp.status_code,
+            )
+            return False
+        return True
+    except Exception as exc:
+        logger.warning("webhook_delivery_failed url=%s err=%s", target.redacted_url, type(exc).__name__)
+        return False

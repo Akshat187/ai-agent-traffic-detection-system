@@ -126,7 +126,7 @@ class ClientContextSchema(BaseModel):
 
 class SiteCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=128)
-    allowed_origins: str = Field(default="*", description="Comma-separated allowed domains e.g. https://example.com,http://localhost:3000")
+    allowed_origins: str = Field(..., min_length=1, max_length=512, description="Comma-separated allowed domains e.g. https://example.com,http://localhost:3000")
     webhook_url: Optional[str] = Field(default=None, max_length=512)
     risk_threshold: int = Field(default=80, ge=0, le=100)
     enforcement_mode: Literal["monitor", "challenge", "block"] = "monitor"
@@ -311,6 +311,8 @@ class ClassificationResponse(BaseModel):
     human_explanation: str
     model_version: str
     action: Literal["ALLOW", "CHALLENGE", "BLOCK"] = "ALLOW"
+    advisory_only: bool = True
+    enforcement_enforced_by: str = "customer_integration"
     # Layer 5 status: "valid" | "violated" | "not_applicable"
     l5_status: str = "not_applicable"
     active_duration_ms: Optional[float] = None
@@ -394,3 +396,7 @@ class OverviewStatsResponse(BaseModel):
     recent_activity: List[SessionSummary] = Field(default_factory=list)
     detection_timeline: List[Dict[str, Any]] = Field(default_factory=list)
     low_signal_count: int = 0
+    demo_mode: bool = False
+    demo_seed_enabled: bool = False
+    synthetic_excluded: bool = False
+    synthetic_session_count: int = 0

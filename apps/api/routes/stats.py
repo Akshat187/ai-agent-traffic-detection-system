@@ -10,7 +10,7 @@ import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from packages.core.ground_truth import EXPERIMENT_ELIGIBLE_TRUST, LABEL_TRUST_DISPUTED, LABEL_TRUST_UNVERIFIED, VALID_LABEL_TRUST_STATUSES
 from packages.database.db import get_db
@@ -18,6 +18,8 @@ from packages.database.models import SessionRecord, SessionFeedback
 from packages.database.schemas import OverviewStatsResponse, SessionSummary
 from packages.database.repository import build_session_summary, apply_source_filter
 from apps.api.auth import AdminPrincipal, require_admin
+from apps.api.config import settings
+from apps.api.security import resolve_bool_setting
 
 router = APIRouter(prefix="/api/v1/stats", tags=["Statistics"])
 logger = logging.getLogger("websense.stats")
@@ -28,22 +30,39 @@ def get_overview_stats(
     site_id: Optional[str] = Query(None),
     source: Optional[str] = Query(None),
     include_low_signal: bool = Query(False, description="Whether to include low-signal/near-empty sessions in overview stats"),
+    include_synthetic: Optional[bool] = Query(None, description="Explicitly include synthetic sessions when DEMO_MODE=false"),
     _admin: AdminPrincipal = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    """Computes aggregated dashboard metrics, actor class distribution, and average confidence, filtering out low-signal phantom sessions by default."""
+    """Computes aggregated dashboard metrics, excluding low-signal and (when DEMO_MODE=false) synthetic sessions by default."""
+    demo_mode = resolve_bool_setting("DEMO_MODE", settings.DEMO_MODE)
+    demo_seed_enabled = resolve_bool_setting("ENABLE_DEMO_SEED", settings.ENABLE_DEMO_SEED)
+    exclude_synth = (not demo_mode) and (include_synthetic is not True)
+
+    synth_query = db.query(SessionRecord).filter(
+        or_(
+            SessionRecord.is_synthetic.is_(True),
+            SessionRecord.data_source.like("synthetic%"),
+        )
+    )
+    if site_id and site_id != "ALL":
+        synth_query = synth_query.filter(SessionRecord.site_id == site_id)
+    synthetic_session_count = synth_query.count()
+
     low_signal_query = db.query(SessionRecord).filter(SessionRecord.data_quality == "low_signal")
     if site_id and site_id != "ALL":
         low_signal_query = low_signal_query.filter(SessionRecord.site_id == site_id)
-    low_signal_query = apply_source_filter(low_signal_query, source)
+    low_signal_query = apply_source_filter(low_signal_query, source, exclude_synthetic_when_unfiltered=exclude_synth)
     low_signal_count = low_signal_query.count()
 
     base_query = db.query(SessionRecord)
     if site_id and site_id != "ALL":
         base_query = base_query.filter(SessionRecord.site_id == site_id)
-    base_query = apply_source_filter(base_query, source)
+    base_query = apply_source_filter(base_query, source, exclude_synthetic_when_unfiltered=exclude_synth)
     if not include_low_signal:
         base_query = base_query.filter(SessionRecord.data_quality != "low_signal")
+
+    synthetic_excluded = exclude_synth and (not source or source.upper() in ("ALL", "LIVE"))
 
     total = base_query.count()
 
@@ -147,6 +166,10 @@ def get_overview_stats(
         recent_activity=recent_summaries,
         detection_timeline=timeline,
         low_signal_count=low_signal_count,
+        demo_mode=demo_mode,
+        demo_seed_enabled=demo_seed_enabled,
+        synthetic_excluded=synthetic_excluded,
+        synthetic_session_count=synthetic_session_count,
     )
 
 
