@@ -7,18 +7,12 @@ protocol and packages.database.repository.ingest_chunk for the rules.
 """
 
 import hashlib
-import hmac
-import json
 import logging
-import secrets
-import threading
 import time
-from collections import defaultdict, deque
 from datetime import datetime
-from typing import Deque, Dict, List, Optional
+from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
-import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -53,9 +47,14 @@ from apps.api.auth import (
 )
 from apps.api.dependencies import get_detection_engine, DecisionEngine
 from apps.api.config import settings
+from apps.api.distributed import SharedSlidingWindowLimiter
 from apps.api.observability import correlation_session_id, correlation_site_id, metrics_registry
 from apps.api.routes.ws import ws_manager
-from apps.api.security import origin_matches_policy, resolve_bool_setting, send_safe_webhook
+from apps.api.security import origin_matches_policy, resolve_bool_setting
+from apps.api.webhooks import (
+    dispatch_specific_delivery,
+    enqueue_webhook_delivery,
+)
 from packages.database.repository import build_session_summary, ingest_chunk, IngestError, apply_source_filter
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions"])
@@ -63,49 +62,20 @@ logger = logging.getLogger("websense.ingest")
 
 
 # ─── Rate limiting ───────────────────────────────────────────────────────────
-# Per-session throttle is the primary control: one page visit sends a chunk
-# every ~5 s, so 60/min leaves 5x headroom for retries. A coarse per-IP guard
-# protects against floods but is high enough for many tabs behind one NAT.
-
+# Shared sliding-window limiters (Redis-backed when REDIS_URL is configured, with
+# DB-backed fallback across multiple workers).
 _WINDOW_SEC = 60.0
-_PRUNE_EVERY_SEC = 60.0
 
-
-class _SlidingWindowLimiter:
-    def __init__(self, limit: int):
-        self.limit = limit
-        self._hits: Dict[str, Deque[float]] = defaultdict(deque)
-        self._lock = threading.Lock()
-        self._last_prune = time.monotonic()
-
-    def hit(self, key: str) -> bool:
-        """Records a hit; returns False if the key is over its limit."""
-        now = time.monotonic()
-        cutoff = now - _WINDOW_SEC
-        with self._lock:
-            q = self._hits[key]
-            while q and q[0] <= cutoff:
-                q.popleft()
-            if len(q) >= self.limit:
-                return False
-            q.append(now)
-            if now - self._last_prune > _PRUNE_EVERY_SEC:
-                self._prune(cutoff)
-                self._last_prune = now
-            return True
-
-    def _prune(self, cutoff: float) -> None:
-        stale = [k for k, q in self._hits.items() if not q or q[-1] <= cutoff]
-        for k in stale:
-            del self._hits[k]
-
-    def reset(self) -> None:
-        with self._lock:
-            self._hits.clear()
-
-
-_session_limiter = _SlidingWindowLimiter(settings.INGEST_MAX_CHUNKS_PER_SESSION_PER_MIN)
-_site_ip_limiter = _SlidingWindowLimiter(settings.INGEST_MAX_REQUESTS_PER_IP_PER_MIN)
+_session_limiter = SharedSlidingWindowLimiter(
+    namespace="ingest_session",
+    limit=settings.INGEST_MAX_CHUNKS_PER_SESSION_PER_MIN,
+    window_sec=_WINDOW_SEC,
+)
+_site_ip_limiter = SharedSlidingWindowLimiter(
+    namespace="ingest_site_ip",
+    limit=settings.INGEST_MAX_REQUESTS_PER_IP_PER_MIN,
+    window_sec=_WINDOW_SEC,
+)
 _ip_limiter = _site_ip_limiter  # backward-compatible alias for test fixtures
 
 
@@ -225,6 +195,7 @@ def _compute_mitigation_action(site: Optional[SiteRecord], predicted_label: str,
 
 def _send_webhook_alert(webhook_url: str, secret_key: str, payload: Dict) -> None:
     """Sends an SSRF-validated, HMAC-SHA256 signed webhook alert for high-risk detections."""
+    from apps.api.security import send_safe_webhook
     send_safe_webhook(webhook_url, secret_key, payload)
 
 
@@ -299,7 +270,18 @@ def ingest_session(
             threshold = (site.risk_threshold if site and site.risk_threshold is not None else 80)
             is_high_risk = (float(result.get("risk_score", 0.0)) >= threshold) or (result.get("predicted_label") == "AGENTIC_AI")
             if site and site.webhook_url and is_high_risk:
-                background_tasks.add_task(_send_webhook_alert, site.webhook_url, site.api_key_hash or "", ws_event)
+                delivery, created_new = enqueue_webhook_delivery(
+                    db,
+                    site_id=site.site_id,
+                    session_id=result["session_id"],
+                    webhook_url=site.webhook_url,
+                    payload=ws_event,
+                    event_type="session.high_risk",
+                    seq=int(result.get("last_seq") or payload.seq or 1),
+                )
+                db.commit()
+                if delivery is not None and (created_new or delivery.status == "pending"):
+                    background_tasks.add_task(dispatch_specific_delivery, delivery.id)
 
         return ClassificationResponse(**result)
     finally:

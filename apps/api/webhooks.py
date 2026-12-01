@@ -1,0 +1,441 @@
+"""
+Durable Outbox Queue, Exponential Backoff Retries, and Worker Dispatcher for Webhooks.
+
+Guarantees:
+  - Outgoing webhook events are persisted into ``webhook_deliveries`` BEFORE
+    network delivery, surviving API crashes or restarts.
+  - Deterministic ``event_id`` deduplication avoids duplicate enqueues and enables
+    idempotent downstream consumers (sent in JSON body and ``X-SentinelTrace-Event-Id``).
+  - Atomic compare-and-swap row claiming prevents double delivery across multiple workers,
+    and stale ``delivering`` locks are automatically recovered after worker timeouts.
+  - Failures retry with capped exponential backoff up to ``max_attempts``, then
+    transition to ``failed`` for dashboard inspection and manual replay.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy import func, or_, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+import packages.database.db as db_module
+from apps.api.config import settings
+from apps.api.security import deliver_safe_webhook, redact_url_for_log
+from packages.database.models import SiteRecord, WebhookDelivery
+from packages.database.schemas import WebhookDeliverySummary
+
+logger = logging.getLogger("sentineltrace.webhooks")
+
+_WORKER_ID = f"wh_worker_{os.getpid()}_{secrets.token_hex(4)}"
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def compute_webhook_backoff_seconds(
+    attempt_number: int,
+    *,
+    base_seconds: Optional[float] = None,
+    max_seconds: Optional[float] = None,
+) -> float:
+    """Computes capped exponential backoff delay in seconds after a failed attempt."""
+    base = float(base_seconds if base_seconds is not None else settings.WEBHOOK_BASE_BACKOFF_SECONDS)
+    cap = float(max_seconds if max_seconds is not None else settings.WEBHOOK_MAX_BACKOFF_SECONDS)
+    exponent = max(0, int(attempt_number) - 1)
+    return min(cap, max(0.1, base * (2 ** exponent)))
+
+
+def build_webhook_event_id(
+    site_id: str,
+    session_id: Optional[str],
+    seq: Optional[int],
+    event_type: str = "session.high_risk",
+) -> str:
+    """
+    Generates a stable deterministic event_id per (event_type, site_id, session_id, seq)
+    for session alerts, and a unique random id for explicit test pings.
+    """
+    if event_type == "webhook.test" or not session_id:
+        return f"wh_test_{secrets.token_hex(10)}"
+    raw = f"{event_type}|{site_id}|{session_id}|{seq or 0}".encode("utf-8")
+    return f"wh_{hashlib.sha256(raw).hexdigest()[:24]}"
+
+
+def serialize_webhook_delivery(
+    row: WebhookDelivery,
+    site_name: Optional[str] = None,
+) -> WebhookDeliverySummary:
+    """Serializes a WebhookDelivery row while never exposing unredacted URL credentials."""
+    return WebhookDeliverySummary(
+        id=int(row.id),
+        event_id=row.event_id,
+        site_id=row.site_id,
+        site_name=site_name,
+        session_id=row.session_id,
+        target_url=row.target_url_redacted or redact_url_for_log(row.target_url),
+        event_type=row.event_type or "session.high_risk",
+        status=row.status or "pending",
+        attempt_count=int(row.attempt_count or 0),
+        max_attempts=int(row.max_attempts or settings.WEBHOOK_MAX_ATTEMPTS),
+        last_http_status=row.last_http_status,
+        last_error=row.last_error,
+        response_snippet=row.response_snippet,
+        next_attempt_at=row.next_attempt_at.isoformat() if row.next_attempt_at else None,
+        last_attempt_at=row.last_attempt_at.isoformat() if row.last_attempt_at else None,
+        delivered_at=row.delivered_at.isoformat() if row.delivered_at else None,
+        created_at=row.created_at.isoformat() if row.created_at else "",
+    )
+
+
+def enqueue_webhook_delivery(
+    db: Session,
+    *,
+    site_id: str,
+    session_id: Optional[str],
+    webhook_url: str,
+    payload: Dict[str, Any],
+    event_id: Optional[str] = None,
+    event_type: str = "session.high_risk",
+    seq: Optional[int] = None,
+    max_attempts: Optional[int] = None,
+    now: Optional[datetime] = None,
+) -> tuple[Optional[WebhookDelivery], bool]:
+    """
+    Persists an outgoing webhook event cleanly BEFORE HTTP delivery.
+    Returns ``(delivery_row, created_new)``. Duplicate ``event_id`` calls return the
+    existing record with ``created_new=False`` and never duplicate queued deliveries.
+    """
+    resolved_event_id = event_id or build_webhook_event_id(
+        site_id, session_id, seq, event_type=event_type
+    )
+    existing = (
+        db.query(WebhookDelivery)
+        .filter(WebhookDelivery.event_id == resolved_event_id)
+        .first()
+    )
+    if existing is not None:
+        return existing, False
+
+    ts = now or _utcnow()
+    redacted = redact_url_for_log(webhook_url)
+    body_payload = {
+        "event_id": resolved_event_id,
+        "event_type": event_type,
+        **dict(payload),
+    }
+    row = WebhookDelivery(
+        event_id=resolved_event_id,
+        site_id=site_id,
+        session_id=session_id,
+        target_url=webhook_url,
+        target_url_redacted=redacted,
+        event_type=event_type,
+        payload=body_payload,
+        status="pending",
+        attempt_count=0,
+        max_attempts=max(1, int(max_attempts or settings.WEBHOOK_MAX_ATTEMPTS)),
+        next_attempt_at=ts,
+        created_at=ts,
+        updated_at=ts,
+    )
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+        return row, True
+    except IntegrityError:
+        existing = (
+            db.query(WebhookDelivery)
+            .filter(WebhookDelivery.event_id == resolved_event_id)
+            .first()
+        )
+        return existing, False
+
+
+def _claim_delivery(db: Session, delivery_id: int, now: datetime) -> bool:
+    """Atomically claims one due delivery across competing worker processes."""
+    res = db.execute(
+        update(WebhookDelivery)
+        .where(
+            WebhookDelivery.id == delivery_id,
+            WebhookDelivery.status.in_(("pending", "retrying")),
+            or_(WebhookDelivery.next_attempt_at.is_(None), WebhookDelivery.next_attempt_at <= now),
+        )
+        .values(
+            status="delivering",
+            locked_by=_WORKER_ID,
+            locked_at=now,
+            updated_at=now,
+        )
+    )
+    db.commit()
+    return (res.rowcount or 0) == 1
+
+
+def recover_stale_deliveries(
+    db: Session,
+    *,
+    now: Optional[datetime] = None,
+    lock_timeout_seconds: Optional[float] = None,
+) -> int:
+    """Reclaims rows left stuck in ``delivering`` after a crashed/restarted worker."""
+    current = now or _utcnow()
+    timeout_sec = float(
+        lock_timeout_seconds
+        if lock_timeout_seconds is not None
+        else settings.WEBHOOK_LOCK_TIMEOUT_SECONDS
+    )
+    stale_before = current - timedelta(seconds=max(5.0, timeout_sec))
+    has_stale = (
+        db.query(WebhookDelivery.id)
+        .filter(
+            WebhookDelivery.status == "delivering",
+            or_(WebhookDelivery.locked_at.is_(None), WebhookDelivery.locked_at <= stale_before),
+        )
+        .first()
+    )
+    if not has_stale:
+        return 0
+    res = db.execute(
+        update(WebhookDelivery)
+        .where(
+            WebhookDelivery.status == "delivering",
+            or_(WebhookDelivery.locked_at.is_(None), WebhookDelivery.locked_at <= stale_before),
+        )
+        .values(
+            status="retrying",
+            locked_by=None,
+            locked_at=None,
+            next_attempt_at=current,
+            updated_at=current,
+        )
+    )
+    db.commit()
+    recovered = int(res.rowcount or 0)
+    if recovered > 0:
+        logger.warning("webhook_recovered_stale_deliveries count=%d", recovered)
+    return recovered
+
+
+def _execute_claimed_delivery(
+    delivery_id: int,
+    *,
+    now: Optional[datetime] = None,
+    base_backoff_seconds: Optional[float] = None,
+    max_backoff_seconds: Optional[float] = None,
+) -> Optional[WebhookDelivery]:
+    """Dispatches a claimed row outside any DB write lock and persists attempt outcome."""
+    db = db_module.SessionLocal()
+    try:
+        row = db.query(WebhookDelivery).filter(WebhookDelivery.id == delivery_id).first()
+        if not row:
+            return None
+        site = db.query(SiteRecord).filter(SiteRecord.site_id == row.site_id).first()
+        secret_key = (site.api_key_hash or "") if site else ""
+        target_url = row.target_url
+        event_id = row.event_id
+        payload = dict(row.payload or {})
+        next_attempt_num = int(row.attempt_count or 0) + 1
+    finally:
+        db.close()
+
+    attempt_res = deliver_safe_webhook(
+        target_url,
+        secret_key,
+        payload,
+        event_id=event_id,
+        delivery_id=delivery_id,
+        attempt=next_attempt_num,
+    )
+
+    finish_now = now or _utcnow()
+    db2 = db_module.SessionLocal()
+    try:
+        row = db2.query(WebhookDelivery).filter(WebhookDelivery.id == delivery_id).first()
+        if not row:
+            return None
+
+        row.attempt_count = int(row.attempt_count or 0) + 1
+        row.last_attempt_at = finish_now
+        row.last_http_status = attempt_res.status_code
+        row.response_snippet = attempt_res.response_snippet
+        row.locked_by = None
+        row.locked_at = None
+        row.updated_at = finish_now
+
+        if attempt_res.success:
+            row.status = "delivered"
+            row.delivered_at = finish_now
+            row.next_attempt_at = None
+            row.last_error = None
+        else:
+            row.last_error = (
+                attempt_res.error_message
+                or attempt_res.error_code
+                or (f"HTTP {attempt_res.status_code}" if attempt_res.status_code else "Delivery failed")
+            )
+            max_attempts = max(1, int(row.max_attempts or settings.WEBHOOK_MAX_ATTEMPTS))
+            if (not attempt_res.retryable) or (row.attempt_count >= max_attempts):
+                row.status = "failed"
+                row.next_attempt_at = None
+            else:
+                delay_sec = compute_webhook_backoff_seconds(
+                    row.attempt_count,
+                    base_seconds=base_backoff_seconds,
+                    max_seconds=max_backoff_seconds,
+                )
+                row.status = "retrying"
+                row.next_attempt_at = finish_now + timedelta(seconds=delay_sec)
+
+        db2.commit()
+        db2.refresh(row)
+        return row
+    finally:
+        db2.close()
+
+
+def dispatch_specific_delivery(
+    delivery_id: Optional[int],
+    *,
+    now: Optional[datetime] = None,
+    base_backoff_seconds: Optional[float] = None,
+    max_backoff_seconds: Optional[float] = None,
+) -> Optional[WebhookDelivery]:
+    """Claims and executes a specific delivery ID immediately (safe for BackgroundTasks/tests)."""
+    if delivery_id is None:
+        return None
+    current = now or _utcnow()
+    db = db_module.SessionLocal()
+    try:
+        claimed = _claim_delivery(db, delivery_id, current)
+    finally:
+        db.close()
+
+    if not claimed:
+        return None
+    return _execute_claimed_delivery(
+        delivery_id,
+        now=now,
+        base_backoff_seconds=base_backoff_seconds,
+        max_backoff_seconds=max_backoff_seconds,
+    )
+
+
+def process_due_webhook_deliveries(
+    *,
+    batch_size: Optional[int] = None,
+    now: Optional[datetime] = None,
+    recover_stale: bool = True,
+    lock_timeout_seconds: Optional[float] = None,
+    base_backoff_seconds: Optional[float] = None,
+    max_backoff_seconds: Optional[float] = None,
+) -> int:
+    """Sweeps stale locks and dispatches up to ``batch_size`` due webhook deliveries."""
+    current = now or _utcnow()
+    cap = max(1, int(batch_size or settings.WEBHOOK_DISPATCH_BATCH_SIZE))
+
+    db = db_module.SessionLocal()
+    try:
+        if recover_stale:
+            recover_stale_deliveries(db, now=current, lock_timeout_seconds=lock_timeout_seconds)
+
+        due_ids = [
+            r[0]
+            for r in (
+                db.query(WebhookDelivery.id)
+                .filter(
+                    WebhookDelivery.status.in_(("pending", "retrying")),
+                    or_(WebhookDelivery.next_attempt_at.is_(None), WebhookDelivery.next_attempt_at <= current),
+                )
+                .order_by(WebhookDelivery.next_attempt_at.asc(), WebhookDelivery.id.asc())
+                .limit(cap)
+                .all()
+            )
+        ]
+    finally:
+        db.close()
+
+    processed = 0
+    for delivery_id in due_ids:
+        db_claim = db_module.SessionLocal()
+        try:
+            claimed = _claim_delivery(db_claim, delivery_id, current)
+        finally:
+            db_claim.close()
+        if not claimed:
+            continue
+        _execute_claimed_delivery(
+            delivery_id,
+            now=now,
+            base_backoff_seconds=base_backoff_seconds,
+            max_backoff_seconds=max_backoff_seconds,
+        )
+        processed += 1
+    return processed
+
+
+def requeue_webhook_delivery(db: Session, delivery_id: int) -> Optional[WebhookDelivery]:
+    """Resets a failed/completed delivery so an admin can trigger immediate replay."""
+    row = db.query(WebhookDelivery).filter(WebhookDelivery.id == delivery_id).first()
+    if not row:
+        return None
+    now = _utcnow()
+    row.status = "pending"
+    row.attempt_count = 0
+    row.next_attempt_at = now
+    row.last_error = None
+    row.locked_by = None
+    row.locked_at = None
+    row.updated_at = now
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def summarize_webhook_counts(db: Session, *, site_id: Optional[str] = None) -> Dict[str, int]:
+    """Returns counts grouped by status for dashboard & /readyz monitoring."""
+    counts = {"pending": 0, "retrying": 0, "delivering": 0, "delivered": 0, "failed": 0}
+    q = db.query(WebhookDelivery.status, func.count(WebhookDelivery.id))
+    if site_id and site_id != "ALL":
+        q = q.filter(WebhookDelivery.site_id == site_id)
+    for st, cnt in q.group_by(WebhookDelivery.status).all():
+        if st in counts:
+            counts[st] = int(cnt or 0)
+    return counts
+
+
+def notify_webhook_dispatcher() -> None:
+    """No-op hook retained for callers; retry scheduling is handled cleanly by dispatcher poll."""
+    return None
+
+
+async def run_webhook_dispatcher_loop(stop_event: asyncio.Event) -> None:
+    """Background async loop polling due retries and recovering queued events on restart."""
+    poll_interval = max(0.5, float(settings.WEBHOOK_WORKER_POLL_SECONDS))
+
+    try:
+        await asyncio.to_thread(process_due_webhook_deliveries, recover_stale=True)
+    except Exception:
+        logger.exception("webhook_startup_recovery_error")
+
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+            break
+        except asyncio.TimeoutError:
+            pass
+        if stop_event.is_set():
+            break
+        try:
+            await asyncio.to_thread(process_due_webhook_deliveries, recover_stale=True)
+        except Exception:
+            logger.exception("webhook_dispatcher_loop_error")

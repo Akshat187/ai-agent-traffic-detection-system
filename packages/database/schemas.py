@@ -400,3 +400,34 @@ class OverviewStatsResponse(BaseModel):
     demo_seed_enabled: bool = False
     synthetic_excluded: bool = False
     synthetic_session_count: int = 0
+
+
+class WebhookDeliverySummary(BaseModel):
+    id: int
+    event_id: str
+    site_id: str
+    site_name: Optional[str] = None
+    session_id: Optional[str] = None
+    target_url: str
+    event_type: str
+    status: str
+    attempt_count: int
+    max_attempts: int
+    last_http_status: Optional[int] = None
+    last_error: Optional[str] = None
+    response_snippet: Optional[str] = None
+    next_attempt_at: Optional[str] = None
+    last_attempt_at: Optional[str] = None
+    delivered_at: Optional[str] = None
+    created_at: str
+
+
+class WebhookDeliveryListResponse(BaseModel):
+    deliveries: List[WebhookDeliverySummary] = Field(default_factory=list)
+    total: int = 0
+    counts: Dict[str, int] = Field(default_factory=dict)
+
+
+class WebhookRetryResponse(BaseModel):
+    status: str
+    delivery: WebhookDeliverySummary

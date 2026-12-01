@@ -77,6 +77,7 @@ def _seed_demo_sessions(
                 task=task,
                 session_data=session_dict,
                 features=features,
+                db=db,
             )
 
             # Use repository layer — single authoritative write path

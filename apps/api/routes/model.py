@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 
 from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_admin
 from apps.api.config import settings
-from apps.api.dependencies import get_detection_engine
+from apps.api.dependencies import get_detection_engine, sync_detection_engine_config
+from apps.api.distributed import shared_runtime_config
 from packages.database.db import get_db
 from packages.detection.engine import DecisionEngine
 from packages.detection.ml_classifier import BehavioralClassifier
@@ -27,7 +28,7 @@ class ThresholdConfigRequest(BaseModel):
     key_cv_threshold: Optional[float] = Field(default=None, ge=0.02, le=0.25)
 
 
-def _apply_thresholds(engine: DecisionEngine, cfg: ThresholdConfigRequest) -> None:
+def _apply_thresholds(engine: DecisionEngine, cfg: ThresholdConfigRequest, *, persist: bool = True) -> None:
     if cfg.straightness_threshold is not None:
         val = float(cfg.straightness_threshold)
         settings.STRAIGHTNESS_AUTOMATION_THRESHOLD = val
@@ -41,9 +42,25 @@ def _apply_thresholds(engine: DecisionEngine, cfg: ThresholdConfigRequest) -> No
         val = float(cfg.key_cv_threshold)
         settings.KEY_CV_UNIFORMITY_THRESHOLD = val
         engine.thresholds["key_cv_automation_max"] = val
+    if persist:
+        shared_runtime_config.save_thresholds({
+            "straightness_threshold": float(
+                engine.thresholds.get("linear_straightness_high", settings.STRAIGHTNESS_AUTOMATION_THRESHOLD)
+            ),
+            "replay_similarity_threshold": float(
+                getattr(engine.replay, "similarity_threshold", settings.REPLAY_SIMILARITY_THRESHOLD)
+            ),
+            "key_cv_threshold": float(settings.KEY_CV_UNIFORMITY_THRESHOLD),
+        })
 
 
 def _current_config(engine: DecisionEngine) -> dict:
+    sync_detection_engine_config(engine)
+    replay_count = (
+        engine.replay.get_cache_count()
+        if hasattr(engine.replay, "get_cache_count")
+        else len(getattr(engine.replay, "session_cache", []) or [])
+    )
     return {
         "straightness_threshold": float(
             engine.thresholds.get("linear_straightness_high", settings.STRAIGHTNESS_AUTOMATION_THRESHOLD)
@@ -54,8 +71,9 @@ def _current_config(engine: DecisionEngine) -> dict:
         "key_cv_threshold": float(settings.KEY_CV_UNIFORMITY_THRESHOLD),
         "model_version": MODEL_VERSION,
         "is_trained": bool(getattr(engine.ml, "is_trained", False)),
-        "replay_cache_count": len(getattr(engine.replay, "session_cache", []) or []),
+        "replay_cache_count": replay_count,
         "replay_cache_capacity": int(getattr(engine.replay, "max_history_size", 25)),
+        "replay_backend": getattr(engine.replay, "backend_name", "memory"),
     }
 
 

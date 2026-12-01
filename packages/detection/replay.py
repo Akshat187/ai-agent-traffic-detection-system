@@ -38,40 +38,90 @@ class ReplayDetector:
         similarity_threshold: float = 0.94,
         max_history_size: int = 25,
         max_compare_window: int = 15,
+        store: Optional[Any] = None,
     ):
         self.similarity_threshold = similarity_threshold
         self.max_history_size = max_history_size
         self.max_compare_window = max_compare_window
         self.session_cache: List[Dict[str, Any]] = []
+        self._store: Optional[Any] = store
 
-    def register_session(self, session_id: str, mouse_events: List[Dict[str, Any]]):
-        """Stores pre-normalized trajectory and geometry metadata in sliding window cache."""
-        if mouse_events and len(mouse_events) >= 5:
-            self.session_cache = [s for s in self.session_cache if s["session_id"] != session_id]
-            straightness, endpoints = _trajectory_linearity_and_endpoints(mouse_events)
-            self.session_cache.append({
-                "session_id": session_id,
-                "mouse_events": mouse_events,
-                "resampled": normalize_and_resample_trajectory(mouse_events, num_points=40),
-                "aspect_ratio": compute_bounding_box_aspect(mouse_events),
-                "event_count": len(mouse_events),
-                "straightness": straightness,
-                "endpoints": endpoints,
-            })
-            if len(self.session_cache) > self.max_history_size:
-                self.session_cache.pop(0)
+    def attach_store(self, store: Optional[Any]) -> None:
+        """Attaches or detaches a shared multi-worker replay store backend."""
+        self._store = store
+
+    @property
+    def backend_name(self) -> str:
+        if self._store is not None:
+            return str(getattr(self._store, "backend_name", "shared"))
+        return "memory"
+
+    def get_cache_count(self, scope: Optional[str] = None) -> int:
+        if self._store is not None:
+            try:
+                return int(self._store.count(scope))
+            except Exception:
+                pass
+        return len(self.session_cache)
+
+    def register_session(
+        self,
+        session_id: str,
+        mouse_events: List[Dict[str, Any]],
+        scope: str = "global",
+        db: Optional[Any] = None,
+    ):
+        """Stores pre-normalized trajectory and geometry metadata in local or shared store."""
+        if not mouse_events or len(mouse_events) < 5:
+            return
+
+        straightness, endpoints = _trajectory_linearity_and_endpoints(mouse_events)
+        entry = {
+            "session_id": session_id,
+            "resampled": normalize_and_resample_trajectory(mouse_events, num_points=40),
+            "aspect_ratio": compute_bounding_box_aspect(mouse_events),
+            "event_count": len(mouse_events),
+            "straightness": straightness,
+            "endpoints": endpoints,
+        }
+
+        if self._store is not None:
+            try:
+                self._store.save_entry(scope, entry, self.max_history_size, db=db)
+                return
+            except Exception:
+                pass
+
+        self.session_cache = [s for s in self.session_cache if s["session_id"] != session_id]
+        self.session_cache.append(entry)
+        if len(self.session_cache) > self.max_history_size:
+            self.session_cache.pop(0)
 
     def check_replay(
         self,
         current_session_id: str,
-        current_mouse_events: List[Dict[str, Any]]
+        current_mouse_events: List[Dict[str, Any]],
+        scope: str = "global",
+        db: Optional[Any] = None,
     ) -> Tuple[float, Optional[str], bool]:
         """
         Compares current mouse trajectory with cached recent sessions.
         Pre-filters candidates by bounding-box aspect ratio and event count before DTW.
         Returns (max_similarity, matched_session_id, is_replay).
         """
-        if not current_mouse_events or len(current_mouse_events) < 5 or not self.session_cache:
+        if not current_mouse_events or len(current_mouse_events) < 5:
+            return 0.0, None, False
+
+        candidates: List[Dict[str, Any]]
+        if self._store is not None:
+            try:
+                candidates = list(self._store.load_candidates(scope, self.max_compare_window, db=db))
+            except Exception:
+                candidates = self.session_cache[-self.max_compare_window:]
+        else:
+            candidates = self.session_cache[-self.max_compare_window:]
+
+        if not candidates:
             return 0.0, None, False
 
         curr_aspect = compute_bounding_box_aspect(current_mouse_events)
@@ -83,8 +133,7 @@ class ReplayDetector:
         matched_id = None
 
         # Cap sliding historical cache comparison window to most recent candidates
-        candidates = self.session_cache[-self.max_compare_window:]
-        for item in reversed(candidates):
+        for item in reversed(candidates[-self.max_compare_window:]):
             if item["session_id"] == current_session_id:
                 continue
 

@@ -17,6 +17,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import socket
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
@@ -302,17 +303,31 @@ def validate_webhook_url(
     )
 
 
-def send_safe_webhook(
+@dataclass(frozen=True)
+class WebhookAttemptResult:
+    success: bool
+    status_code: Optional[int] = None
+    retryable: bool = True
+    error_code: Optional[str] = None
+    error_message: Optional[str] = None
+    response_snippet: Optional[str] = None
+
+
+def deliver_safe_webhook(
     webhook_url: str,
     secret_key: str,
     payload: Dict[str, Any],
     *,
     allow_private: bool = False,
     timeout: float = 3.0,
-) -> bool:
+    event_id: Optional[str] = None,
+    delivery_id: Optional[int] = None,
+    attempt: int = 1,
+) -> WebhookAttemptResult:
     """
     Re-validates and dispatches an HMAC-SHA256 signed webhook POST without following redirects,
     using the freshly resolved public IP (anti-DNS-rebinding) and TLS SNI verification.
+    Returns structured delivery outcome for durable queue retry & history tracking.
     """
     allow_insecure = allow_private or resolve_bool_setting("ALLOW_INSECURE_WEBHOOKS", False)
     allow_priv = allow_private or resolve_bool_setting("ALLOW_PRIVATE_WEBHOOKS", False)
@@ -329,7 +344,12 @@ def send_safe_webhook(
             redact_url_for_log(webhook_url),
             exc,
         )
-        return False
+        return WebhookAttemptResult(
+            success=False,
+            retryable=False,
+            error_code="ssrf_blocked",
+            error_message=str(exc)[:300],
+        )
 
     body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     sig = hmac.new(secret_key.encode("utf-8"), body, hashlib.sha256).hexdigest()
@@ -344,7 +364,13 @@ def send_safe_webhook(
         "Content-Type": "application/json",
         "Host": target.host_header,
         "X-SentinelTrace-Signature": f"sha256={sig}",
+        "X-SentinelTrace-Attempt": str(max(1, int(attempt))),
     }
+    if event_id:
+        headers["X-SentinelTrace-Event-Id"] = str(event_id)
+    if delivery_id is not None:
+        headers["X-SentinelTrace-Delivery-Id"] = str(delivery_id)
+
     extensions = {"sni_hostname": target.hostname} if target.scheme == "https" else {}
 
     try:
@@ -355,21 +381,66 @@ def send_safe_webhook(
                 headers=headers,
                 extensions=extensions,
             )
+        raw_text = getattr(resp, "text", "") or ""
+        snippet = re.sub(r"[\r\n\x00-\x1f\x7f]+", " ", str(raw_text))[:240].strip() or None
         if 300 <= resp.status_code < 400:
             logger.warning(
                 "webhook_redirect_blocked url=%s status=%d",
                 target.redacted_url,
                 resp.status_code,
             )
-            return False
+            return WebhookAttemptResult(
+                success=False,
+                status_code=resp.status_code,
+                retryable=False,
+                error_code="redirect_blocked",
+                error_message=f"Redirect HTTP {resp.status_code} rejected by SSRF policy.",
+                response_snippet=snippet,
+            )
         if resp.status_code >= 400:
             logger.warning(
                 "webhook_delivery_http_error url=%s status=%d",
                 target.redacted_url,
                 resp.status_code,
             )
-            return False
-        return True
+            return WebhookAttemptResult(
+                success=False,
+                status_code=resp.status_code,
+                retryable=(resp.status_code != 410),
+                error_code="http_error",
+                error_message=f"Webhook endpoint returned HTTP {resp.status_code}.",
+                response_snippet=snippet,
+            )
+        return WebhookAttemptResult(
+            success=True,
+            status_code=resp.status_code,
+            retryable=False,
+            response_snippet=snippet,
+        )
     except Exception as exc:
-        logger.warning("webhook_delivery_failed url=%s err=%s", target.redacted_url, type(exc).__name__)
-        return False
+        err_name = type(exc).__name__
+        logger.warning("webhook_delivery_failed url=%s err=%s", target.redacted_url, err_name)
+        return WebhookAttemptResult(
+            success=False,
+            retryable=True,
+            error_code=err_name,
+            error_message=f"{err_name}: {exc}"[:300],
+        )
+
+
+def send_safe_webhook(
+    webhook_url: str,
+    secret_key: str,
+    payload: Dict[str, Any],
+    *,
+    allow_private: bool = False,
+    timeout: float = 3.0,
+) -> bool:
+    """Boolean wrapper around ``deliver_safe_webhook`` preserved for compatibility."""
+    return deliver_safe_webhook(
+        webhook_url,
+        secret_key,
+        payload,
+        allow_private=allow_private,
+        timeout=timeout,
+    ).success

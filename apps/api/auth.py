@@ -20,17 +20,16 @@ import json
 import logging
 import os
 import secrets
-import threading
 import time
-from collections import defaultdict, deque
 from dataclasses import dataclass
-from typing import Any, Deque, Dict, Optional
+from typing import Any, Dict, Optional
 from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from starlette.requests import HTTPConnection
 
+from apps.api.distributed import SharedSlidingWindowLimiter, shared_nonce_store
 from packages.database.db import SessionLocal
 from packages.database.models import AdminAuditLog, SiteRecord
 
@@ -61,46 +60,7 @@ class AdminLoginRedirectException(Exception):
         self.next_path = next_path or "/dashboard"
 
 
-class _FailureRateLimiter:
-    """Tracks failed admin login attempts per IP over a sliding window."""
-
-    def __init__(self, window_sec: float = 300.0) -> None:
-        self.window_sec = window_sec
-        self._hits: Dict[str, Deque[float]] = defaultdict(deque)
-        self._lock = threading.Lock()
-
-    def is_limited(self, key: str, max_attempts: int) -> bool:
-        if max_attempts <= 0:
-            return False
-        now = time.monotonic()
-        cutoff = now - self.window_sec
-        with self._lock:
-            q = self._hits[key]
-            while q and q[0] <= cutoff:
-                q.popleft()
-            return len(q) >= max_attempts
-
-    def record_failure(self, key: str) -> None:
-        now = time.monotonic()
-        cutoff = now - self.window_sec
-        with self._lock:
-            q = self._hits[key]
-            while q and q[0] <= cutoff:
-                q.popleft()
-            q.append(now)
-
-    def clear(self, key: str) -> None:
-        with self._lock:
-            self._hits.pop(key, None)
-
-    def reset_all(self) -> None:
-        with self._lock:
-            self._hits.clear()
-
-
-_login_failure_limiter = _FailureRateLimiter(window_sec=300.0)
-_revoked_cookie_nonces: Dict[str, int] = {}
-_revoked_nonces_lock = threading.Lock()
+_login_failure_limiter = SharedSlidingWindowLimiter(namespace="admin_login_fail", window_sec=300.0)
 
 
 # ─── Site API Key Helpers ────────────────────────────────────────────────────
@@ -264,18 +224,11 @@ def create_session_token(username: str, ttl_seconds: Optional[int] = None) -> tu
 
 
 def _is_nonce_revoked(nonce: Optional[str]) -> bool:
-    if not nonce:
-        return False
-    now = int(time.time())
-    with _revoked_nonces_lock:
-        expired = [k for k, exp_ts in _revoked_cookie_nonces.items() if exp_ts <= now]
-        for k in expired:
-            _revoked_cookie_nonces.pop(k, None)
-        return nonce in _revoked_cookie_nonces
+    return shared_nonce_store.is_revoked(nonce)
 
 
 def revoke_session_token(token: Optional[str]) -> None:
-    """Revokes a valid admin session cookie token nonce immediately until expiration."""
+    """Revokes a valid admin session cookie token nonce immediately across workers."""
     payload = verify_session_token(token)
     if not payload:
         return
@@ -283,12 +236,7 @@ def revoke_session_token(token: Optional[str]) -> None:
     exp_ts = int(payload.get("exp", 0))
     if not nonce:
         return
-    now = int(time.time())
-    with _revoked_nonces_lock:
-        expired = [k for k, ts in _revoked_cookie_nonces.items() if ts <= now]
-        for k in expired:
-            _revoked_cookie_nonces.pop(k, None)
-        _revoked_cookie_nonces[str(nonce)] = exp_ts
+    shared_nonce_store.revoke(str(nonce), exp_ts)
 
 
 def verify_session_token(token: Optional[str]) -> Optional[Dict[str, Any]]:

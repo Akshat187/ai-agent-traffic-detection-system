@@ -303,6 +303,8 @@ class DecisionEngine:
         session_data: Dict[str, Any],
         features: Dict[str, Any],
         register_replay: bool = True,
+        replay_scope: str = "global",
+        db: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Executes all 5 detection layers and synthesizes a unified actor verdict.
@@ -421,9 +423,11 @@ class DecisionEngine:
         # --- Layer 4: Replay Detection ---
         t_l4 = time.perf_counter()
         mouse_events = session_data.get("mouse_events", [])
-        replay_sim, matched_id, is_replay = self.replay.check_replay(session_id, mouse_events)
+        replay_sim, matched_id, is_replay = self.replay.check_replay(
+            session_id, mouse_events, scope=replay_scope, db=db
+        )
         if register_replay:
-            self.replay.register_session(session_id, mouse_events)
+            self.replay.register_session(session_id, mouse_events, scope=replay_scope, db=db)
         metrics_registry.record_layer_latency("L4", (time.perf_counter() - t_l4) * 1000.0)
 
         # --- Layer 5: Contextual Validation ---

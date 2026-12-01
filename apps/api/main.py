@@ -4,6 +4,7 @@ FastAPI Application Entrypoint.
 Serves REST API, static assets, and web honey-site experiences.
 """
 
+import asyncio
 import logging
 import os
 import time
@@ -30,11 +31,13 @@ from apps.api.auth import (
     require_admin_page,
 )
 from apps.api.config import settings
+from apps.api.distributed import current_shared_backend_name
 from apps.api.observability import configure_structured_logging, metrics_registry
-from apps.api.routes import sessions, stats, experiments, adversarial, seed, sites, ws, model
+from apps.api.routes import sessions, stats, experiments, adversarial, seed, sites, ws, model, webhooks
 from apps.api.routes.auth import auth_router, audit_router
 from apps.api.routes.sessions import _origin_matches_allowed_origins
 from apps.api.security import resolve_bool_setting, resolve_default_site_allowed_origins
+from apps.api.webhooks import run_webhook_dispatcher_loop, summarize_webhook_counts
 
 configure_structured_logging()
 
@@ -203,7 +206,19 @@ async def lifespan(app: FastAPI):
                 print("[WebSense] Database initialized empty; startup demo seeding disabled (ENABLE_DEMO_SEED=false).")
     finally:
         db.close()
-    yield
+
+    webhook_stop_event = asyncio.Event()
+    webhook_task = asyncio.create_task(run_webhook_dispatcher_loop(webhook_stop_event))
+    try:
+        yield
+    finally:
+        webhook_stop_event.set()
+        try:
+            await asyncio.wait_for(webhook_task, timeout=2.5)
+        except asyncio.TimeoutError:
+            webhook_task.cancel()
+        except Exception:
+            pass
 
 
 http_logger = logging.getLogger("websense.http")
@@ -393,6 +408,7 @@ app.include_router(experiments.router)
 app.include_router(adversarial.router)
 app.include_router(seed.router)
 app.include_router(sites.router)
+app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(model.router)
 
@@ -461,12 +477,14 @@ def readiness_check():
 
     db_status = "disconnected"
     db_backend = "Unknown"
+    webhook_counts = {"pending": 0, "retrying": 0, "delivering": 0, "delivered": 0, "failed": 0}
     db = db_module.SessionLocal()
     try:
         db.execute(text("SELECT 1"))
         db_status = "connected"
         dialect = db.get_bind().dialect.name if db.get_bind() is not None else "unknown"
         db_backend = "PostgreSQL" if "postgres" in dialect else ("SQLite" if "sqlite" in dialect else dialect.title())
+        webhook_counts = summarize_webhook_counts(db)
     except Exception:
         db_status = "error"
     finally:
@@ -478,19 +496,26 @@ def readiness_check():
         if isinstance(getattr(detection_engine.ml, "metrics", None), dict)
         else None
     ) or getattr(detection_engine.ml, "model_type", "ExtraTrees")
-    replay_count = len(getattr(detection_engine.replay, "session_cache", []) or [])
+    replay_count = (
+        detection_engine.replay.get_cache_count()
+        if hasattr(detection_engine.replay, "get_cache_count")
+        else len(getattr(detection_engine.replay, "session_cache", []) or [])
+    )
     replay_capacity = int(getattr(detection_engine.replay, "max_history_size", 25))
 
     return {
         "status": "ready" if db_status == "connected" else "degraded",
         "database": db_status,
         "database_backend": db_backend,
+        "rate_limit_backend": current_shared_backend_name(),
+        "replay_backend": getattr(detection_engine.replay, "backend_name", "memory"),
         "model_version": settings.MODEL_VERSION,
         "model_name": ml_name,
         "model_trained": ml_trained,
         "ml_init_status": getattr(detection_engine, "ml_init_status", "unknown"),
         "replay_cache_count": replay_count,
         "replay_cache_capacity": replay_capacity,
+        "webhook_queue": webhook_counts,
         "collector_throttle_ms": 25,
     }
 

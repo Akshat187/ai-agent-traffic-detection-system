@@ -26,6 +26,7 @@ class Settings(BaseModel):
     APP_VERSION: str = APP_VERSION
     DEBUG: bool = os.getenv("DEBUG", "False").lower() in ("true", "1")
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./sentineltrace.db")
+    REDIS_URL: str = os.getenv("REDIS_URL", "").strip()
     CORS_ORIGINS: list[str] = _default_cors_origins()
 
     # Admin Authentication & Session Security (fail-closed if unconfigured)
@@ -50,9 +51,15 @@ class Settings(BaseModel):
     ENABLE_DEMO_SEED: bool = resolve_bool_setting("ENABLE_DEMO_SEED", False)
     DEMO_MODE: bool = resolve_bool_setting("DEMO_MODE", False)
 
-    # Webhook outbound SSRF safety toggles (strictly restricted in production)
+    # Webhook outbound SSRF safeguards & reliable delivery queue
     ALLOW_PRIVATE_WEBHOOKS: bool = resolve_bool_setting("ALLOW_PRIVATE_WEBHOOKS", False)
     ALLOW_INSECURE_WEBHOOKS: bool = resolve_bool_setting("ALLOW_INSECURE_WEBHOOKS", False)
+    WEBHOOK_MAX_ATTEMPTS: int = int(os.getenv("WEBHOOK_MAX_ATTEMPTS", "5"))
+    WEBHOOK_BASE_BACKOFF_SECONDS: float = float(os.getenv("WEBHOOK_BASE_BACKOFF_SECONDS", "5.0"))
+    WEBHOOK_MAX_BACKOFF_SECONDS: float = float(os.getenv("WEBHOOK_MAX_BACKOFF_SECONDS", "900.0"))
+    WEBHOOK_WORKER_POLL_SECONDS: float = float(os.getenv("WEBHOOK_WORKER_POLL_SECONDS", "2.0"))
+    WEBHOOK_LOCK_TIMEOUT_SECONDS: float = float(os.getenv("WEBHOOK_LOCK_TIMEOUT_SECONDS", "60.0"))
+    WEBHOOK_DISPATCH_BATCH_SIZE: int = int(os.getenv("WEBHOOK_DISPATCH_BATCH_SIZE", "20"))
 
     # Model & Schema Versioning (single source: packages/version.py)
     MODEL_VERSION: str = MODEL_VERSION

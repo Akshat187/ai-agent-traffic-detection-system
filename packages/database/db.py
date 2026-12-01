@@ -28,6 +28,11 @@ if IS_SQLITE:
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")   # make ON DELETE CASCADE effective
         cur.execute("PRAGMA busy_timeout=5000")  # wait instead of 'database is locked'
+        if not DATABASE_URL.endswith(":memory:"):
+            try:
+                cur.execute("PRAGMA journal_mode=WAL")
+            except Exception:
+                pass
         cur.close()
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

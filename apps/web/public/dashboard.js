@@ -21,6 +21,8 @@ let oneTimeMintedSiteKeys = {};
 let _syncingHistory = false;
 let pendingExplorerSessionId = null;
 let explorerLoadToken = 0;
+let liveWebSocket = null;
+let isLoggingOut = false;
 
 function redirectToLogin() {
   const nextTarget = encodeURIComponent((window.location.pathname || "/dashboard") + (window.location.search || ""));
@@ -36,6 +38,12 @@ async function apiFetch(url, options = {}) {
 }
 
 async function logoutAdmin() {
+  isLoggingOut = true;
+  if (liveWebSocket) {
+    try {
+      liveWebSocket.close();
+    } catch (_) {}
+  }
   try {
     await fetch("/api/v1/auth/logout", { method: "POST" });
   } catch (_) {}
@@ -52,6 +60,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   fetchSites();
   fetchAuditLogs();
+  fetchWebhookDeliveries();
   fetchOverviewStats();
   fetchSessions();
   initWebSocket();
@@ -209,6 +218,7 @@ function setSiteFilter(value) {
   if (sessionSel && sessionSel.value !== selectedSite) sessionSel.value = selectedSite;
   fetchOverviewStats();
   fetchSessions();
+  fetchWebhookDeliveries();
 }
 
 function setSourceFilter(value) {
@@ -219,6 +229,7 @@ function setSourceFilter(value) {
   if (sessionSel && sessionSel.value !== selectedSource) sessionSel.value = selectedSource;
   fetchOverviewStats();
   fetchSessions();
+  fetchWebhookDeliveries();
 }
 
 function isDemoSession(s) {
@@ -342,6 +353,103 @@ async function rotateSiteApiKey(siteId) {
   }
 }
 
+async function fetchWebhookDeliveries() {
+  const tbody = document.getElementById("webhook-deliveries-tbody");
+  if (!tbody) return;
+  const statusFilter = document.getElementById("webhook-status-filter")?.value || "ALL";
+  const params = new URLSearchParams({ limit: "30" });
+  if (selectedSite && selectedSite !== "ALL") params.set("site_id", selectedSite);
+  if (statusFilter && statusFilter !== "ALL") params.set("status", statusFilter);
+
+  try {
+    const res = await apiFetch(`/api/v1/webhooks/deliveries?${params.toString()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const counts = data.counts || {};
+    const elDelivered = document.getElementById("wh-count-delivered");
+    const elRetrying = document.getElementById("wh-count-retrying");
+    const elFailed = document.getElementById("wh-count-failed");
+    if (elDelivered) elDelivered.textContent = `Delivered: ${counts.delivered ?? 0}`;
+    if (elRetrying) elRetrying.textContent = `Pending/Retry: ${(counts.pending ?? 0) + (counts.retrying ?? 0) + (counts.delivering ?? 0)}`;
+    if (elFailed) elFailed.textContent = `Failed: ${counts.failed ?? 0}`;
+
+    const rows = data.deliveries || [];
+    if (rows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" class="py-6 text-center text-slate-500">No webhook deliveries recorded yet.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = rows.map(d => {
+      const st = String(d.status || "pending");
+      const badgeCls =
+        st === "delivered" ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" :
+        st === "failed" ? "bg-rose-500/15 text-rose-300 border-rose-500/30" :
+        st === "retrying" ? "bg-amber-500/15 text-amber-300 border-amber-500/30" :
+        "bg-blue-500/15 text-blue-300 border-blue-500/30";
+      const httpStr = d.last_http_status != null ? `HTTP ${d.last_http_status}` : "Pending";
+      const attemptsStr = `${d.attempt_count ?? 0}/${d.max_attempts ?? 5}`;
+      const detailStr = d.last_error || (d.next_attempt_at && st === "retrying" ? `Next retry: ${d.next_attempt_at}` : (d.target_url || "—"));
+      const tsStr = d.last_attempt_at || d.created_at || "—";
+      const sessionLabel = d.session_id ? `${d.session_id.slice(0, 14)}…` : d.event_type;
+      return `
+        <tr class="hover:bg-white/[0.03] transition">
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-200 whitespace-nowrap" title="${escapeHTML(String(d.target_url || ""))}">${escapeHTML(String(d.event_id || ""))}</td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-300">
+            <div>${escapeHTML(String(d.site_name || d.site_id || ""))}</div>
+            <div class="text-[10px] text-slate-500">${escapeHTML(String(sessionLabel || ""))}</div>
+          </td>
+          <td class="py-2.5 px-3">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeCls}">${escapeHTML(st.toUpperCase())}</span>
+          </td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-300 whitespace-nowrap">${escapeHTML(httpStr)} <span class="text-slate-500">(${escapeHTML(attemptsStr)})</span></td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 max-w-[240px] truncate" title="${escapeHTML(String(detailStr))}">${escapeHTML(String(detailStr))}</td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(String(tsStr))}</td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap">
+            <button type="button" onclick="retryWebhookDelivery(${Number(d.id)})"
+                    class="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 border border-white/10 text-[11px] font-semibold transition">
+              Retry
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join("");
+  } catch (err) {
+    console.warn("Failed to fetch webhook deliveries:", err);
+  }
+}
+
+async function retryWebhookDelivery(deliveryId) {
+  try {
+    const res = await apiFetch(`/api/v1/webhooks/deliveries/${encodeURIComponent(deliveryId)}/retry`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      alert(`Retry failed: ${errData.detail || res.statusText}`);
+      return;
+    }
+    await Promise.all([fetchWebhookDeliveries(), fetchAuditLogs()]);
+  } catch (err) {
+    alert(`Retry failed: ${err}`);
+  }
+}
+
+async function testSiteWebhook(siteId) {
+  try {
+    const res = await apiFetch(`/api/v1/sites/${encodeURIComponent(siteId)}/webhook/test`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      alert(`Test webhook failed: ${errData.detail || res.statusText}`);
+      return;
+    }
+    await Promise.all([fetchWebhookDeliveries(), fetchAuditLogs()]);
+  } catch (err) {
+    alert(`Test webhook failed: ${err}`);
+  }
+}
+
 async function fetchAuditLogs() {
   const tbody = document.getElementById("audit-logs-tbody");
   if (!tbody) return;
@@ -458,6 +566,11 @@ function renderSitesTable(sites) {
         </td>
         <td class="py-3 px-3.5 font-mono font-semibold text-slate-200">${escapeHTML(String(site.total_sessions ?? 0))}</td>
         <td class="py-3 px-3.5 text-right whitespace-nowrap space-x-1.5">
+          ${site.webhook_url ? `
+          <button type="button" onclick="testSiteWebhook('${escapeHTML(String(site.site_id))}')"
+                  class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold transition">
+            Test Webhook
+          </button>` : ""}
           <button type="button" onclick="selectSiteForInstall('${escapeHTML(String(site.site_id))}')"
                   class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-semibold transition">
             Install Snippet
@@ -1197,6 +1310,8 @@ function activateTab(tabId, { refresh = true } = {}) {
           loadLabData();
         } else if (resolvedId === "tab-sites") {
           fetchSites();
+          fetchWebhookDeliveries();
+          fetchAuditLogs();
         }
       }
     } else {
@@ -1943,10 +2058,12 @@ function escapeHTML(str) {
 }
 
 function initWebSocket() {
+  if (isLoggingOut) return;
   try {
     const proto = location.protocol === "https:" ? "wss://" : "ws://";
     const siteParam = encodeURIComponent(selectedSite || "ALL");
     const ws = new WebSocket(`${proto}${location.host}/ws/sessions?site_id=${siteParam}`);
+    liveWebSocket = ws;
 
     ws.onmessage = function (event) {
       try {
@@ -1991,7 +2108,10 @@ function initWebSocket() {
     };
 
     ws.onclose = function () {
-      setTimeout(initWebSocket, 5000);
+      if (liveWebSocket === ws) liveWebSocket = null;
+      if (!isLoggingOut) {
+        setTimeout(initWebSocket, 5000);
+      }
     };
   } catch (_) {}
 }
@@ -2114,6 +2234,9 @@ window.selectSiteForInstall = selectSiteForInstall;
 window.filterDashboardBySite = filterDashboardBySite;
 window.fetchSites = fetchSites;
 window.fetchAuditLogs = fetchAuditLogs;
+window.fetchWebhookDeliveries = fetchWebhookDeliveries;
+window.retryWebhookDelivery = retryWebhookDelivery;
+window.testSiteWebhook = testSiteWebhook;
 window.rotateSiteApiKey = rotateSiteApiKey;
 window.logoutAdmin = logoutAdmin;
 

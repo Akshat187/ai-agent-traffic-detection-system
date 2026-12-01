@@ -4,6 +4,7 @@ Allows multi-site isolation, CORS verification, and telemetry segregation.
 """
 
 import html
+import time
 import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -26,6 +27,11 @@ from apps.api.security import (
     validate_allowed_origins,
     validate_webhook_url,
 )
+from apps.api.webhooks import (
+    dispatch_specific_delivery,
+    enqueue_webhook_delivery,
+    serialize_webhook_delivery,
+)
 from packages.database.db import get_db
 from packages.database.models import SiteRecord, SessionRecord
 from packages.database.schemas import (
@@ -33,6 +39,7 @@ from packages.database.schemas import (
     SiteListResponse,
     SiteResponse,
     SiteUpdateRequest,
+    WebhookDeliverySummary,
 )
 
 router = APIRouter(prefix="/api/v1/sites", tags=["Sites"])
@@ -340,3 +347,47 @@ def delete_site(
     )
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{site_id}/webhook/test", response_model=WebhookDeliverySummary)
+def test_site_webhook(
+    site_id: str,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Enqueues and immediately dispatches a signed webhook.test connectivity event."""
+    site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
+    if not site:
+        raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+    if not site.webhook_url:
+        raise HTTPException(status_code=400, detail=f"Site '{site_id}' does not have a webhook_url configured.")
+
+    test_payload = {
+        "site_id": site.site_id,
+        "site_name": site.name,
+        "message": "SentinelTrace webhook connectivity test",
+        "timestamp": time.time(),
+    }
+    delivery, _ = enqueue_webhook_delivery(
+        db,
+        site_id=site.site_id,
+        session_id=None,
+        webhook_url=site.webhook_url,
+        payload=test_payload,
+        event_type="webhook.test",
+    )
+    record_audit_log(
+        db,
+        actor=admin.username,
+        auth_method=admin.auth_method,
+        action="site.webhook.test",
+        target_type="site",
+        target_id=site.site_id,
+        details={"event_id": delivery.event_id if delivery else None},
+        client_ip=extract_client_ip(request),
+    )
+    db.commit()
+
+    updated = dispatch_specific_delivery(delivery.id if delivery else None) or delivery
+    return serialize_webhook_delivery(updated, site_name=site.name)

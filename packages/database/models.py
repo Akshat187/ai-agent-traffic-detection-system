@@ -429,3 +429,101 @@ class ExperimentRecord(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     notes = Column(Text, nullable=True)
 
+
+class WebhookDelivery(Base):
+    """
+    Durable outbox & delivery log for outgoing security webhooks.
+    Persists event payload and event_id prior to HTTP delivery so retries and
+    restarts never drop notifications and receiving endpoints can deduplicate.
+    """
+
+    __tablename__ = "webhook_deliveries"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_id = Column(String(64), unique=True, index=True, nullable=False)
+    site_id = Column(String(64), ForeignKey("sites.site_id", ondelete="CASCADE"), index=True, nullable=False)
+    session_id = Column(String(64), ForeignKey("sessions.session_id", ondelete="CASCADE"), index=True, nullable=True)
+    target_url = Column(String(512), nullable=False)
+    target_url_redacted = Column(String(512), nullable=False)
+    event_type = Column(String(48), nullable=False, default="session.high_risk")
+    payload = Column(JSON, nullable=False, default=dict)
+    status = Column(String(24), nullable=False, default="pending", index=True)  # pending | delivering | retrying | delivered | failed
+    attempt_count = Column(Integer, nullable=False, default=0)
+    max_attempts = Column(Integer, nullable=False, default=5)
+    next_attempt_at = Column(DateTime, nullable=True, index=True)
+    last_attempt_at = Column(DateTime, nullable=True)
+    delivered_at = Column(DateTime, nullable=True)
+    last_http_status = Column(Integer, nullable=True)
+    last_error = Column(Text, nullable=True)
+    response_snippet = Column(Text, nullable=True)
+    locked_by = Column(String(64), nullable=True)
+    locked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("ix_wh_status_next_attempt", "status", "next_attempt_at"),
+        Index("ix_wh_site_created", "site_id", "created_at"),
+    )
+
+
+class RateLimitEntry(Base):
+    """
+    Database-backed sliding-window counter fallback shared across API workers
+    when REDIS_URL is not configured.
+    """
+
+    __tablename__ = "rate_limit_entries"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    namespace = Column(String(48), nullable=False, index=True)
+    bucket_key = Column(String(160), nullable=False, index=True)
+    created_at_ms = Column(Float, nullable=False, index=True)
+
+    __table_args__ = (
+        Index("ix_rl_ns_key_ts", "namespace", "bucket_key", "created_at_ms"),
+    )
+
+
+class RevokedSessionNonce(Base):
+    """Shared store for logged-out admin cookie nonces across workers and restarts."""
+
+    __tablename__ = "revoked_session_nonces"
+
+    nonce = Column(String(64), primary_key=True)
+    expires_at_ts = Column(Integer, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ReplayTrajectoryRecord(Base):
+    """
+    Shared Layer-4 trajectory replay cache entries persisted across workers
+    (used directly or as durable fallback when REDIS_URL is unset).
+    """
+
+    __tablename__ = "replay_trajectories"
+
+    session_id = Column(String(64), primary_key=True)
+    scope = Column(String(64), nullable=False, default="global", index=True)
+    aspect_ratio = Column(Float, nullable=False, default=1.0)
+    event_count = Column(Integer, nullable=False, default=0)
+    straightness = Column(Float, nullable=False, default=0.0)
+    endpoints = Column(JSON, nullable=False, default=list)
+    resampled = Column(JSON, nullable=False, default=list)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        Index("ix_replay_scope_created", "scope", "created_at"),
+    )
+
+
+class RuntimeConfigEntry(Base):
+    """Shared runtime threshold/model configuration synchronized across workers."""
+
+    __tablename__ = "runtime_config"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(JSON, nullable=False, default=dict)
+    version = Column(Integer, nullable=False, default=1)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+

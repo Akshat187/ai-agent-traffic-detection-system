@@ -587,6 +587,8 @@ def ingest_chunk(
         session_data=session_dict,
         features=features,
         register_replay=should_register_replay,
+        replay_scope=site_id or "global",
+        db=db,
     )
 
     # 7. Upsert the three 1:1 child rows so they always reflect the same data.

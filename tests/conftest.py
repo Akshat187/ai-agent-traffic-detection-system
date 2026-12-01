@@ -60,6 +60,10 @@ def setup_test_database(test_db_path):
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
         cur.execute("PRAGMA busy_timeout=5000")
+        try:
+            cur.execute("PRAGMA journal_mode=WAL")
+        except Exception:
+            pass
         cur.close()
 
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
