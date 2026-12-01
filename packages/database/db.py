@@ -88,7 +88,9 @@ def _add_missing_columns_and_indexes() -> None:
                     logger.exception("migration: failed to create index %s", idx.name)
                     raise
 
-        # Backfill protocol state and ground-truth integrity fields for legacy rows.
+        # Backfill protocol state and ground-truth integrity fields for legacy / pre-P1 rows.
+        # Note: ALTER TABLE ... ADD COLUMN ... DEFAULT '...' populates existing SQLite rows with
+        # the column default rather than NULL, so repair rules match semantic state instead of NULL.
         if "sessions" in existing_tables:
             conn.execute(text(
                 "UPDATE sessions SET last_seq = COALESCE(transmission_seq, 1) "
@@ -98,27 +100,69 @@ def _add_missing_columns_and_indexes() -> None:
                 "UPDATE sessions SET updated_at = created_at WHERE updated_at IS NULL"
             ))
             synth_cond = "is_synthetic = 1" if IS_SQLITE else "is_synthetic IS TRUE"
+            non_synth_cond = "(is_synthetic IS NULL OR is_synthetic = 0)" if IS_SQLITE else "(is_synthetic IS NOT TRUE)"
+
+            # 1. Simulator / synthetic sessions always belong to SYNTHETIC tier
             conn.execute(text(
                 "UPDATE sessions "
                 "SET label_trust = 'SYNTHETIC', label_provenance = 'synthetic_generator', label_confidence = 1.0 "
-                f"WHERE (label_trust IS NULL OR label_trust = '') AND ({synth_cond} OR data_source LIKE 'synthetic%')"
+                f"WHERE ({synth_cond} OR data_source LIKE 'synthetic%') "
+                "AND (label_trust IS NULL OR label_trust != 'SYNTHETIC')"
             ))
+
+            # 2. Legacy non-synthetic sessions that defaulted to UNVERIFIED+unlabeled despite having a label
             conn.execute(text(
                 "UPDATE sessions "
-                "SET label_trust = 'UNVERIFIED', "
-                "    label_provenance = CASE WHEN ground_truth_label IS NOT NULL THEN 'legacy_unverified' ELSE 'unlabeled' END, "
-                "    label_confidence = 0.0 "
-                "WHERE label_trust IS NULL OR label_trust = ''"
+                "SET label_provenance = 'legacy_unverified', label_confidence = 0.0 "
+                f"WHERE {non_synth_cond} "
+                "AND (data_source IS NULL OR data_source NOT LIKE 'synthetic%') "
+                "AND ground_truth_label IS NOT NULL "
+                "AND (label_trust IS NULL OR label_trust = '' OR label_trust = 'UNVERIFIED') "
+                "AND (label_provenance IS NULL OR label_provenance = '' OR label_provenance = 'unlabeled')"
             ))
+
         if "session_feedback" in existing_tables:
+            synth_cond = "is_synthetic = 1" if IS_SQLITE else "is_synthetic IS TRUE"
+            # Legacy client-only consent strings lacking server ConsentRecord -> UNVERIFIED
             conn.execute(text(
                 "UPDATE session_feedback "
-                "SET trust_status = CASE WHEN notes LIKE 'consented_human_study%' THEN 'UNVERIFIED' ELSE 'REVIEWED' END, "
-                "    provenance = CASE WHEN notes LIKE 'certain_runner_label|%' THEN 'external_benchmark' "
-                "                      WHEN notes LIKE 'consented_human_study%' THEN 'legacy_study_consent' "
-                "                      ELSE 'analyst_review' END "
-                "WHERE trust_status IS NULL OR trust_status = ''"
+                "SET trust_status = 'UNVERIFIED', provenance = 'legacy_study_consent', label_confidence = 0.0 "
+                "WHERE notes LIKE 'consented_human_study%' "
+                "AND (trust_status IS NULL OR trust_status != 'UNVERIFIED')"
             ))
+            # Collector runner labels -> VERIFIED / external_benchmark
+            conn.execute(text(
+                "UPDATE session_feedback "
+                "SET trust_status = 'VERIFIED', provenance = 'external_benchmark', label_confidence = 1.0 "
+                "WHERE notes LIKE 'certain_runner_label|%' "
+                "AND (trust_status IS NULL OR trust_status != 'VERIFIED' OR provenance != 'external_benchmark')"
+            ))
+            # Feedback rows attached to synthetic sessions -> SYNTHETIC
+            if "sessions" in existing_tables:
+                conn.execute(text(
+                    "UPDATE session_feedback "
+                    "SET trust_status = 'SYNTHETIC', provenance = 'synthetic_generator', label_confidence = 1.0 "
+                    "WHERE session_id IN ("
+                    f"  SELECT session_id FROM sessions WHERE {synth_cond} OR data_source LIKE 'synthetic%'"
+                    ") AND (trust_status IS NULL OR trust_status != 'SYNTHETIC')"
+                ))
+
+            # Sync pre-P1 real sessions that already had non-study REVIEWED/VERIFIED feedback
+            if "sessions" in existing_tables:
+                non_synth_cond = "(is_synthetic IS NULL OR is_synthetic = 0)" if IS_SQLITE else "(is_synthetic IS NOT TRUE)"
+                conn.execute(text(
+                    "UPDATE sessions "
+                    "SET label_trust = 'REVIEWED', label_provenance = 'analyst_review', label_confidence = 0.9 "
+                    f"WHERE {non_synth_cond} "
+                    "AND (data_source IS NULL OR data_source NOT LIKE 'synthetic%') "
+                    "AND label_trust = 'UNVERIFIED' "
+                    "AND label_provenance = 'legacy_unverified' "
+                    "AND session_id IN ("
+                    "  SELECT session_id FROM session_feedback "
+                    "  WHERE trust_status IN ('REVIEWED', 'VERIFIED') "
+                    "  AND (notes IS NULL OR notes NOT LIKE 'consented_human_study%')"
+                    ")"
+                ))
 
 
 def init_db():

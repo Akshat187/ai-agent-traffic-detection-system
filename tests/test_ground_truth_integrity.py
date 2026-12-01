@@ -346,3 +346,75 @@ def test_training_export_and_stats_quarantine_unverified_disputed_and_synthetic(
     assert stats_body["label_trust_breakdown"]["VERIFIED"] >= 1
     assert stats_body["label_trust_breakdown"]["REVIEWED"] >= 1
     assert stats_body["label_trust_breakdown"]["DISPUTED"] >= 1
+
+
+def test_legacy_migration_repairs_synthetic_and_unverified_study_rows(tmp_path):
+    """Upgrading a pre-P1 DB with DEFAULT-populated columns classifies SYNTHETIC and legacy study rows accurately."""
+    import sqlite3
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    import packages.database.db as db_module
+
+    legacy_db = tmp_path / "legacy_pre_p1.db"
+    conn = sqlite3.connect(legacy_db)
+    conn.execute(
+        "CREATE TABLE sessions ("
+        "session_id VARCHAR(64) PRIMARY KEY, site_id VARCHAR(64), visitor_id VARCHAR(64), "
+        "task VARCHAR(64), duration_ms FLOAT, data_source VARCHAR(64), ground_truth_label VARCHAR(32), "
+        "is_synthetic BOOLEAN, last_seq INTEGER, transmission_seq INTEGER, created_at DATETIME, updated_at DATETIME)"
+    )
+    conn.execute(
+        "CREATE TABLE session_feedback ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, session_id VARCHAR(64), predicted_label VARCHAR(32), "
+        "analyst_label VARCHAR(32), is_correct BOOLEAN, notes TEXT, created_at DATETIME)"
+    )
+    conn.execute(
+        "INSERT INTO sessions VALUES ('s_syn', 'site_meridian_prod', 'v1', 'shopping', 1000, 'synthetic_demo', 'BOT', 1, 1, 1, '2026-11-01', '2026-11-01')"
+    )
+    conn.execute(
+        "INSERT INTO sessions VALUES ('s_leg_study', 'site_meridian_prod', 'v2', 'shopping', 5000, 'real_human_consent', 'HUMAN', 0, 1, 1, '2026-11-01', '2026-11-01')"
+    )
+    conn.execute(
+        "INSERT INTO sessions VALUES ('s_leg_rev', 'site_meridian_prod', 'v3', 'shopping', 5000, 'realtime_sdk', 'AGENTIC_AI', 0, 1, 1, '2026-11-01', '2026-11-01')"
+    )
+    conn.execute(
+        "INSERT INTO session_feedback (session_id, predicted_label, analyst_label, is_correct, notes) "
+        "VALUES ('s_leg_study', 'HUMAN', 'HUMAN', 1, 'consented_human_study|ts=2026-11-01|')"
+    )
+    conn.execute(
+        "INSERT INTO session_feedback (session_id, predicted_label, analyst_label, is_correct, notes) "
+        "VALUES ('s_leg_rev', 'HUMAN', 'AGENTIC_AI', 0, 'Verified via dashboard')"
+    )
+    conn.commit()
+    conn.close()
+
+    orig_engine = db_module.engine
+    orig_local = db_module.SessionLocal
+    orig_sqlite = db_module.IS_SQLITE
+    try:
+        test_eng = create_engine(f"sqlite:///{legacy_db}", connect_args={"check_same_thread": False})
+        db_module.engine = test_eng
+        db_module.IS_SQLITE = True
+        db_module.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_eng)
+        db_module.init_db()
+
+        with db_module.SessionLocal() as s:
+            r_syn = s.query(SessionRecord).filter_by(session_id="s_syn").one()
+            r_study = s.query(SessionRecord).filter_by(session_id="s_leg_study").one()
+            r_rev = s.query(SessionRecord).filter_by(session_id="s_leg_rev").one()
+            fb_study = s.query(SessionFeedback).filter_by(session_id="s_leg_study").one()
+            fb_rev = s.query(SessionFeedback).filter_by(session_id="s_leg_rev").one()
+
+            assert r_syn.label_trust == "SYNTHETIC"
+            assert r_syn.label_provenance == "synthetic_generator"
+            assert r_study.label_trust == "UNVERIFIED"
+            assert r_study.label_provenance == "legacy_unverified"
+            assert fb_study.trust_status == "UNVERIFIED"
+            assert fb_study.provenance == "legacy_study_consent"
+            assert fb_rev.trust_status == "REVIEWED"
+            assert r_rev.label_trust == "REVIEWED"
+    finally:
+        db_module.engine = orig_engine
+        db_module.SessionLocal = orig_local
+        db_module.IS_SQLITE = orig_sqlite
+
