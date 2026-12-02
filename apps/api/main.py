@@ -191,22 +191,60 @@ def _ensure_default_sites(db):
 
 
 async def _run_observability_loop(stop_event: asyncio.Event) -> None:
-    """Flushes shared worker metrics, refreshes heartbeats, and prunes stale realtime events."""
+    """Flushes shared worker metrics, refreshes heartbeats, and prunes expired realtime events."""
+    obs_loop_logger = logging.getLogger("sentineltrace.observability.loop")
     last_hb = 0.0
     last_prune = 0.0
+    consecutive_failures = 0
     while not stop_event.is_set():
         now_m = time.monotonic()
+        iteration_ok = True
         try:
             await asyncio.to_thread(metrics_registry.flush)
+            if getattr(metrics_registry, "_last_flush_failed", False):
+                iteration_ok = False
+                consecutive_failures += 1
+                metrics_registry.record_worker_loop_error()
+                obs_loop_logger.warning("observability_metrics_flush_failed consecutive_failures=%d", consecutive_failures)
             if (now_m - last_hb) >= 5.0:
                 ws_cnt = ws.ws_manager.connection_count()
-                await asyncio.to_thread(metrics_registry.heartbeat_worker, ws_connections=ws_cnt)
+                worker_status = "degraded" if consecutive_failures >= 3 else "healthy"
+                await asyncio.to_thread(
+                    metrics_registry.heartbeat_worker,
+                    status=worker_status,
+                    ws_connections=ws_cnt,
+                )
                 last_hb = now_m
-            if (now_m - last_prune) >= 60.0:
-                await asyncio.to_thread(prune_old_realtime_events, max_age_hours=24)
+            if (now_m - last_prune) >= max(5.0, float(settings.REALTIME_PRUNE_INTERVAL_SECONDS)):
+                await asyncio.to_thread(
+                    prune_old_realtime_events,
+                    max_age_hours=settings.REALTIME_EVENT_RETENTION_HOURS,
+                    batch_size=settings.REALTIME_PRUNE_BATCH_SIZE,
+                )
                 last_prune = now_m
-        except Exception:
-            pass
+            if iteration_ok and consecutive_failures > 0:
+                obs_loop_logger.info(
+                    "observability_loop_recovered after_failures=%d",
+                    consecutive_failures,
+                )
+                consecutive_failures = 0
+        except Exception as exc:
+            consecutive_failures += 1
+            metrics_registry.record_worker_loop_error()
+            if consecutive_failures >= 3:
+                obs_loop_logger.error(
+                    "observability_loop_unhealthy consecutive_failures=%d err=%s",
+                    consecutive_failures,
+                    type(exc).__name__,
+                    exc_info=True,
+                )
+            else:
+                obs_loop_logger.warning(
+                    "observability_loop_error consecutive_failures=%d err=%s",
+                    consecutive_failures,
+                    type(exc).__name__,
+                    exc_info=True,
+                )
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=1.0)
             break

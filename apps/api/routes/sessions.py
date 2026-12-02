@@ -49,9 +49,9 @@ from apps.api.auth import (
 )
 from apps.api.dependencies import get_detection_engine, DecisionEngine
 from apps.api.config import settings
-from apps.api.distributed import SharedSlidingWindowLimiter
+from apps.api.distributed import WORKER_ID, SharedSlidingWindowLimiter
 from apps.api.observability import correlation_session_id, correlation_site_id, metrics_registry
-from apps.api.routes.ws import ws_manager
+from apps.api.routes.ws import persist_realtime_event_in_session, ws_manager
 from apps.api.security import origin_matches_policy, resolve_bool_setting
 from apps.api.webhooks import (
     dispatch_specific_delivery,
@@ -201,8 +201,8 @@ def _send_webhook_alert(webhook_url: str, secret_key: str, payload: Dict) -> Non
     send_safe_webhook(webhook_url, secret_key, payload)
 
 
-async def _publish_ws_and_flush_metrics(ws_event: Dict[str, Any]) -> None:
-    await ws_manager.broadcast(ws_event)
+async def _publish_ws_and_flush_metrics(ws_event: Dict[str, Any], *, pre_persisted: bool = False) -> None:
+    await ws_manager.broadcast(ws_event, pre_persisted=pre_persisted)
     metrics_registry.flush_if_due(min_interval=0.05)
 
 
@@ -280,7 +280,17 @@ def ingest_session(
                 "event_type": "session.classified",
                 "seq": seq_val,
             }
-            background_tasks.add_task(_publish_ws_and_flush_metrics, ws_event)
+            pre_persisted = False
+            try:
+                ws_event, _ = persist_realtime_event_in_session(db, ws_event, worker_id=WORKER_ID)
+                db.commit()
+                pre_persisted = True
+                metrics_registry.record_ws_event(persisted=1)
+            except Exception as exc:
+                db.rollback()
+                logger.warning("ingest_realtime_outbox_failed session_id=%s err=%s", result["session_id"], type(exc).__name__)
+
+            background_tasks.add_task(_publish_ws_and_flush_metrics, ws_event, pre_persisted=pre_persisted)
 
             threshold = (site.risk_threshold if site and site.risk_threshold is not None else 80)
             is_high_risk = (float(result.get("risk_score", 0.0)) >= threshold) or (result.get("predicted_label") == "AGENTIC_AI")

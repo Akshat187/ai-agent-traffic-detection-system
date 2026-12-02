@@ -79,6 +79,15 @@ class Settings(BaseModel):
     WEBHOOK_LOCK_TIMEOUT_SECONDS: float = float(os.getenv("WEBHOOK_LOCK_TIMEOUT_SECONDS", "60.0"))
     WEBHOOK_DISPATCH_BATCH_SIZE: int = int(os.getenv("WEBHOOK_DISPATCH_BATCH_SIZE", "20"))
 
+    # Durable Real-Time WebSocket Event Log, Cursor Catch-Up, ACKs & Retention
+    REALTIME_EVENT_RETENTION_HOURS: int = int(os.getenv("REALTIME_EVENT_RETENTION_HOURS", "24"))
+    REALTIME_PRUNE_INTERVAL_SECONDS: float = float(os.getenv("REALTIME_PRUNE_INTERVAL_SECONDS", "60.0"))
+    REALTIME_PRUNE_BATCH_SIZE: int = int(os.getenv("REALTIME_PRUNE_BATCH_SIZE", "500"))
+    WS_CATCHUP_PAGE_SIZE: int = int(os.getenv("WS_CATCHUP_PAGE_SIZE", "100"))
+    WS_ACK_TIMEOUT_SECONDS: float = float(os.getenv("WS_ACK_TIMEOUT_SECONDS", "10.0"))
+    WS_MAX_RETRY_ATTEMPTS: int = int(os.getenv("WS_MAX_RETRY_ATTEMPTS", "5"))
+    WS_DB_POLL_INTERVAL_SECONDS: float = float(os.getenv("WS_DB_POLL_INTERVAL_SECONDS", "0.5"))
+
     # Model & Schema Versioning (single source: packages/version.py)
     MODEL_VERSION: str = MODEL_VERSION
     FEATURE_SCHEMA_VERSION: str = FEATURE_SCHEMA_VERSION

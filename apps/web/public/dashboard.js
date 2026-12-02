@@ -25,6 +25,18 @@ let liveWebSocket = null;
 let isLoggingOut = false;
 const seenWsEventIds = new Set();
 let lastWsEventTs = 0;
+let lastWsCursor = 0;
+let wsClientId = (() => {
+  try {
+    const existing = window.sessionStorage?.getItem("st_ws_client_id");
+    if (existing) return existing;
+    const created = `dash_${Math.random().toString(36).slice(2, 10)}`;
+    window.sessionStorage?.setItem("st_ws_client_id", created);
+    return created;
+  } catch (_) {
+    return `dash_${Math.random().toString(36).slice(2, 10)}`;
+  }
+})();
 let wsReconnectAttempt = 0;
 let wsReconnectTimer = null;
 
@@ -2412,8 +2424,16 @@ function initWebSocket() {
   try {
     const proto = location.protocol === "https:" ? "wss://" : "ws://";
     const siteParam = encodeURIComponent(selectedSite || "ALL");
-    const sinceParam = (wsReconnectAttempt > 0 && lastWsEventTs > 0) ? `&since_ts=${encodeURIComponent(String(lastWsEventTs))}` : "";
-    const ws = new WebSocket(`${proto}${location.host}/ws/sessions?site_id=${siteParam}${sinceParam}`);
+    const clientParam = `&client_id=${encodeURIComponent(wsClientId)}`;
+    let sinceParam = "";
+    if (wsReconnectAttempt > 0) {
+      if (lastWsCursor > 0) {
+        sinceParam = `&since_id=${encodeURIComponent(String(lastWsCursor))}`;
+      } else if (lastWsEventTs > 0) {
+        sinceParam = `&since_ts=${encodeURIComponent(String(lastWsEventTs))}`;
+      }
+    }
+    const ws = new WebSocket(`${proto}${location.host}/ws/sessions?site_id=${siteParam}${clientParam}${sinceParam}`);
     liveWebSocket = ws;
 
     ws.onopen = function () {
@@ -2428,12 +2448,24 @@ function initWebSocket() {
           updateWsStatusUI(msg);
           return;
         }
-        if (msg.type === "pong") {
+        if (msg.type === "pong" || msg.type === "ack_ok") {
           return;
         }
         if (!msg.session_id) return;
 
+        if (typeof msg.cursor === "number" && msg.cursor > lastWsCursor) {
+          lastWsCursor = msg.cursor;
+        }
         if (msg.event_id) {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({
+                type: "ack",
+                event_id: msg.event_id,
+                cursor: Number(msg.cursor || lastWsCursor || 0),
+              }));
+            } catch (_) {}
+          }
           if (seenWsEventIds.has(msg.event_id)) return;
           seenWsEventIds.add(msg.event_id);
           if (seenWsEventIds.size > 500) {

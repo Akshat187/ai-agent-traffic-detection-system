@@ -37,10 +37,14 @@ from apps.api.distributed import (
 )
 from packages.database.models import (
     MetricAggregateRecord,
+    RealtimeConsumerCursor,
+    RealtimeEventAck,
     RealtimeEventRecord,
     WebhookDelivery,
     WorkerHeartbeatRecord,
 )
+
+obs_logger = logging.getLogger("sentineltrace.observability")
 
 # Correlation IDs for structured JSON logging
 correlation_session_id: contextvars.ContextVar[str] = contextvars.ContextVar("session_id", default="-")
@@ -121,7 +125,9 @@ class MetricsRegistry:
         self._pending_lat_samples: List[float] = []
         self._pending: Dict[str, float] = defaultdict(float)
         self._local_ws_connections: int = 0
+        self._ws_pending_acks: int = 0
         self._last_flush_mono: float = 0.0
+        self._last_flush_failed: bool = False
         self._started_at: datetime = _utcnow()
 
     def _add_delta_locked(self, key: str, amount: float = 1.0) -> None:
@@ -192,6 +198,14 @@ class MetricsRegistry:
         delivered: int = 0,
         deduped: int = 0,
         errors: int = 0,
+        persisted: int = 0,
+        persist_errors: int = 0,
+        retries: int = 0,
+        acks: int = 0,
+        duplicate_acks: int = 0,
+        catchup_sent: int = 0,
+        spooled: int = 0,
+        delivery_lag_ms: Optional[float] = None,
     ) -> None:
         with self._lock:
             if published:
@@ -202,10 +216,35 @@ class MetricsRegistry:
                 self._add_delta_locked("ws_dedup_total", float(deduped))
             if errors:
                 self._add_delta_locked("ws_err_total", float(errors))
+            if persisted:
+                self._add_delta_locked("ws_persisted_total", float(persisted))
+            if persist_errors:
+                self._add_delta_locked("ws_persist_err_total", float(persist_errors))
+            if retries:
+                self._add_delta_locked("ws_retry_total", float(retries))
+            if acks:
+                self._add_delta_locked("ws_ack_total", float(acks))
+            if duplicate_acks:
+                self._add_delta_locked("ws_ack_dup_total", float(duplicate_acks))
+            if catchup_sent:
+                self._add_delta_locked("ws_catchup_total", float(catchup_sent))
+            if spooled:
+                self._add_delta_locked("ws_spool_total", float(spooled))
+            if delivery_lag_ms is not None and delivery_lag_ms >= 0.0:
+                self._add_delta_locked("ws_lag_ms_sum", float(delivery_lag_ms))
+                self._add_delta_locked("ws_lag_ms_count", 1.0)
 
     def set_ws_connections(self, count: int) -> None:
         with self._lock:
             self._local_ws_connections = max(0, int(count))
+
+    def set_ws_pending_acks(self, count: int) -> None:
+        with self._lock:
+            self._ws_pending_acks = max(0, int(count))
+
+    def record_worker_loop_error(self) -> None:
+        with self._lock:
+            self._add_delta_locked("worker_loop_err_total", 1.0)
 
     def record_redis_error(self) -> None:
         with self._lock:
@@ -221,8 +260,9 @@ class MetricsRegistry:
             return True
 
         for attempt in range(4):
-            db = db_module.SessionLocal()
+            db = None
             try:
+                db = db_module.SessionLocal()
                 bind = db.get_bind()
                 dialect = bind.dialect.name if bind is not None else "sqlite"
                 rows_payload = [
@@ -268,17 +308,22 @@ class MetricsRegistry:
                 db.commit()
                 return True
             except OperationalError as exc:
-                db.rollback()
+                if db is not None:
+                    db.rollback()
                 msg = str(exc).lower()
                 if ("locked" in msg or "deadlock" in msg) and attempt < 3:
                     time.sleep(0.01 * (attempt + 1))
                     continue
+                obs_logger.warning("metrics_db_upsert_failed err=%s", type(exc).__name__)
                 return False
-            except Exception:
-                db.rollback()
+            except Exception as exc:
+                if db is not None:
+                    db.rollback()
+                obs_logger.warning("metrics_db_upsert_error err=%s", type(exc).__name__)
                 return False
             finally:
-                db.close()
+                if db is not None:
+                    db.close()
         return False
 
     def _load_db_counters(self) -> Dict[str, float]:
@@ -286,7 +331,8 @@ class MetricsRegistry:
         try:
             rows = db.query(MetricAggregateRecord).all()
             return {r.metric_key: float(r.value or 0.0) for r in rows}
-        except Exception:
+        except Exception as exc:
+            obs_logger.warning("metrics_db_load_failed err=%s", type(exc).__name__)
             return {}
         finally:
             db.close()
@@ -330,6 +376,7 @@ class MetricsRegistry:
         with self._flush_lock:
             with self._lock:
                 if not self._pending and not self._pending_lat_samples:
+                    self._last_flush_failed = False
                     return 0
                 batch = dict(self._pending)
                 self._pending.clear()
@@ -346,8 +393,10 @@ class MetricsRegistry:
                     for x in lat_batch[:64]:
                         if len(self._pending_lat_samples) < 256:
                             self._pending_lat_samples.append(x)
+                self._last_flush_failed = True
                 return 0
 
+            self._last_flush_failed = False
             self._sync_redis_metrics(batch, lat_batch)
             return len(batch)
 
@@ -467,8 +516,8 @@ class MetricsRegistry:
             try:
                 client.hset(_WORKERS_REDIS_HASH, WORKER_ID, json.dumps(payload, separators=(",", ":")))
                 client.expire(_WORKERS_REDIS_HASH, 120)
-            except Exception:
-                pass
+            except Exception as exc:
+                obs_logger.warning("worker_heartbeat_redis_failed err=%s", type(exc).__name__)
 
         db = db_module.SessionLocal()
         try:
@@ -498,8 +547,9 @@ class MetricsRegistry:
                 WorkerHeartbeatRecord.last_heartbeat_at < cutoff
             ).delete(synchronize_session=False)
             db.commit()
-        except Exception:
+        except Exception as exc:
             db.rollback()
+            obs_logger.warning("worker_heartbeat_db_failed err=%s", type(exc).__name__)
         finally:
             db.close()
 
@@ -713,6 +763,10 @@ class MetricsRegistry:
 
         wh_component_status = "degraded" if (wh_queue["failed"] > 0 and wh_queue["delivered"] == 0) else "healthy"
 
+        ws_lag_sum = float(counters.get("ws_lag_ms_sum", 0.0))
+        ws_lag_cnt = int(round(counters.get("ws_lag_ms_count", 0.0)))
+        ws_avg_lag_ms = round(ws_lag_sum / ws_lag_cnt, 2) if ws_lag_cnt > 0 else 0.0
+
         return {
             "condition": overall_condition,
             "worker_id": WORKER_ID,
@@ -733,9 +787,20 @@ class MetricsRegistry:
                     "local_connections": int(ws_status.get("active_connections", self._local_ws_connections)),
                     "cluster_connections": cluster_ws_connections,
                     "events_published": int(round(counters.get("ws_pub_total", 0.0))),
+                    "events_persisted": int(round(counters.get("ws_persisted_total", 0.0))),
+                    "persist_errors": int(round(counters.get("ws_persist_err_total", 0.0))),
                     "events_delivered": int(round(counters.get("ws_deliv_total", 0.0))),
                     "events_deduped": int(round(counters.get("ws_dedup_total", 0.0))),
+                    "events_retried": int(round(counters.get("ws_retry_total", 0.0))),
+                    "events_acked": int(round(counters.get("ws_ack_total", 0.0))),
+                    "duplicate_acks": int(round(counters.get("ws_ack_dup_total", 0.0))),
+                    "catchup_sent": int(round(counters.get("ws_catchup_total", 0.0))),
+                    "spooled_events": int(round(counters.get("ws_spool_total", 0.0))),
+                    "spooled_queue_depth": int(ws_status.get("spooled_events", 0)),
+                    "pending_acks": int(ws_status.get("pending_acks", self._ws_pending_acks)),
+                    "avg_delivery_lag_ms": ws_avg_lag_ms,
                     "broadcast_errors": int(round(counters.get("ws_err_total", 0.0))),
+                    "worker_loop_errors": int(round(counters.get("worker_loop_err_total", 0.0))),
                 },
                 "webhooks": {
                     "status": wh_component_status,
@@ -868,6 +933,33 @@ class MetricsRegistry:
             "# HELP sentineltrace_websocket_events_deduped_total Duplicate realtime events suppressed",
             "# TYPE sentineltrace_websocket_events_deduped_total counter",
             f'sentineltrace_websocket_events_deduped_total {rt_info["events_deduped"]}',
+            "# HELP sentineltrace_websocket_events_persisted_total Realtime events persisted durably to DB",
+            "# TYPE sentineltrace_websocket_events_persisted_total counter",
+            f'sentineltrace_websocket_events_persisted_total {rt_info["events_persisted"]}',
+            "# HELP sentineltrace_websocket_events_retried_total Unacknowledged WebSocket events retried",
+            "# TYPE sentineltrace_websocket_events_retried_total counter",
+            f'sentineltrace_websocket_events_retried_total {rt_info["events_retried"]}',
+            "# HELP sentineltrace_websocket_events_acked_total WebSocket events acknowledged by clients",
+            "# TYPE sentineltrace_websocket_events_acked_total counter",
+            f'sentineltrace_websocket_events_acked_total {rt_info["events_acked"]}',
+            "# HELP sentineltrace_websocket_duplicate_acks_total Idempotent duplicate client acknowledgements",
+            "# TYPE sentineltrace_websocket_duplicate_acks_total counter",
+            f'sentineltrace_websocket_duplicate_acks_total {rt_info["duplicate_acks"]}',
+            "# HELP sentineltrace_websocket_catchup_events_total Missed events delivered during reconnect catch-up",
+            "# TYPE sentineltrace_websocket_catchup_events_total counter",
+            f'sentineltrace_websocket_catchup_events_total {rt_info["catchup_sent"]}',
+            "# HELP sentineltrace_websocket_pending_acks In-flight unacknowledged WebSocket deliveries",
+            "# TYPE sentineltrace_websocket_pending_acks gauge",
+            f'sentineltrace_websocket_pending_acks {rt_info["pending_acks"]}',
+            "# HELP sentineltrace_websocket_persist_errors_total Realtime DB persistence failures",
+            "# TYPE sentineltrace_websocket_persist_errors_total counter",
+            f'sentineltrace_websocket_persist_errors_total {rt_info["persist_errors"]}',
+            "# HELP sentineltrace_websocket_delivery_lag_ms Average ACK delivery lag in milliseconds",
+            "# TYPE sentineltrace_websocket_delivery_lag_ms gauge",
+            f'sentineltrace_websocket_delivery_lag_ms {float(rt_info["avg_delivery_lag_ms"]):.2f}',
+            "# HELP sentineltrace_worker_loop_errors_total Background observability loop errors",
+            "# TYPE sentineltrace_worker_loop_errors_total counter",
+            f'sentineltrace_worker_loop_errors_total {rt_info["worker_loop_errors"]}',
             "# HELP sentineltrace_database_available Database connectivity status (1=healthy, 0=unavailable)",
             "# TYPE sentineltrace_database_available gauge",
             f'sentineltrace_database_available {1 if db_info["status"] == "healthy" else 0}',
@@ -891,20 +983,104 @@ class MetricsRegistry:
         return "\n".join(lines) + "\n"
 
 
-def prune_old_realtime_events(*, max_age_hours: int = 24) -> int:
-    """Deletes expired rows from ``realtime_events`` so the outbox remains bounded."""
-    cutoff = _utcnow() - timedelta(hours=max(1, int(max_age_hours)))
+def prune_old_realtime_events(
+    *,
+    max_age_hours: Optional[int] = None,
+    batch_size: Optional[int] = None,
+) -> int:
+    """
+    Deletes expired rows from ``realtime_events``, ``realtime_event_acks``, and stale
+    ``realtime_consumer_cursors`` in bounded batches so retention stays configurable and lock-safe.
+    """
+    if max_age_hours is None:
+        try:
+            retention_hours = int(os.getenv("REALTIME_EVENT_RETENTION_HOURS", str(settings.REALTIME_EVENT_RETENTION_HOURS)))
+        except ValueError:
+            retention_hours = settings.REALTIME_EVENT_RETENTION_HOURS
+    else:
+        retention_hours = int(max_age_hours)
+    retention_hours = max(1, retention_hours)
+
+    if batch_size is None:
+        try:
+            limit_n = int(os.getenv("REALTIME_PRUNE_BATCH_SIZE", str(settings.REALTIME_PRUNE_BATCH_SIZE)))
+        except ValueError:
+            limit_n = settings.REALTIME_PRUNE_BATCH_SIZE
+    else:
+        limit_n = int(batch_size)
+    limit_n = max(10, min(5000, limit_n))
+
+    now = _utcnow()
+    cutoff = now - timedelta(hours=retention_hours)
+    cursor_cutoff = now - timedelta(hours=max(retention_hours * 3, 72))
+    deleted_events = 0
+
     db = db_module.SessionLocal()
     try:
-        res = (
-            db.query(RealtimeEventRecord)
-            .filter(RealtimeEventRecord.created_at < cutoff)
-            .delete(synchronize_session=False)
-        )
-        db.commit()
-        return int(res or 0)
-    except Exception:
+        while True:
+            expired_ids = [
+                r[0]
+                for r in db.query(RealtimeEventRecord.id)
+                .filter(
+                    (
+                        RealtimeEventRecord.expires_at.isnot(None)
+                        & (RealtimeEventRecord.expires_at < now)
+                    )
+                    | (RealtimeEventRecord.created_at < cutoff)
+                )
+                .order_by(RealtimeEventRecord.id.asc())
+                .limit(limit_n)
+                .all()
+            ]
+            if not expired_ids:
+                break
+            res = (
+                db.query(RealtimeEventRecord)
+                .filter(RealtimeEventRecord.id.in_(expired_ids))
+                .delete(synchronize_session=False)
+            )
+            deleted_events += int(res or 0)
+            db.commit()
+            if len(expired_ids) < limit_n:
+                break
+
+        # Clean old ACK rows and stale consumer checkpoints cleanly in batches
+        ack_ids = [
+            r[0]
+            for r in db.query(RealtimeEventAck.id)
+            .filter(RealtimeEventAck.acked_at < cutoff)
+            .limit(limit_n)
+            .all()
+        ]
+        if ack_ids:
+            db.query(RealtimeEventAck).filter(RealtimeEventAck.id.in_(ack_ids)).delete(synchronize_session=False)
+            db.commit()
+
+        cursor_ids = [
+            r[0]
+            for r in db.query(RealtimeConsumerCursor.id)
+            .filter(RealtimeConsumerCursor.last_seen_at < cursor_cutoff)
+            .limit(limit_n)
+            .all()
+        ]
+        if cursor_ids:
+            db.query(RealtimeConsumerCursor).filter(RealtimeConsumerCursor.id.in_(cursor_ids)).delete(
+                synchronize_session=False
+            )
+            db.commit()
+
+        if deleted_events > 0 or ack_ids or cursor_ids:
+            obs_logger.info(
+                "realtime_events_pruned events=%d acks=%d cursors=%d retention_hours=%d",
+                deleted_events,
+                len(ack_ids),
+                len(cursor_ids),
+                retention_hours,
+            )
+        return deleted_events
+    except Exception as exc:
         db.rollback()
+        obs_logger.warning("realtime_events_prune_failed err=%s", type(exc).__name__)
         return 0
     finally:
         db.close()
