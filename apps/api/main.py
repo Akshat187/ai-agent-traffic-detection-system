@@ -23,13 +23,14 @@ from apps.api.auth import (
     AdminPrincipal,
     LEGACY_DEFAULT_SITE_KEYS,
     authenticate_connection,
+    ensure_env_super_admin,
     generate_site_api_key,
     hash_site_api_key,
     mask_site_api_key,
     password_login_configured,
     record_audit_log,
-    require_admin,
     require_admin_page,
+    require_permission,
 )
 from apps.api.config import settings
 from apps.api.distributed import current_shared_backend_name
@@ -40,6 +41,7 @@ from apps.api.observability import (
 )
 from apps.api.routes import sessions, stats, experiments, adversarial, seed, sites, ws, model, webhooks
 from apps.api.routes.auth import auth_router, audit_router
+from apps.api.routes.users import roles_router, users_router
 from apps.api.routes.sessions import _origin_matches_allowed_origins
 from apps.api.security import resolve_bool_setting, resolve_default_site_allowed_origins
 from apps.api.webhooks import run_webhook_dispatcher_loop, summarize_webhook_counts
@@ -230,6 +232,10 @@ async def lifespan(app: FastAPI):
         # Phase 2: Ensure default sites exist and legacy keys are rotated/hashed
         _ensure_default_sites(db)
 
+        # Phase 2b: Ensure environment Super Admin user is bootstrapped in DB
+        ensure_env_super_admin(db)
+        db.commit()
+
         # Phase 3: Seed demo data ONLY when explicitly opted in via ENABLE_DEMO_SEED=true
         count = db.query(SessionRecord).count()
         if count == 0:
@@ -384,10 +390,14 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if not is_sdk_script:
-        response.headers.setdefault("X-Frame-Options", "DENY" if path.startswith(("/api/", "/login")) else "SAMEORIGIN")
+        no_frame_paths = ("/login", "/invite", "/forgot-password", "/reset-password")
+        response.headers.setdefault(
+            "X-Frame-Options",
+            "DENY" if (path.startswith("/api/") or path in no_frame_paths) else "SAMEORIGIN",
+        )
         content_type = response.headers.get("content-type", "").lower()
         if content_type.startswith("text/html"):
-            frame_ancestors = "'none'" if path == "/login" else "'self'"
+            frame_ancestors = "'none'" if path in no_frame_paths else "'self'"
             csp = (
                 "default-src 'self'; "
                 "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; "
@@ -424,8 +434,11 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
 
 @app.exception_handler(AdminLoginRedirectException)
 async def _handle_admin_login_redirect(_request: Request, exc: AdminLoginRedirectException):
+    target_url = f"/login?next={exc.next_path}"
+    if getattr(exc, "mfa_pending", False):
+        target_url = f"{target_url}&mfa=1"
     return RedirectResponse(
-        url=f"/login?next={exc.next_path}",
+        url=target_url,
         status_code=302,
         headers={"Cache-Control": "no-store, max-age=0"},
     )
@@ -447,6 +460,8 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 # Include API Routers
 app.include_router(auth_router)
 app.include_router(audit_router)
+app.include_router(users_router)
+app.include_router(roles_router)
 app.include_router(sessions.router)
 app.include_router(stats.router)
 app.include_router(experiments.router)
@@ -594,7 +609,7 @@ def readiness_check():
 
 
 @app.get("/api/v1/observability/summary", tags=["Observability"])
-def observability_summary(admin: AdminPrincipal = Depends(require_admin)):
+def observability_summary(admin: AdminPrincipal = Depends(require_permission("system.health.read"))):
     """Admin-authenticated cross-worker operational telemetry & health summary."""
     from apps.api.dependencies import detection_engine
 
@@ -685,6 +700,7 @@ def render_login(request: Request, next: str = "/dashboard"):
             status_code=302,
             headers={"Cache-Control": "no-store, max-age=0"},
         )
+    pending = authenticate_connection(request, allow_mfa_pending=True)
     return templates.TemplateResponse(
         request=request,
         name="login.html",
@@ -692,7 +708,53 @@ def render_login(request: Request, next: str = "/dashboard"):
             "request": request,
             "next_path": safe_next,
             "password_configured": password_login_configured(),
+            "mfa_pending": bool(pending and pending.is_mfa_pending),
         },
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "X-Frame-Options": "DENY",
+        },
+    )
+
+
+@app.get("/invite", response_class=HTMLResponse, tags=["Web"])
+def render_invite_accept(request: Request):
+    """Renders the team member invitation acceptance & account activation page."""
+    return templates.TemplateResponse(
+        request=request,
+        name="invite_accept.html",
+        context={
+            "request": request,
+            "password_configured": password_login_configured(),
+        },
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "X-Frame-Options": "DENY",
+        },
+    )
+
+
+@app.get("/forgot-password", response_class=HTMLResponse, tags=["Web"])
+def render_forgot_password(request: Request):
+    """Renders the forgot-password request page."""
+    return templates.TemplateResponse(
+        request=request,
+        name="forgot_password.html",
+        context={"request": request},
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "X-Frame-Options": "DENY",
+        },
+    )
+
+
+@app.get("/reset-password", response_class=HTMLResponse, tags=["Web"])
+def render_reset_password(request: Request):
+    """Renders the password reset completion page."""
+    return templates.TemplateResponse(
+        request=request,
+        name="reset_password.html",
+        context={"request": request},
         headers={
             "Cache-Control": "no-store, max-age=0",
             "X-Frame-Options": "DENY",
@@ -705,7 +767,7 @@ def render_dashboard(
     request: Request,
     admin: AdminPrincipal = Depends(require_admin_page),
 ):
-    """Renders the WebSense Behavioral Intelligence Dashboard (Admin Authenticated)."""
+    """Renders the WebSense Behavioral Intelligence Dashboard (RBAC Authenticated)."""
     return templates.TemplateResponse(
         request=request,
         name="dashboard.html",
@@ -713,6 +775,11 @@ def render_dashboard(
             "request": request,
             "admin_username": admin.username,
             "admin_auth_method": admin.auth_method,
+            "admin_role": admin.role,
+            "admin_full_name": admin.full_name or admin.username,
+            "admin_email": admin.email or "",
+            "admin_mfa_setup_required": admin.mfa_setup_required,
+            "admin_permissions": sorted(admin.permissions),
         },
         headers={
             "Cache-Control": "no-store, max-age=0",

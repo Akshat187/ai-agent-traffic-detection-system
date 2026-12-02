@@ -174,7 +174,7 @@ def _add_missing_columns_and_indexes() -> None:
                 ))
 
 
-EXPECTED_SCHEMA_REVISION = "0003_realtime_and_observability"
+EXPECTED_SCHEMA_REVISION = "0004_multi_user_rbac"
 
 
 def get_schema_revision(bind=None) -> str:
@@ -262,12 +262,23 @@ def _startup_migration_lock(target_bind):
 
 
 def init_db(stamp_alembic: bool = True):
-    """Create all database tables, apply additive migrations, and stamp Alembic revision."""
+    """Create all database tables, apply additive migrations, seed RBAC defaults, and stamp Alembic revision."""
     import packages.database.models  # noqa: F401 - ensure models are registered
+    from packages.database.rbac_seed import ensure_default_rbac_seeded
 
     with _startup_migration_lock(engine):
         Base.metadata.create_all(bind=engine, checkfirst=True)
         _add_missing_columns_and_indexes()
+        SeedSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+        seed_db = SeedSession()
+        try:
+            ensure_default_rbac_seeded(seed_db)
+            seed_db.commit()
+        except Exception:
+            seed_db.rollback()
+            raise
+        finally:
+            seed_db.close()
         if stamp_alembic:
             _stamp_schema_revision(EXPECTED_SCHEMA_REVISION, bind=engine)
 

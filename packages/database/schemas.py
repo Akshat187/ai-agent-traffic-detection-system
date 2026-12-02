@@ -452,3 +452,114 @@ class WebhookDeliveryListResponse(BaseModel):
 class WebhookRetryResponse(BaseModel):
     status: str
     delivery: WebhookDeliverySummary
+
+
+# ─── Multi-User Authentication & RBAC Schemas ────────────────────────────────
+
+
+class MfaVerifyRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=32)
+
+
+class MfaConfirmRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=16)
+
+
+class MfaDisableRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
+    code: Optional[str] = Field(default=None, min_length=6, max_length=32)
+
+
+class ProfileUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    username: Optional[str] = Field(default=None, min_length=2, max_length=128)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., min_length=10, max_length=256)
+    revoke_other_sessions: bool = True
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+    new_password: str = Field(..., min_length=10, max_length=256)
+
+
+class InviteUserRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    full_name: str = Field(default="", max_length=128)
+    role: Literal["super_admin", "admin", "analyst", "viewer"] = "viewer"
+    site_ids: List[str] = Field(default_factory=list)
+    all_sites_access: bool = False
+    can_invite_users: bool = False
+
+
+class AcceptInviteRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+    full_name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    username: Optional[str] = Field(default=None, min_length=2, max_length=128)
+    password: str = Field(..., min_length=10, max_length=256)
+
+
+class UserUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    role: Optional[Literal["super_admin", "admin", "analyst", "viewer"]] = None
+    status: Optional[Literal["active", "inactive", "deactivated", "suspended"]] = None
+    site_ids: Optional[List[str]] = None
+    all_sites_access: Optional[bool] = None
+    can_invite_users: Optional[bool] = None
+
+
+class RolePermissionsUpdateRequest(BaseModel):
+    permissions: Dict[str, bool] = Field(..., min_length=1)
+
+
+class UserSummaryResponse(BaseModel):
+    id: str
+    email: str
+    username: Optional[str] = None
+    full_name: str = ""
+    role: str
+    role_display_name: str
+    hierarchy_rank: int
+    status: str
+    all_sites_access: bool = False
+    site_ids: List[str] = Field(default_factory=list)
+    can_invite_users: bool = False
+    is_system_owner: bool = False
+    mfa_enabled: bool = False
+    mfa_required: bool = False
+    last_login_at: Optional[str] = None
+    last_login_ip: Optional[str] = None
+    created_at: str
+
+
+class InvitationSummaryResponse(BaseModel):
+    id: str
+    email: str
+    full_name: str = ""
+    role: str
+    site_ids: List[str] = Field(default_factory=list)
+    all_sites_access: bool = False
+    can_invite_users: bool = False
+    status: str
+    expires_at: str
+    accepted_at: Optional[str] = None
+    created_at: str
+    invited_by_user_id: Optional[str] = None
+
+
+class UserSessionSummaryResponse(BaseModel):
+    session_id: str
+    device_label: str
+    ip_address: Optional[str] = None
+    mfa_verified: bool = False
+    is_current: bool = False
+    created_at: str
+    last_seen_at: str
+    expires_at: str

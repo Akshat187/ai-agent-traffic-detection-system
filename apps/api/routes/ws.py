@@ -22,14 +22,14 @@ import secrets
 import time
 from collections import OrderedDict
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, FrozenSet, List, Optional
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 import packages.database.db as db_module
-from apps.api.auth import authenticate_connection
+from apps.api.auth import _strict_super_admin_mfa, assert_site_access, authenticate_connection
 from apps.api.distributed import (
     WORKER_ID,
     WS_PUBSUB_CHANNEL,
@@ -133,6 +133,8 @@ class ConnectionManager:
         self.worker_id: str = worker_id or WORKER_ID
         # Maps site_id ("ALL" or specific site_id) -> list of active WebSocket connections
         self.active_connections: Dict[str, List[WebSocket]] = {}
+        # Maps id(ws) -> None (all sites permitted) or frozenset of permitted site_ids
+        self._ws_scopes: Dict[int, Optional[FrozenSet[str]]] = {}
         self._seen_events: "OrderedDict[str, float]" = OrderedDict()
         self._pubsub_status: str = "disabled"  # connected | reconnecting | disabled
         self._db_cursor: int = 0
@@ -224,9 +226,11 @@ class ConnectionManager:
         *,
         since_ts: float = 0.0,
         since_id: int = 0,
+        allowed_site_ids: Optional[FrozenSet[str]] = None,
     ) -> None:
         clean_site = (site_id or "ALL").strip() or "ALL"
         await websocket.accept()
+        self._ws_scopes[id(websocket)] = allowed_site_ids
         conns = self.active_connections.setdefault(clean_site, [])
         if websocket not in conns:
             conns.append(websocket)
@@ -240,7 +244,13 @@ class ConnectionManager:
 
         # Optional durable alert catch-up when a dashboard reconnects after a drop
         if since_ts > 0.0 or since_id > 0:
-            catchup = await asyncio.to_thread(self._load_catchup_events_sync, clean_site, since_ts, since_id)
+            catchup = await asyncio.to_thread(
+                self._load_catchup_events_sync,
+                clean_site,
+                since_ts,
+                since_id,
+                allowed_site_ids,
+            )
             for ev in catchup:
                 try:
                     await asyncio.wait_for(websocket.send_json(ev), timeout=2.0)
@@ -248,6 +258,7 @@ class ConnectionManager:
                     break
 
     def disconnect(self, websocket: WebSocket, site_id: Optional[str] = None) -> None:
+        self._ws_scopes.pop(id(websocket), None)
         if site_id is not None:
             conns = self.active_connections.get(site_id, [])
             if websocket in conns:
@@ -267,12 +278,19 @@ class ConnectionManager:
         site_scope: str,
         since_ts: float,
         since_id: int,
+        allowed_site_ids: Optional[FrozenSet[str]] = None,
     ) -> List[Dict[str, Any]]:
         db = db_module.SessionLocal()
         try:
             q = db.query(RealtimeEventRecord).filter(RealtimeEventRecord.is_alert.is_(True))
             if site_scope != "ALL":
+                if allowed_site_ids is not None and site_scope not in allowed_site_ids:
+                    return []
                 q = q.filter(RealtimeEventRecord.site_id == site_scope)
+            elif allowed_site_ids is not None:
+                if not allowed_site_ids:
+                    return []
+                q = q.filter(RealtimeEventRecord.site_id.in_(tuple(allowed_site_ids)))
             if since_id > 0:
                 q = q.filter(RealtimeEventRecord.id > since_id)
             elif since_ts > 0.0:
@@ -370,6 +388,10 @@ class ConnectionManager:
                 continue
             for ws in list(self.active_connections.get(bucket_key, [])):
                 if id(ws) not in seen_sock_ids:
+                    allowed_scope = self._ws_scopes.get(id(ws))
+                    if allowed_scope is not None:
+                        if not target_site or target_site not in allowed_scope:
+                            continue
                     seen_sock_ids.add(id(ws))
                     candidates.append(ws)
 
@@ -602,19 +624,48 @@ async def websocket_sessions_endpoint(
     since_ts: float = Query(0.0),
     since_id: int = Query(0),
 ):
-    """WebSocket stream for real-time session classification alerts (admin authenticated)."""
-    principal = authenticate_connection(websocket)
+    """WebSocket stream for real-time session classification alerts (RBAC & site-scoped)."""
+    principal = authenticate_connection(websocket, allow_mfa_pending=True)
     if not principal:
         await websocket.close(code=4401, reason="Admin authentication required")
         return
 
-    await ws_manager.connect(websocket, site_id=site_id, since_ts=since_ts, since_id=since_id)
+    if principal.is_mfa_pending:
+        await websocket.close(code=4403, reason="Multi-factor authentication verification required")
+        return
+
+    if principal.mfa_setup_required and _strict_super_admin_mfa() and principal.auth_method == "cookie":
+        await websocket.close(code=4403, reason="Super Admin MFA enrollment required")
+        return
+
+    if not principal.has_permission("sessions.read"):
+        await websocket.close(code=4403, reason="Missing required permission: sessions.read")
+        return
+
+    clean_site = (site_id or "ALL").strip() or "ALL"
+    allowed_scope: Optional[FrozenSet[str]] = None
+    if not (principal.all_sites_access or principal.is_super_admin):
+        if clean_site != "ALL":
+            try:
+                assert_site_access(principal, clean_site)
+            except HTTPException:
+                await websocket.close(code=4403, reason=f"Forbidden website scope: {clean_site}")
+                return
+        allowed_scope = frozenset(principal.allowed_site_ids)
+
+    await ws_manager.connect(
+        websocket,
+        site_id=clean_site,
+        since_ts=since_ts,
+        since_id=since_id,
+        allowed_site_ids=allowed_scope,
+    )
     try:
         while True:
             raw = await websocket.receive_text()
             if raw and raw.strip().lower() in ("ping", '{"type":"ping"}'):
                 await websocket.send_json({"type": "pong", "ts": time.time()})
     except WebSocketDisconnect:
-        ws_manager.disconnect(websocket, site_id=site_id)
+        ws_manager.disconnect(websocket, site_id=clean_site)
     except Exception:
-        ws_manager.disconnect(websocket, site_id=site_id)
+        ws_manager.disconnect(websocket, site_id=clean_site)

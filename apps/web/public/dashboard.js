@@ -28,6 +28,115 @@ let lastWsEventTs = 0;
 let wsReconnectAttempt = 0;
 let wsReconnectTimer = null;
 
+let currentUserPrincipal = null;
+let teamUsersCache = [];
+let teamInvitationsCache = [];
+let teamRolesData = null;
+let activeDrawerUserId = null;
+
+function hasPerm(permId) {
+  if (!currentUserPrincipal) return false;
+  if (currentUserPrincipal.role === "super_admin") return true;
+  const perms = new Set(currentUserPrincipal.permissions || []);
+  if (permId === "users.invite") {
+    return perms.has("users.invite") && Boolean(currentUserPrincipal.can_invite_users);
+  }
+  if (permId === "users.read") {
+    return perms.has("users.read") || (currentUserPrincipal.role === "admin" && Boolean(currentUserPrincipal.can_invite_users));
+  }
+  return perms.has(permId);
+}
+
+function hasAnyPerm(...permIds) {
+  return permIds.some((pid) => hasPerm(pid));
+}
+
+function canAccessTab(tabId) {
+  switch (tabId) {
+    case "tab-team":
+      return hasAnyPerm("users.read", "users.invite", "users.manage", "roles.manage");
+    case "tab-sites":
+      return hasPerm("sites.read");
+    case "tab-health":
+      return hasPerm("system.health.read");
+    case "tab-settings":
+      return hasAnyPerm("model.configure", "model.retrain");
+    case "tab-adversarial":
+      return hasPerm("adversarial.run");
+    case "tab-experiments":
+      return hasAnyPerm("experiments.read", "experiments.run");
+    case "tab-overview":
+    case "tab-sessions":
+    case "tab-explorer":
+      return hasPerm("sessions.read");
+    case "tab-profile":
+    case "tab-security":
+      return true;
+    default:
+      return true;
+  }
+}
+
+function applyRbacUiVisibility() {
+  if (!currentUserPrincipal) return;
+  document.querySelectorAll("[data-perm]").forEach((el) => {
+    const perm = el.getAttribute("data-perm");
+    if (!perm) return;
+    el.classList.toggle("hidden", !hasPerm(perm));
+  });
+  document.querySelectorAll("[data-any-perm]").forEach((el) => {
+    const raw = el.getAttribute("data-any-perm") || "";
+    const perms = raw.split(",").map((s) => s.trim()).filter(Boolean);
+    el.classList.toggle("hidden", !hasAnyPerm(...perms));
+  });
+
+  const banner = document.getElementById("mfa-required-banner");
+  if (banner) {
+    banner.classList.toggle("hidden", !currentUserPrincipal.mfa_setup_required);
+  }
+
+  const nameEl = document.getElementById("sidebar-user-name");
+  if (nameEl) {
+    nameEl.textContent = currentUserPrincipal.full_name || currentUserPrincipal.username || currentUserPrincipal.email || "user";
+  }
+  const roleEl = document.getElementById("sidebar-user-role");
+  if (roleEl) {
+    roleEl.textContent = String(currentUserPrincipal.role || "viewer").replace("_", " ");
+  }
+}
+
+async function fetchCurrentPrincipal() {
+  try {
+    const res = await apiFetch("/api/v1/auth/me");
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data && data.mfa_pending) {
+      window.location.assign("/login?mfa=1");
+      return null;
+    }
+    currentUserPrincipal = data;
+    return data;
+  } catch (err) {
+    console.warn("Failed to load current user principal:", err);
+    return null;
+  }
+}
+
+function showInlineAlert(elId, message, isError = false) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!message) {
+    el.textContent = "";
+    el.classList.add("hidden");
+    return;
+  }
+  el.textContent = message;
+  el.className = isError
+    ? "p-3 rounded-lg text-xs font-medium border bg-rose-500/15 border-rose-500/30 text-rose-200"
+    : "p-3 rounded-lg text-xs font-medium border bg-emerald-500/15 border-emerald-500/30 text-emerald-200";
+  el.classList.remove("hidden");
+}
+
 function redirectToLogin() {
   const nextTarget = encodeURIComponent((window.location.pathname || "/dashboard") + (window.location.search || ""));
   window.location.assign(`/login?next=${nextTarget}`);
@@ -54,28 +163,44 @@ async function logoutAdmin() {
   window.location.assign("/login");
 }
 
-document.addEventListener("DOMContentLoaded", function () {
+document.addEventListener("DOMContentLoaded", async function () {
   initTabs();
   initCharts();
 
+  await fetchCurrentPrincipal();
+  applyRbacUiVisibility();
+
   const initialState = parseDashboardStateFromUrl();
+  if (!canAccessTab(initialState.tab)) {
+    initialState.tab = hasPerm("sessions.read") ? "tab-overview" : "tab-profile";
+    initialState.session = null;
+  }
   syncDashboardHistory(initialState, { replace: true });
   applyDashboardNavState(initialState, { refreshTabData: false });
 
-  fetchSites();
-  fetchAuditLogs();
-  fetchWebhookDeliveries();
-  fetchSystemHealth();
-  fetchOverviewStats();
-  fetchSessions();
-  initWebSocket();
+  if (hasPerm("sites.read")) {
+    fetchSites();
+  } else {
+    registeredSites = (currentUserPrincipal?.allowed_site_ids || []).map((sid) => ({ site_id: sid, name: sid }));
+    populateSiteFilterDropdowns();
+  }
+  if (hasPerm("audit.read")) fetchAuditLogs();
+  if (hasPerm("webhooks.manage")) fetchWebhookDeliveries();
+  if (hasPerm("system.health.read")) fetchSystemHealth();
+  if (hasPerm("sessions.read")) {
+    fetchOverviewStats();
+    fetchSessions();
+    initWebSocket();
+  }
 
   // Fallback poll every 15 seconds (WebSocket pushes live updates instantaneously)
   setInterval(() => {
     if (document.visibilityState === "visible") {
-      fetchOverviewStats();
-      fetchSessions();
-      if (!document.getElementById("tab-health")?.classList.contains("hidden")) {
+      if (hasPerm("sessions.read")) {
+        fetchOverviewStats();
+        fetchSessions();
+      }
+      if (hasPerm("system.health.read") && !document.getElementById("tab-health")?.classList.contains("hidden")) {
         fetchSystemHealth();
       }
     }
@@ -85,9 +210,11 @@ document.addEventListener("DOMContentLoaded", function () {
   // so data isn't stale from while the tab was hidden
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
-      fetchOverviewStats();
-      fetchSessions();
-      if (!document.getElementById("tab-health")?.classList.contains("hidden")) {
+      if (hasPerm("sessions.read")) {
+        fetchOverviewStats();
+        fetchSessions();
+      }
+      if (hasPerm("system.health.read") && !document.getElementById("tab-health")?.classList.contains("hidden")) {
         fetchSystemHealth();
       }
     }
@@ -209,8 +336,14 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 
-  // Preload latest experiment lab benchmarks
-  loadLabData();
+  // Preload latest experiment lab benchmarks if permitted
+  if (hasAnyPerm("experiments.read", "experiments.run")) {
+    loadLabData();
+  }
+  bindAccountAndTeamListeners();
+  if (initialState.tab === "tab-team") loadTeamData();
+  else if (initialState.tab === "tab-profile") loadProfileTab();
+  else if (initialState.tab === "tab-security") loadSecurityTab();
 });
 
 function buildFilterQuery(extra = {}) {
@@ -250,32 +383,36 @@ function isDemoSession(s) {
 }
 
 // Load Registered Sites
+function populateSiteFilterDropdowns() {
+  const selects = [
+    document.getElementById("global-site-select"),
+    document.getElementById("session-filter-site"),
+  ].filter(Boolean);
+
+  selects.forEach(select => {
+    const currentVal = select.value || selectedSite || "ALL";
+    select.innerHTML = '<option value="ALL">All Sites</option>';
+
+    registeredSites.forEach(site => {
+      const opt = document.createElement("option");
+      opt.value = site.site_id;
+      opt.textContent = site.name ? `${site.name} (${site.site_id})` : site.site_id;
+      select.appendChild(opt);
+    });
+
+    if ([...select.options].some(o => o.value === currentVal)) {
+      select.value = currentVal;
+    }
+  });
+}
+
 async function fetchSites() {
   try {
     const res = await apiFetch("/api/v1/sites");
     if (!res.ok) return;
     const data = await res.json();
     registeredSites = data.sites || [];
-    const selects = [
-      document.getElementById("global-site-select"),
-      document.getElementById("session-filter-site"),
-    ].filter(Boolean);
-
-    selects.forEach(select => {
-      const currentVal = select.value || selectedSite || "ALL";
-      select.innerHTML = '<option value="ALL">All Sites</option>';
-
-      registeredSites.forEach(site => {
-        const opt = document.createElement("option");
-        opt.value = site.site_id;
-        opt.textContent = `${site.name} (${site.site_id.substring(0, 10)})`;
-        select.appendChild(opt);
-      });
-
-      // Preserve selection if still present; otherwise fall back to ALL
-      const hasCurrent = Array.from(select.options).some(o => o.value === currentVal);
-      select.value = hasCurrent ? currentVal : "ALL";
-    });
+    populateSiteFilterDropdowns();
 
     selectedSite = document.getElementById("global-site-select")?.value || "ALL";
     renderSitesTable(registeredSites);
@@ -366,6 +503,7 @@ async function rotateSiteApiKey(siteId) {
 }
 
 async function fetchWebhookDeliveries() {
+  if (!hasPerm("webhooks.manage")) return;
   const tbody = document.getElementById("webhook-deliveries-tbody");
   if (!tbody) return;
   const statusFilter = document.getElementById("webhook-status-filter")?.value || "ALL";
@@ -469,6 +607,7 @@ async function testSiteWebhook(siteId) {
 }
 
 async function fetchAuditLogs() {
+  if (!hasPerm("audit.read")) return;
   const tbody = document.getElementById("audit-logs-tbody");
   if (!tbody) return;
   try {
@@ -584,7 +723,7 @@ function renderSitesTable(sites) {
         </td>
         <td class="py-3 px-3.5 font-mono font-semibold text-slate-200">${escapeHTML(String(site.total_sessions ?? 0))}</td>
         <td class="py-3 px-3.5 text-right whitespace-nowrap space-x-1.5">
-          ${site.webhook_url ? `
+          ${site.webhook_url && hasPerm("webhooks.manage") ? `
           <button type="button" onclick="testSiteWebhook('${escapeHTML(String(site.site_id))}')"
                   class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold transition">
             Test Webhook
@@ -864,12 +1003,13 @@ function renderVerifyCell(s) {
   const pred = escapeHTML(s.predicted_label || "UNCERTAIN");
   const trust = String(s.label_trust || "UNVERIFIED").toUpperCase();
   const trustPill = renderTrustBadge(trust, s.label_provenance);
+  const canFeedback = hasPerm("sessions.feedback");
 
   if (trust === "DISPUTED") {
     return `
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
         ${trustPill}
-        <button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-blue-400 underline">Resolve</button>
+        ${canFeedback ? `<button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-blue-400 underline">Resolve</button>` : ""}
       </div>
     `;
   }
@@ -879,7 +1019,7 @@ function renderVerifyCell(s) {
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-300 border border-emerald-200">✓ Correct</span>
         ${trustPill}
-        <button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>
+        ${canFeedback ? `<button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>` : ""}
       </div>
     `;
   }
@@ -889,9 +1029,13 @@ function renderVerifyCell(s) {
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-400 border border-rose-200">✗ Actually: ${shortActorLabel(s.feedback_label)}</span>
         ${trustPill}
-        <button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>
+        ${canFeedback ? `<button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>` : ""}
       </div>
     `;
+  }
+
+  if (!canFeedback) {
+    return `<div class="inline-flex items-center gap-1 whitespace-nowrap">${trustPill}</div>`;
   }
 
   return `
@@ -1100,6 +1244,9 @@ const VALID_TAB_IDS = new Set([
   "tab-health",
   "tab-settings",
   "tab-sites",
+  "tab-team",
+  "tab-profile",
+  "tab-security",
 ]);
 
 function normalizeTabId(rawTab) {
@@ -1306,7 +1453,10 @@ function navigateExplorerBack() {
 }
 
 function activateTab(tabId, { refresh = true } = {}) {
-  const resolvedId = normalizeTabId(tabId);
+  let resolvedId = normalizeTabId(tabId);
+  if (!canAccessTab(resolvedId)) {
+    resolvedId = hasPerm("sessions.read") ? "tab-overview" : "tab-profile";
+  }
   const tabs = document.querySelectorAll(".nav-tab");
   tabs.forEach(t => {
     t.classList.toggle("active", t.dataset.target === resolvedId);
@@ -1318,20 +1468,26 @@ function activateTab(tabId, { refresh = true } = {}) {
       content.classList.add("animate-fade-in");
       if (refresh) {
         // Refresh data when entering a tab that depends on live API state
-        if (resolvedId === "tab-overview") {
+        if (resolvedId === "tab-overview" && hasPerm("sessions.read")) {
           fetchOverviewStats();
           fetchSessions();
-        } else if (resolvedId === "tab-sessions") {
+        } else if (resolvedId === "tab-sessions" && hasPerm("sessions.read")) {
           fetchSessions();
           fetchOverviewStats();
-        } else if (resolvedId === "tab-experiments") {
+        } else if (resolvedId === "tab-experiments" && hasAnyPerm("experiments.read", "experiments.run")) {
           loadLabData();
-        } else if (resolvedId === "tab-sites") {
+        } else if (resolvedId === "tab-sites" && hasPerm("sites.read")) {
           fetchSites();
-          fetchWebhookDeliveries();
-          fetchAuditLogs();
-        } else if (resolvedId === "tab-health") {
+          if (hasPerm("webhooks.manage")) fetchWebhookDeliveries();
+          if (hasPerm("audit.read")) fetchAuditLogs();
+        } else if (resolvedId === "tab-health" && hasPerm("system.health.read")) {
           fetchSystemHealth();
+        } else if (resolvedId === "tab-team") {
+          loadTeamData();
+        } else if (resolvedId === "tab-profile") {
+          loadProfileTab();
+        } else if (resolvedId === "tab-security") {
+          loadSecurityTab();
         }
       }
     } else {
@@ -2344,7 +2500,11 @@ async function loadExplorerFeedbackState(sessionId, predictedLabel) {
   const statusEl = document.getElementById("explorer-fb-status");
   if (!promptEl || !pickerEl || !statusEl) return;
 
-  promptEl.classList.remove("hidden");
+  if (hasPerm("sessions.feedback")) {
+    promptEl.classList.remove("hidden");
+  } else {
+    promptEl.classList.add("hidden");
+  }
   pickerEl.classList.add("hidden");
   statusEl.classList.add("hidden");
 
@@ -2423,7 +2583,7 @@ async function triggerModelRetrain() {
   try {
     const res = await apiFetch("/api/v1/model/retrain", { method: "POST" });
     const data = await res.json();
-    fetchAuditLogs();
+    if (hasPerm("audit.read")) fetchAuditLogs();
     if (statusEl) {
       const f1Info = typeof data.candidate_f1 === "number" ? ` (Candidate F1: ${data.candidate_f1.toFixed(4)})` : "";
       statusEl.textContent = data.promoted
@@ -2435,6 +2595,1013 @@ async function triggerModelRetrain() {
   } finally {
     if (btn) btn.disabled = false;
   }
+}
+
+// ─── Multi-User RBAC, Team Management, Profile & Account Security ────────────
+
+function roleBadgeClass(role) {
+  switch (role) {
+    case "super_admin":
+      return "bg-purple-500/15 text-purple-300 border-purple-500/30";
+    case "admin":
+      return "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
+    case "analyst":
+      return "bg-blue-500/15 text-blue-300 border-blue-500/30";
+    default:
+      return "bg-slate-700/40 text-slate-300 border-slate-600/50";
+  }
+}
+
+function userStatusPill(status) {
+  const clean = String(status || "active").toLowerCase();
+  const cls =
+    clean === "active"
+      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+      : clean === "suspended"
+      ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+      : clean === "deactivated"
+      ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
+      : "bg-slate-700/40 text-slate-300 border-slate-600/50";
+  return `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${cls}">${escapeHTML(clean.charAt(0).toUpperCase() + clean.slice(1))}</span>`;
+}
+
+function initialsForUser(u) {
+  const src = String(u?.full_name || u?.email || u?.username || "U").trim();
+  const parts = src.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return src.substring(0, 2).toUpperCase();
+}
+
+function formatShortTimestamp(iso) {
+  if (!iso) return "Never";
+  return String(iso).replace("T", " ").substring(0, 19);
+}
+
+function renderSiteChecklist(containerId, selectedSiteIds = [], disabled = false) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  const selectedSet = new Set(selectedSiteIds || []);
+  const sitePool = registeredSites.length > 0
+    ? registeredSites
+    : (currentUserPrincipal?.allowed_site_ids || []).map((sid) => ({ site_id: sid, name: sid }));
+
+  if (!sitePool.length) {
+    container.innerHTML = '<div class="col-span-2 text-[11px] text-slate-500">No websites registered yet.</div>';
+    return;
+  }
+
+  container.innerHTML = sitePool
+    .map((s) => {
+      const checked = selectedSet.has(s.site_id) ? "checked" : "";
+      const disAttr = disabled ? "disabled" : "";
+      return `
+        <label class="flex items-center gap-2 px-2.5 py-1.5 rounded bg-[#111a2b] border border-slate-800 text-[11px] text-slate-200 cursor-pointer">
+          <input type="checkbox" value="${escapeHTML(String(s.site_id))}" ${checked} ${disAttr} class="site-scope-checkbox rounded border-slate-600">
+          <span class="truncate">${escapeHTML(String(s.name || s.site_id))}</span>
+        </label>
+      `;
+    })
+    .join("");
+}
+
+function collectCheckedSites(containerId) {
+  const container = document.getElementById(containerId);
+  if (!container) return [];
+  return Array.from(container.querySelectorAll(".site-scope-checkbox:checked")).map((cb) => cb.value);
+}
+
+async function loadTeamData() {
+  if (!hasAnyPerm("users.read", "users.invite", "users.manage", "roles.manage")) return;
+  try {
+    const requests = [apiFetch("/api/v1/users"), apiFetch("/api/v1/users/invitations")];
+    if (hasAnyPerm("users.read", "users.invite", "users.manage", "roles.manage")) {
+      requests.push(apiFetch("/api/v1/roles"));
+    }
+    const [usersRes, invRes, rolesRes] = await Promise.all(requests);
+    if (usersRes && usersRes.ok) {
+      teamUsersCache = await usersRes.json();
+      renderTeamUsersTable();
+    }
+    if (invRes && invRes.ok) {
+      teamInvitationsCache = await invRes.json();
+      renderTeamInvitationsTable();
+    }
+    if (rolesRes && rolesRes.ok) {
+      teamRolesData = await rolesRes.json();
+    }
+  } catch (err) {
+    console.warn("Failed to load team data:", err);
+  }
+}
+
+function renderTeamUsersTable() {
+  const tbody = document.getElementById("team-users-tbody");
+  const countPill = document.getElementById("team-member-count-pill");
+  if (!tbody) return;
+
+  const search = (document.getElementById("team-search-input")?.value || "").trim().toLowerCase();
+  const roleFilter = document.getElementById("team-role-filter")?.value || "ALL";
+  const statusFilter = document.getElementById("team-status-filter")?.value || "ALL";
+
+  const filtered = (teamUsersCache || []).filter((u) => {
+    if (roleFilter !== "ALL" && u.role !== roleFilter) return false;
+    if (statusFilter !== "ALL" && u.status !== statusFilter) return false;
+    if (search) {
+      const hay = `${u.full_name || ""} ${u.email || ""} ${u.username || ""}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+
+  if (countPill) {
+    countPill.textContent = `${filtered.length} member${filtered.length === 1 ? "" : "s"}`;
+  }
+
+  if (!filtered.length) {
+    tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-500">No team members match your filters.</td></tr>';
+    return;
+  }
+
+  const canManage = hasPerm("users.manage");
+  const isSuper = currentUserPrincipal?.role === "super_admin";
+
+  tbody.innerHTML = filtered
+    .map((u) => {
+      const scopeLabel = u.all_sites_access
+        ? '<span class="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 font-mono text-[10px]">All Sites</span>'
+        : `<span class="font-mono text-[11px] text-slate-300">${(u.site_ids || []).length} site${(u.site_ids || []).length === 1 ? "" : "s"}</span>`;
+      const canModifyTarget =
+        canManage &&
+        u.id !== currentUserPrincipal?.user_id &&
+        !u.is_system_owner &&
+        (isSuper || Number(u.hierarchy_rank) < Number(currentUserPrincipal?.hierarchy_rank || 0));
+      const canInspect = isSuper || u.id === currentUserPrincipal?.user_id;
+
+      const ownerTag = u.is_system_owner
+        ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[9px] font-mono">OWNER</span>'
+        : "";
+      const mfaTag = u.mfa_enabled
+        ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[9px] font-mono">MFA</span>'
+        : "";
+      const inviteCapTag =
+        u.role === "admin" && u.can_invite_users
+          ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 text-[9px] font-mono">+INVITE</span>'
+          : "";
+
+      return `
+        <tr class="hover:bg-white/[0.03] transition">
+          <td class="py-3 px-3.5">
+            <div class="flex items-center gap-2.5">
+              <div class="w-7 h-7 rounded-full bg-indigo-500/25 border border-indigo-500/40 flex items-center justify-center text-[10px] font-bold text-indigo-200 shrink-0">
+                ${escapeHTML(initialsForUser(u))}
+              </div>
+              <div class="min-w-0">
+                <div class="font-semibold text-white truncate">${escapeHTML(u.full_name || u.username || u.email)}${ownerTag}${mfaTag}</div>
+              </div>
+            </div>
+          </td>
+          <td class="py-3 px-3.5 font-mono text-[11px] text-slate-300">${escapeHTML(u.email)}</td>
+          <td class="py-3 px-3.5 whitespace-nowrap">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${roleBadgeClass(u.role)}">${escapeHTML(u.role_display_name || u.role)}</span>${inviteCapTag}
+          </td>
+          <td class="py-3 px-3.5">${scopeLabel}</td>
+          <td class="py-3 px-3.5">${userStatusPill(u.status)}</td>
+          <td class="py-3 px-3.5 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(formatShortTimestamp(u.last_login_at))}</td>
+          <td class="py-3 px-3.5 text-right whitespace-nowrap space-x-1">
+            ${canInspect ? `<button type="button" onclick="openUserDrawer('${escapeHTML(u.id)}')" class="px-2 py-1 rounded bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-[11px] text-slate-200 transition">Timeline</button>` : ""}
+            ${canModifyTarget ? `<button type="button" onclick="openEditMemberModal('${escapeHTML(u.id)}')" class="px-2 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-[11px] text-indigo-300 font-semibold transition">Edit</button>` : ""}
+            ${canModifyTarget && u.status === "active" ? `<button type="button" onclick="toggleUserStatus('${escapeHTML(u.id)}', 'deactivated')" class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] text-rose-300 font-semibold transition">Deactivate</button>` : ""}
+            ${canModifyTarget && u.status !== "active" ? `<button type="button" onclick="toggleUserStatus('${escapeHTML(u.id)}', 'active')" class="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] text-emerald-300 font-semibold transition">Activate</button>` : ""}
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderTeamInvitationsTable() {
+  const tbody = document.getElementById("team-invitations-tbody");
+  if (!tbody) return;
+  const rows = teamInvitationsCache || [];
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">No invitations sent yet.</td></tr>';
+    return;
+  }
+
+  const canRevoke = hasAnyPerm("users.manage", "users.invite");
+  tbody.innerHTML = rows
+    .map((inv) => {
+      const scope = inv.all_sites_access
+        ? "All Sites"
+        : `${(inv.site_ids || []).length} site${(inv.site_ids || []).length === 1 ? "" : "s"}`;
+      const st = String(inv.status || "pending").toLowerCase();
+      const stCls =
+        st === "pending"
+          ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+          : st === "accepted"
+          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+          : "bg-slate-700/40 text-slate-300 border-slate-600/50";
+      return `
+        <tr class="hover:bg-white/[0.03] transition">
+          <td class="py-2.5 px-3 font-mono text-[11px] text-white">${escapeHTML(inv.email)}</td>
+          <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${roleBadgeClass(inv.role)}">${escapeHTML(inv.role)}</span></td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-300">${escapeHTML(scope)}</td>
+          <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${stCls}">${escapeHTML(st.toUpperCase())}</span></td>
+          <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(formatShortTimestamp(inv.expires_at))}</td>
+          <td class="py-2.5 px-3 text-right">
+            ${st === "pending" && canRevoke ? `<button type="button" onclick="revokeInvitationById('${escapeHTML(inv.id)}')" class="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] text-rose-300 font-semibold transition">Revoke</button>` : '<span class="text-slate-500">—</span>'}
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function openInviteModal() {
+  const modal = document.getElementById("invite-member-modal");
+  if (!modal) return;
+  showInlineAlert("invite-form-error", "");
+  document.getElementById("invite-created-url-box")?.classList.add("hidden");
+  document.getElementById("invite-member-form")?.reset();
+
+  const isSuper = currentUserPrincipal?.role === "super_admin";
+  const allSitesWrap = document.getElementById("invite-all-sites-wrap");
+  const allSitesCb = document.getElementById("invite-all-sites-checkbox");
+  if (allSitesWrap && allSitesCb) {
+    const allowAllSitesToggle = isSuper || Boolean(currentUserPrincipal?.all_sites_access);
+    allSitesWrap.classList.toggle("hidden", !allowAllSitesToggle);
+    allSitesCb.checked = false;
+  }
+
+  const roleSelect = document.getElementById("invite-role-select");
+  if (roleSelect) {
+    Array.from(roleSelect.options).forEach((opt) => {
+      const rankMap = { super_admin: 100, admin: 75, analyst: 50, viewer: 25 };
+      const targetRank = rankMap[opt.value] || 0;
+      const actorRank = Number(currentUserPrincipal?.hierarchy_rank || 0);
+      opt.disabled = !isSuper && targetRank >= actorRank;
+    });
+    roleSelect.value = "viewer";
+  }
+
+  const syncInviteExtras = () => {
+    const roleVal = roleSelect?.value || "viewer";
+    const canInviteWrap = document.getElementById("invite-can-invite-wrap");
+    if (canInviteWrap) {
+      canInviteWrap.classList.toggle("hidden", !(isSuper && roleVal === "admin"));
+    }
+    const allChecked = Boolean(allSitesCb?.checked);
+    renderSiteChecklist("invite-sites-checklist", [], allChecked);
+  };
+
+  if (roleSelect) roleSelect.onchange = syncInviteExtras;
+  if (allSitesCb) allSitesCb.onchange = syncInviteExtras;
+  syncInviteExtras();
+
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+}
+
+function closeInviteModal() {
+  const modal = document.getElementById("invite-member-modal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+}
+
+async function handleInviteSubmit(event) {
+  event.preventDefault();
+  showInlineAlert("invite-form-error", "");
+  const btn = document.getElementById("invite-submit-btn");
+  const email = (document.getElementById("invite-email")?.value || "").trim();
+  const fullName = (document.getElementById("invite-full-name")?.value || "").trim();
+  const role = document.getElementById("invite-role-select")?.value || "viewer";
+  const allSites = Boolean(document.getElementById("invite-all-sites-checkbox")?.checked);
+  const canInvite = Boolean(document.getElementById("invite-can-invite-checkbox")?.checked);
+  const siteIds = allSites ? [] : collectCheckedSites("invite-sites-checklist");
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Sending...";
+  }
+  try {
+    const res = await apiFetch("/api/v1/users/invite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        full_name: fullName,
+        role,
+        site_ids: siteIds,
+        all_sites_access: allSites,
+        can_invite_users: canInvite,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("invite-form-error", data.detail || "Failed to send invitation.", true);
+      return;
+    }
+
+    const urlBox = document.getElementById("invite-created-url-box");
+    const urlText = document.getElementById("invite-created-url-text");
+    const noteEl = document.getElementById("invite-delivery-note");
+    if (urlBox) urlBox.classList.remove("hidden");
+    if (data.invite_url && urlText) {
+      urlText.textContent = data.invite_url;
+      urlText.classList.remove("hidden");
+      if (noteEl) noteEl.textContent = "SMTP email is not configured on this server. Share this one-time activation link securely:";
+    } else {
+      if (urlText) urlText.classList.add("hidden");
+      if (noteEl) noteEl.textContent = `Invitation email dispatched to ${email}.`;
+    }
+    await loadTeamData();
+  } catch (err) {
+    showInlineAlert("invite-form-error", `Network error: ${err}`, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Send Invitation";
+    }
+  }
+}
+
+async function revokeInvitationById(invitationId) {
+  try {
+    const res = await apiFetch(`/api/v1/users/invitations/${encodeURIComponent(invitationId)}/revoke`, { method: "POST" });
+    if (res.ok) {
+      await loadTeamData();
+    }
+  } catch (err) {
+    console.warn("Failed to revoke invitation:", err);
+  }
+}
+
+function openEditMemberModal(userId) {
+  const user = (teamUsersCache || []).find((u) => u.id === userId);
+  const modal = document.getElementById("edit-member-modal");
+  if (!user || !modal) return;
+  showInlineAlert("edit-user-error", "");
+
+  document.getElementById("edit-user-id").value = user.id;
+  document.getElementById("edit-member-subtitle").textContent = `${user.email} (${user.id})`;
+  document.getElementById("edit-user-fullname").value = user.full_name || "";
+  document.getElementById("edit-user-role").value = user.role || "viewer";
+  document.getElementById("edit-user-status").value = user.status || "active";
+
+  const isSuper = currentUserPrincipal?.role === "super_admin";
+  const allSitesCb = document.getElementById("edit-all-sites-checkbox");
+  const canInviteWrap = document.getElementById("edit-can-invite-wrap");
+  const canInviteCb = document.getElementById("edit-can-invite-checkbox");
+  const roleSel = document.getElementById("edit-user-role");
+
+  if (allSitesCb) allSitesCb.checked = Boolean(user.all_sites_access);
+  if (canInviteCb) canInviteCb.checked = Boolean(user.can_invite_users);
+
+  const syncEditExtras = () => {
+    const roleVal = roleSel?.value || "viewer";
+    if (canInviteWrap) canInviteWrap.classList.toggle("hidden", !(isSuper && roleVal === "admin"));
+    renderSiteChecklist("edit-sites-checklist", user.site_ids || [], Boolean(allSitesCb?.checked));
+  };
+
+  if (roleSel) {
+    Array.from(roleSel.options).forEach((opt) => {
+      const rankMap = { super_admin: 100, admin: 75, analyst: 50, viewer: 25 };
+      const targetRank = rankMap[opt.value] || 0;
+      const actorRank = Number(currentUserPrincipal?.hierarchy_rank || 0);
+      opt.disabled = !isSuper && targetRank >= actorRank;
+    });
+    roleSel.onchange = syncEditExtras;
+  }
+  if (allSitesCb) allSitesCb.onchange = syncEditExtras;
+  syncEditExtras();
+
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+}
+
+function closeEditMemberModal() {
+  const modal = document.getElementById("edit-member-modal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+}
+
+async function handleEditMemberSubmit(event) {
+  event.preventDefault();
+  showInlineAlert("edit-user-error", "");
+  const userId = document.getElementById("edit-user-id")?.value;
+  if (!userId) return;
+  const fullName = (document.getElementById("edit-user-fullname")?.value || "").trim();
+  const role = document.getElementById("edit-user-role")?.value;
+  const status = document.getElementById("edit-user-status")?.value;
+  const allSites = Boolean(document.getElementById("edit-all-sites-checkbox")?.checked);
+  const canInvite = Boolean(document.getElementById("edit-can-invite-checkbox")?.checked);
+  const siteIds = allSites ? [] : collectCheckedSites("edit-sites-checklist");
+
+  const btn = document.getElementById("edit-user-save-btn");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch(`/api/v1/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        full_name: fullName || undefined,
+        role,
+        status,
+        site_ids: siteIds,
+        all_sites_access: allSites,
+        can_invite_users: canInvite,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("edit-user-error", data.detail || "Failed to update user.", true);
+      return;
+    }
+    closeEditMemberModal();
+    await loadTeamData();
+  } catch (err) {
+    showInlineAlert("edit-user-error", `Network error: ${err}`, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function toggleUserStatus(userId, nextStatus) {
+  const endpoint =
+    nextStatus === "deactivated"
+      ? `/api/v1/users/${encodeURIComponent(userId)}/deactivate`
+      : `/api/v1/users/${encodeURIComponent(userId)}`;
+  const method = nextStatus === "deactivated" ? "POST" : "PATCH";
+  const opts =
+    nextStatus === "deactivated"
+      ? { method }
+      : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: nextStatus }) };
+  try {
+    const res = await apiFetch(endpoint, opts);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.detail || "Unable to change user status.");
+      return;
+    }
+    await loadTeamData();
+    if (activeDrawerUserId === userId) {
+      await loadUserDrawerActivity(userId);
+    }
+  } catch (err) {
+    alert(`Action failed: ${err}`);
+  }
+}
+
+async function openRolesDrawer() {
+  const drawer = document.getElementById("roles-permissions-drawer");
+  if (!drawer) return;
+  showInlineAlert("drawer-role-error", "");
+
+  try {
+    const res = await apiFetch("/api/v1/roles");
+    if (!res.ok) return;
+    teamRolesData = await res.json();
+    const sel = document.getElementById("drawer-role-select");
+    if (sel) {
+      sel.innerHTML = (teamRolesData.roles || [])
+        .map((r) => `<option value="${escapeHTML(r.id)}">${escapeHTML(r.display_name)}</option>`)
+        .join("");
+      const defaultRole = (teamRolesData.roles || []).find((r) => r.name === "analyst") || (teamRolesData.roles || [])[0];
+      if (defaultRole) sel.value = defaultRole.id;
+      sel.onchange = () => renderRolesDrawerMatrix(sel.value);
+      renderRolesDrawerMatrix(sel.value);
+    }
+    drawer.classList.remove("hidden");
+    drawer.classList.add("flex");
+  } catch (err) {
+    console.warn("Failed to open roles drawer:", err);
+  }
+}
+
+function closeRolesDrawer() {
+  const drawer = document.getElementById("roles-permissions-drawer");
+  if (!drawer) return;
+  drawer.classList.add("hidden");
+  drawer.classList.remove("flex");
+}
+
+function renderRolesDrawerMatrix(roleId) {
+  const listEl = document.getElementById("drawer-permissions-list");
+  const noteEl = document.getElementById("drawer-role-readonly-note");
+  const saveBtn = document.getElementById("drawer-role-save-btn");
+  if (!listEl || !teamRolesData) return;
+
+  const role = (teamRolesData.roles || []).find((r) => r.id === roleId || r.name === roleId);
+  if (!role) return;
+
+  const canEditRoles = hasPerm("roles.manage") && role.name !== "super_admin";
+  if (saveBtn) saveBtn.classList.toggle("hidden", !canEditRoles);
+  if (noteEl) {
+    if (role.name === "super_admin") {
+      noteEl.textContent = "Super Admin permissions are immutable to guarantee platform lock-in protection.";
+      noteEl.classList.remove("hidden");
+    } else if (!hasPerm("roles.manage")) {
+      noteEl.textContent = "Read-only preview. Super Admin permission (roles.manage) is required to modify role matrices.";
+      noteEl.classList.remove("hidden");
+    } else {
+      noteEl.classList.add("hidden");
+    }
+  }
+
+  const byCategory = {};
+  (teamRolesData.permissions || []).forEach((p) => {
+    const cat = String(p.category || "platform");
+    if (!byCategory[cat]) byCategory[cat] = [];
+    byCategory[cat].push(p);
+  });
+
+  const grants = role.permissions || {};
+  listEl.innerHTML = Object.entries(byCategory)
+    .map(([category, perms]) => {
+      const items = perms
+        .map((p) => {
+          const checked = grants[p.id] ? "checked" : "";
+          const disAttr = canEditRoles ? "" : "disabled";
+          return `
+            <label class="flex items-center justify-between gap-3 py-1.5 border-b border-slate-800/70 last:border-0 cursor-pointer">
+              <div class="min-w-0">
+                <div class="text-xs font-medium text-slate-200">${escapeHTML(p.display_name)}</div>
+                <div class="text-[10px] font-mono text-slate-500">${escapeHTML(p.id)}</div>
+              </div>
+              <input type="checkbox" data-perm-id="${escapeHTML(p.id)}" ${checked} ${disAttr} class="role-perm-toggle h-4 w-4 accent-indigo-500 rounded">
+            </label>
+          `;
+        })
+        .join("");
+
+      return `
+        <div class="space-y-1.5">
+          <div class="text-[11px] font-semibold text-indigo-400 uppercase tracking-wider">${escapeHTML(category)} Permissions</div>
+          <div class="rounded-xl bg-[#0B1220] border border-slate-800 px-3.5 py-2">${items}</div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function saveRolePermissions() {
+  showInlineAlert("drawer-role-error", "");
+  const roleId = document.getElementById("drawer-role-select")?.value;
+  if (!roleId) return;
+
+  const permissions = {};
+  document.querySelectorAll("#drawer-permissions-list .role-perm-toggle").forEach((cb) => {
+    const pid = cb.getAttribute("data-perm-id");
+    if (pid) permissions[pid] = Boolean(cb.checked);
+  });
+
+  const btn = document.getElementById("drawer-role-save-btn");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch(`/api/v1/roles/${encodeURIComponent(roleId)}/permissions`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ permissions }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("drawer-role-error", data.detail || "Unable to update role permissions.", true);
+      return;
+    }
+    await fetchCurrentPrincipal();
+    applyRbacUiVisibility();
+    closeRolesDrawer();
+    await loadTeamData();
+  } catch (err) {
+    showInlineAlert("drawer-role-error", `Network error: ${err}`, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function openUserDrawer(userId) {
+  const drawer = document.getElementById("user-detail-drawer");
+  if (!drawer) return;
+  activeDrawerUserId = userId;
+  const filterEl = document.getElementById("drawer-user-event-filter");
+  if (filterEl) {
+    filterEl.value = "ALL";
+    filterEl.onchange = () => loadUserDrawerActivity(userId, filterEl.value);
+  }
+  drawer.classList.remove("hidden");
+  drawer.classList.add("flex");
+  await loadUserDrawerActivity(userId, "ALL");
+}
+
+function closeUserDrawer() {
+  const drawer = document.getElementById("user-detail-drawer");
+  if (!drawer) return;
+  activeDrawerUserId = null;
+  drawer.classList.add("hidden");
+  drawer.classList.remove("flex");
+}
+
+async function loadUserDrawerActivity(userId, eventType = "ALL") {
+  const timelineEl = document.getElementById("drawer-user-timeline");
+  const sessSummaryEl = document.getElementById("drawer-user-sessions-summary");
+  if (timelineEl) timelineEl.innerHTML = '<div class="text-xs text-slate-500">Loading security activity...</div>';
+
+  const params = new URLSearchParams();
+  if (eventType && eventType !== "ALL") params.set("event_type", eventType);
+
+  try {
+    const res = await apiFetch(`/api/v1/users/${encodeURIComponent(userId)}/activity?${params.toString()}`);
+    if (!res.ok) {
+      if (timelineEl) timelineEl.innerHTML = '<div class="text-xs text-rose-300">Unable to load user timeline.</div>';
+      return;
+    }
+    const data = await res.json();
+    const u = data.user;
+    if (u) {
+      document.getElementById("drawer-user-avatar").textContent = initialsForUser(u);
+      document.getElementById("drawer-user-name").textContent = u.full_name || u.username || u.email;
+      document.getElementById("drawer-user-email").textContent = u.email;
+      const rolePill = document.getElementById("drawer-user-role-pill");
+      if (rolePill) {
+        rolePill.textContent = u.role_display_name || u.role;
+        rolePill.className = `px-2 py-0.5 rounded-full text-[10px] font-bold border ${roleBadgeClass(u.role)}`;
+      }
+      const statusWrap = document.getElementById("drawer-user-status-pill");
+      if (statusWrap) statusWrap.outerHTML = `<span id="drawer-user-status-pill">${userStatusPill(u.status)}</span>`;
+
+      const revokeBtn = document.getElementById("drawer-revoke-user-sessions-btn");
+      if (revokeBtn) {
+        revokeBtn.classList.toggle("hidden", !hasPerm("users.manage"));
+        revokeBtn.onclick = () => revokeTargetUserSessions(u.id);
+      }
+      const toggleBtn = document.getElementById("drawer-toggle-status-btn");
+      if (toggleBtn) {
+        const canModify =
+          hasPerm("users.manage") &&
+          u.id !== currentUserPrincipal?.user_id &&
+          !u.is_system_owner &&
+          (currentUserPrincipal?.role === "super_admin" || Number(u.hierarchy_rank) < Number(currentUserPrincipal?.hierarchy_rank || 0));
+        toggleBtn.classList.toggle("hidden", !canModify);
+        if (u.status === "active") {
+          toggleBtn.textContent = "Deactivate User";
+          toggleBtn.className = "px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition";
+          toggleBtn.onclick = () => toggleUserStatus(u.id, "deactivated");
+        } else {
+          toggleBtn.textContent = "Reactivate User";
+          toggleBtn.className = "px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition";
+          toggleBtn.onclick = () => toggleUserStatus(u.id, "active");
+        }
+      }
+    }
+
+    const activeSessions = data.active_sessions || [];
+    if (sessSummaryEl) {
+      sessSummaryEl.textContent = `Active device sessions: ${activeSessions.length}`;
+    }
+
+    const events = data.events || [];
+    if (timelineEl) {
+      if (!events.length) {
+        timelineEl.innerHTML = '<div class="text-xs text-slate-500 py-4 text-center">No security events recorded yet.</div>';
+      } else {
+        timelineEl.innerHTML = events
+          .map((ev) => {
+            const stIcon = ev.status === "failed" ? "⚠" : "✓";
+            const stCls = ev.status === "failed" ? "text-amber-300 bg-amber-500/15 border-amber-500/30" : "text-emerald-300 bg-emerald-500/15 border-emerald-500/30";
+            return `
+              <div class="flex items-start gap-3 p-3 rounded-xl bg-[#0B1220] border border-slate-800">
+                <span class="w-6 h-6 rounded-full border flex items-center justify-center text-[11px] font-bold shrink-0 ${stCls}">${stIcon}</span>
+                <div class="min-w-0 space-y-0.5 text-[11px]">
+                  <div class="font-semibold text-white font-mono">${escapeHTML(ev.action)}</div>
+                  <div class="text-slate-400 font-mono">${escapeHTML(formatShortTimestamp(ev.created_at))}</div>
+                  <div class="text-slate-500 truncate">Actor: ${escapeHTML(ev.actor || "system")} ${ev.client_ip ? `· ${escapeHTML(ev.client_ip)}` : ""}</div>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+      }
+    }
+  } catch (err) {
+    if (timelineEl) timelineEl.innerHTML = `<div class="text-xs text-rose-300">Error: ${escapeHTML(String(err))}</div>`;
+  }
+}
+
+async function revokeTargetUserSessions(userId) {
+  try {
+    const res = await apiFetch(`/api/v1/users/${encodeURIComponent(userId)}/revoke-sessions`, { method: "POST" });
+    if (res.ok) {
+      await loadUserDrawerActivity(userId);
+    }
+  } catch (err) {
+    console.warn("Failed to revoke target user sessions:", err);
+  }
+}
+
+async function loadProfileTab() {
+  const me = (await fetchCurrentPrincipal()) || currentUserPrincipal;
+  if (!me) return;
+  applyRbacUiVisibility();
+
+  document.getElementById("profile-avatar-initials").textContent = initialsForUser(me);
+  document.getElementById("profile-display-name").textContent = me.full_name || me.username || me.email || "—";
+  document.getElementById("profile-display-email").textContent = me.email || "—";
+  document.getElementById("profile-user-id").textContent = me.user_id || "(API Key Service)";
+  document.getElementById("profile-role-badge").textContent = String(me.role || "viewer").replace("_", " ").toUpperCase();
+  document.getElementById("profile-mfa-badge").textContent = me.mfa_enabled ? "Enabled (TOTP)" : me.mfa_required ? "Required (Setup Pending)" : "Disabled";
+
+  const fullNameInput = document.getElementById("profile-full-name");
+  const usernameInput = document.getElementById("profile-username");
+  if (fullNameInput) fullNameInput.value = me.full_name || "";
+  if (usernameInput) usernameInput.value = me.username || "";
+
+  const sitesEl = document.getElementById("profile-sites-list");
+  if (sitesEl) {
+    if (me.all_sites_access) {
+      sitesEl.innerHTML = '<span class="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-blue-300">All Registered Websites</span>';
+    } else if ((me.allowed_site_ids || []).length > 0) {
+      sitesEl.innerHTML = me.allowed_site_ids
+        .map((sid) => `<span class="px-2 py-0.5 rounded bg-[#111a2b] border border-slate-700 text-slate-300">${escapeHTML(sid)}</span>`)
+        .join("");
+    } else {
+      sitesEl.innerHTML = '<span class="text-slate-500">No websites assigned yet.</span>';
+    }
+  }
+}
+
+async function handleProfileUpdate(event) {
+  event.preventDefault();
+  showInlineAlert("profile-form-alert", "");
+  const full_name = (document.getElementById("profile-full-name")?.value || "").trim();
+  const username = (document.getElementById("profile-username")?.value || "").trim();
+  const body = {};
+  if (full_name) body.full_name = full_name;
+  if (username) body.username = username;
+
+  try {
+    const res = await apiFetch("/api/v1/auth/profile", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("profile-form-alert", data.detail || "Unable to update profile.", true);
+      return;
+    }
+    showInlineAlert("profile-form-alert", "Profile saved successfully.", false);
+    await loadProfileTab();
+  } catch (err) {
+    showInlineAlert("profile-form-alert", `Network error: ${err}`, true);
+  }
+}
+
+async function loadSecurityTab() {
+  const me = (await fetchCurrentPrincipal()) || currentUserPrincipal;
+  if (me) {
+    applyRbacUiVisibility();
+    const badge = document.getElementById("mfa-status-badge");
+    const disabledView = document.getElementById("mfa-disabled-view");
+    const enabledView = document.getElementById("mfa-enabled-view");
+    const disableForm = document.getElementById("mfa-disable-form");
+    if (badge) {
+      if (me.mfa_enabled) {
+        badge.textContent = "MFA Enabled";
+        badge.className = "px-2.5 py-1 rounded-full text-[11px] font-bold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
+      } else if (me.mfa_required) {
+        badge.textContent = "Mandatory Setup Pending";
+        badge.className = "px-2.5 py-1 rounded-full text-[11px] font-bold border bg-amber-500/15 text-amber-300 border-amber-500/30";
+      } else {
+        badge.textContent = "MFA Disabled";
+        badge.className = "px-2.5 py-1 rounded-full text-[11px] font-bold border bg-slate-700/40 text-slate-300 border-slate-600/50";
+      }
+    }
+    if (disabledView) disabledView.classList.toggle("hidden", Boolean(me.mfa_enabled));
+    if (enabledView) enabledView.classList.toggle("hidden", !me.mfa_enabled);
+    if (disableForm) disableForm.classList.toggle("hidden", Boolean(me.mfa_required || me.role === "super_admin"));
+  }
+  await loadMySessions();
+}
+
+async function handlePasswordChange(event) {
+  event.preventDefault();
+  showInlineAlert("password-form-alert", "");
+  const current_password = document.getElementById("pw-current")?.value || "";
+  const new_password = document.getElementById("pw-new")?.value || "";
+  const confirm = document.getElementById("pw-confirm")?.value || "";
+  const revoke_other_sessions = Boolean(document.getElementById("pw-revoke-others")?.checked);
+
+  if (new_password !== confirm) {
+    showInlineAlert("password-form-alert", "New passwords do not match.", true);
+    return;
+  }
+  try {
+    const res = await apiFetch("/api/v1/auth/change-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ current_password, new_password, revoke_other_sessions }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("password-form-alert", data.detail || "Unable to change password.", true);
+      return;
+    }
+    document.getElementById("change-password-form")?.reset();
+    showInlineAlert("password-form-alert", "Password updated with Argon2id hashing.", false);
+    await loadMySessions();
+  } catch (err) {
+    showInlineAlert("password-form-alert", `Network error: ${err}`, true);
+  }
+}
+
+async function startMfaSetup() {
+  showInlineAlert("mfa-alert", "");
+  try {
+    const res = await apiFetch("/api/v1/auth/mfa/setup", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("mfa-alert", data.detail || "Unable to initialize MFA setup.", true);
+      return;
+    }
+    document.getElementById("mfa-secret-text").textContent = data.secret || "";
+    document.getElementById("mfa-otpauth-uri").textContent = data.otpauth_uri || "";
+    document.getElementById("mfa-setup-panel")?.classList.remove("hidden");
+  } catch (err) {
+    showInlineAlert("mfa-alert", `Network error: ${err}`, true);
+  }
+}
+
+async function handleMfaConfirm(event) {
+  event.preventDefault();
+  showInlineAlert("mfa-alert", "");
+  const code = (document.getElementById("mfa-confirm-code")?.value || "").trim();
+  if (!code) return;
+
+  try {
+    const res = await apiFetch("/api/v1/auth/mfa/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("mfa-alert", data.detail || "Verification failed.", true);
+      return;
+    }
+    document.getElementById("mfa-setup-panel")?.classList.add("hidden");
+    const codesBox = document.getElementById("mfa-recovery-codes-box");
+    const codesGrid = document.getElementById("mfa-recovery-codes-grid");
+    if (codesBox && codesGrid && Array.isArray(data.recovery_codes)) {
+      codesGrid.textContent = data.recovery_codes.join("\n");
+      codesBox.classList.remove("hidden");
+    }
+    showInlineAlert("mfa-alert", "Two-factor authentication is now enabled. Store your recovery codes safely.", false);
+    await loadSecurityTab();
+  } catch (err) {
+    showInlineAlert("mfa-alert", `Network error: ${err}`, true);
+  }
+}
+
+async function handleMfaRegenerate(event) {
+  event.preventDefault();
+  showInlineAlert("mfa-alert", "");
+  const current_password = document.getElementById("mfa-regen-password")?.value || "";
+  const code = (document.getElementById("mfa-regen-code")?.value || "").trim();
+  try {
+    const res = await apiFetch("/api/v1/auth/mfa/recovery-codes/regenerate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ current_password, code: code || undefined }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("mfa-alert", data.detail || "Failed to regenerate recovery codes.", true);
+      return;
+    }
+    const codesBox = document.getElementById("mfa-recovery-codes-box");
+    const codesGrid = document.getElementById("mfa-recovery-codes-grid");
+    if (codesBox && codesGrid && Array.isArray(data.recovery_codes)) {
+      codesGrid.textContent = data.recovery_codes.join("\n");
+      codesBox.classList.remove("hidden");
+    }
+    document.getElementById("mfa-regen-form")?.reset();
+    showInlineAlert("mfa-alert", "New recovery codes generated. Earlier recovery codes have been invalidated.", false);
+  } catch (err) {
+    showInlineAlert("mfa-alert", `Network error: ${err}`, true);
+  }
+}
+
+async function handleMfaDisable(event) {
+  event.preventDefault();
+  showInlineAlert("mfa-alert", "");
+  const current_password = document.getElementById("mfa-disable-password")?.value || "";
+  const code = (document.getElementById("mfa-disable-code")?.value || "").trim();
+  try {
+    const res = await apiFetch("/api/v1/auth/mfa/disable", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ current_password, code: code || undefined }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("mfa-alert", data.detail || "Unable to disable MFA.", true);
+      return;
+    }
+    document.getElementById("mfa-disable-form")?.reset();
+    document.getElementById("mfa-recovery-codes-box")?.classList.add("hidden");
+    showInlineAlert("mfa-alert", "Two-factor authentication has been disabled.", false);
+    await loadSecurityTab();
+  } catch (err) {
+    showInlineAlert("mfa-alert", `Network error: ${err}`, true);
+  }
+}
+
+async function loadMySessions() {
+  const tbody = document.getElementById("my-sessions-tbody");
+  if (!tbody) return;
+  try {
+    const res = await apiFetch("/api/v1/auth/sessions");
+    if (!res.ok) {
+      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">Sessions unavailable for API key principals.</td></tr>';
+      return;
+    }
+    const rows = await res.json();
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">No active browser sessions.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows
+      .map((s) => {
+        const curBadge = s.is_current
+          ? '<span class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-300 border border-blue-500/30">Current Device</span>'
+          : "";
+        const mfaPill = s.mfa_verified
+          ? '<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-mono">MFA Verified</span>'
+          : '<span class="px-2 py-0.5 rounded bg-slate-700/40 text-slate-300 border border-slate-600/50 text-[10px] font-mono">Password</span>';
+        return `
+          <tr class="hover:bg-white/[0.03] transition">
+            <td class="py-2.5 px-3 font-medium text-white">${escapeHTML(s.device_label || "Browser")}${curBadge}</td>
+            <td class="py-2.5 px-3 font-mono text-[11px] text-slate-300">${escapeHTML(s.ip_address || "—")}</td>
+            <td class="py-2.5 px-3">${mfaPill}</td>
+            <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(formatShortTimestamp(s.last_seen_at))}</td>
+            <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(formatShortTimestamp(s.expires_at))}</td>
+            <td class="py-2.5 px-3 text-right">
+              <button type="button" onclick="revokeMySessionById('${escapeHTML(s.session_id)}')" class="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] text-rose-300 font-semibold transition">
+                ${s.is_current ? "Sign Out" : "Revoke"}
+              </button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-rose-300">Error loading sessions: ${escapeHTML(String(err))}</td></tr>`;
+  }
+}
+
+async function revokeMySessionById(sessionId) {
+  try {
+    const res = await apiFetch(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data.revoked_current) {
+        window.location.assign("/login");
+        return;
+      }
+      await loadMySessions();
+    }
+  } catch (err) {
+    console.warn("Failed to revoke session:", err);
+  }
+}
+
+async function revokeOtherSessions() {
+  try {
+    const res = await apiFetch("/api/v1/auth/sessions/revoke-others", { method: "POST" });
+    if (res.ok) {
+      await loadMySessions();
+    }
+  } catch (err) {
+    console.warn("Failed to revoke other sessions:", err);
+  }
+}
+
+function bindAccountAndTeamListeners() {
+  document.getElementById("team-search-input")?.addEventListener("input", renderTeamUsersTable);
+  document.getElementById("team-role-filter")?.addEventListener("change", renderTeamUsersTable);
+  document.getElementById("team-status-filter")?.addEventListener("change", renderTeamUsersTable);
+
+  document.getElementById("invite-member-form")?.addEventListener("submit", handleInviteSubmit);
+  document.getElementById("edit-member-form")?.addEventListener("submit", handleEditMemberSubmit);
+  document.getElementById("profile-update-form")?.addEventListener("submit", handleProfileUpdate);
+  document.getElementById("change-password-form")?.addEventListener("submit", handlePasswordChange);
+  document.getElementById("mfa-confirm-form")?.addEventListener("submit", handleMfaConfirm);
+  document.getElementById("mfa-regen-form")?.addEventListener("submit", handleMfaRegenerate);
+  document.getElementById("mfa-disable-form")?.addEventListener("submit", handleMfaDisable);
 }
 
 // Global Window Exports for Inline HTML Handlers
@@ -2461,6 +3628,25 @@ window.retryWebhookDelivery = retryWebhookDelivery;
 window.testSiteWebhook = testSiteWebhook;
 window.rotateSiteApiKey = rotateSiteApiKey;
 window.logoutAdmin = logoutAdmin;
+window.loadTeamData = loadTeamData;
+window.openInviteModal = openInviteModal;
+window.closeInviteModal = closeInviteModal;
+window.openEditMemberModal = openEditMemberModal;
+window.closeEditMemberModal = closeEditMemberModal;
+window.toggleUserStatus = toggleUserStatus;
+window.revokeInvitationById = revokeInvitationById;
+window.openRolesDrawer = openRolesDrawer;
+window.closeRolesDrawer = closeRolesDrawer;
+window.saveRolePermissions = saveRolePermissions;
+window.openUserDrawer = openUserDrawer;
+window.closeUserDrawer = closeUserDrawer;
+window.revokeTargetUserSessions = revokeTargetUserSessions;
+window.loadProfileTab = loadProfileTab;
+window.loadSecurityTab = loadSecurityTab;
+window.startMfaSetup = startMfaSetup;
+window.loadMySessions = loadMySessions;
+window.revokeMySessionById = revokeMySessionById;
+window.revokeOtherSessions = revokeOtherSessions;
 
 
 

@@ -17,7 +17,11 @@ from packages.database.db import get_db
 from packages.database.models import SessionRecord, SessionFeedback
 from packages.database.schemas import OverviewStatsResponse, SessionSummary
 from packages.database.repository import build_session_summary, apply_source_filter
-from apps.api.auth import AdminPrincipal, require_admin
+from apps.api.auth import (
+    AdminPrincipal,
+    filter_site_scope,
+    require_any_permission,
+)
 from apps.api.config import settings
 from apps.api.security import resolve_bool_setting
 
@@ -31,10 +35,10 @@ def get_overview_stats(
     source: Optional[str] = Query(None),
     include_low_signal: bool = Query(False, description="Whether to include low-signal/near-empty sessions in overview stats"),
     include_synthetic: Optional[bool] = Query(None, description="Explicitly include synthetic sessions when DEMO_MODE=false"),
-    _admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_any_permission("sites.read", "sessions.read")),
     db: Session = Depends(get_db),
 ):
-    """Computes aggregated dashboard metrics, excluding low-signal and (when DEMO_MODE=false) synthetic sessions by default."""
+    """Computes aggregated dashboard metrics scoped to authorized websites."""
     demo_mode = resolve_bool_setting("DEMO_MODE", settings.DEMO_MODE)
     demo_seed_enabled = resolve_bool_setting("ENABLE_DEMO_SEED", settings.ENABLE_DEMO_SEED)
     exclude_synth = (not demo_mode) and (include_synthetic is not True)
@@ -45,19 +49,16 @@ def get_overview_stats(
             SessionRecord.data_source.like("synthetic%"),
         )
     )
-    if site_id and site_id != "ALL":
-        synth_query = synth_query.filter(SessionRecord.site_id == site_id)
+    synth_query = filter_site_scope(synth_query, SessionRecord.site_id, admin, site_id)
     synthetic_session_count = synth_query.count()
 
     low_signal_query = db.query(SessionRecord).filter(SessionRecord.data_quality == "low_signal")
-    if site_id and site_id != "ALL":
-        low_signal_query = low_signal_query.filter(SessionRecord.site_id == site_id)
+    low_signal_query = filter_site_scope(low_signal_query, SessionRecord.site_id, admin, site_id)
     low_signal_query = apply_source_filter(low_signal_query, source, exclude_synthetic_when_unfiltered=exclude_synth)
     low_signal_count = low_signal_query.count()
 
     base_query = db.query(SessionRecord)
-    if site_id and site_id != "ALL":
-        base_query = base_query.filter(SessionRecord.site_id == site_id)
+    base_query = filter_site_scope(base_query, SessionRecord.site_id, admin, site_id)
     base_query = apply_source_filter(base_query, source, exclude_synthetic_when_unfiltered=exclude_synth)
     if not include_low_signal:
         base_query = base_query.filter(SessionRecord.data_quality != "low_signal")
@@ -175,16 +176,20 @@ def get_overview_stats(
 
 @router.get("/feedback")
 def get_feedback_stats(
-    _admin: AdminPrincipal = Depends(require_admin),
+    site_id: Optional[str] = Query(None),
+    admin: AdminPrincipal = Depends(require_any_permission("sites.read", "sessions.read")),
     db: Session = Depends(get_db),
 ):
     """
     Computes live real-world accuracy and 3x3 confusion matrix from verified
-    user/analyst feedback (latest trusted feedback per unique session_id),
-    quarantining UNVERIFIED and DISPUTED records from accuracy calculation.
+    user/analyst feedback scoped to authorized websites, quarantining UNVERIFIED and DISPUTED records.
     """
     classes = ["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"]
-    rows = db.query(SessionFeedback).order_by(SessionFeedback.id.desc()).all()
+    fb_query = db.query(SessionFeedback).join(
+        SessionRecord, SessionFeedback.session_id == SessionRecord.session_id
+    )
+    fb_query = filter_site_scope(fb_query, SessionRecord.site_id, admin, site_id)
+    rows = fb_query.order_by(SessionFeedback.id.desc()).all()
     latest_by_session = {}
     for fb in rows:
         if fb.session_id not in latest_by_session:
@@ -229,11 +234,9 @@ def get_feedback_stats(
         if pred in cm and true_lbl in cm[pred]:
             cm[pred][true_lbl] += 1
 
-    trust_rows = (
-        db.query(SessionRecord.label_trust, func.count(SessionRecord.session_id))
-        .group_by(SessionRecord.label_trust)
-        .all()
-    )
+    trust_query = db.query(SessionRecord.label_trust, func.count(SessionRecord.session_id))
+    trust_query = filter_site_scope(trust_query, SessionRecord.site_id, admin, site_id)
+    trust_rows = trust_query.group_by(SessionRecord.label_trust).all()
     trust_breakdown = {status: 0 for status in sorted(VALID_LABEL_TRUST_STATUSES)}
     for status, cnt in trust_rows:
         key = status if status in trust_breakdown else LABEL_TRUST_UNVERIFIED

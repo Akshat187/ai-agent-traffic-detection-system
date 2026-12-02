@@ -463,12 +463,21 @@ def requeue_webhook_delivery(db: Session, delivery_id: int) -> Optional[WebhookD
     return row
 
 
-def summarize_webhook_counts(db: Session, *, site_id: Optional[str] = None) -> Dict[str, int]:
+def summarize_webhook_counts(
+    db: Session,
+    *,
+    site_id: Optional[str] = None,
+    allowed_site_ids: Optional[frozenset[str]] = None,
+) -> Dict[str, int]:
     """Returns counts grouped by status for dashboard & /readyz monitoring."""
     counts = {"pending": 0, "retrying": 0, "delivering": 0, "delivered": 0, "failed": 0}
     q = db.query(WebhookDelivery.status, func.count(WebhookDelivery.id))
     if site_id and site_id != "ALL":
         q = q.filter(WebhookDelivery.site_id == site_id)
+    elif allowed_site_ids is not None:
+        if not allowed_site_ids:
+            return counts
+        q = q.filter(WebhookDelivery.site_id.in_(tuple(allowed_site_ids)))
     for st, cnt in q.group_by(WebhookDelivery.status).all():
         if st in counts:
             counts[st] = int(cnt or 0)

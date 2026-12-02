@@ -20,28 +20,29 @@
         S
       </div>
       <h1 class="text-2xl font-bold tracking-tight text-white">SentinelTrace SOC</h1>
-      <p class="text-xs text-slate-400">Administrator sign-in required for analytics, policies, and model controls.</p>
+      <p class="text-xs text-slate-400">Multi-user RBAC workspace sign-in for detection, forensics, and platform controls.</p>
     </div>
 
     <div class="bg-[#111a2b] border border-slate-800 rounded-2xl shadow-2xl p-6 sm:p-7 space-y-5">
       {% if not password_configured %}
       <div class="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs leading-relaxed">
-        <strong>Server not configured for form login:</strong> Set <code class="font-mono">ADMIN_PASSWORD</code> or <code class="font-mono">ADMIN_PASSWORD_HASH</code> in environment variables to enable dashboard sign-in.
+        <strong>Server not configured for form login:</strong> Set <code class="font-mono">ADMIN_PASSWORD</code> or <code class="font-mono">ADMIN_PASSWORD_HASH</code> in environment variables, or activate an invited user account.
       </div>
       {% endif %}
 
       <div id="login-error" class="hidden p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-medium" role="alert"></div>
+      <div id="login-info" class="hidden p-3 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-200 text-xs font-medium" role="status"></div>
 
-      <form id="admin-login-form" class="space-y-4">
+      <form id="admin-login-form" class="space-y-4{% if mfa_pending %} hidden{% endif %}">
         <div>
-          <label for="login-username" class="block text-xs font-medium text-slate-300 mb-1.5">Username</label>
+          <label for="login-username" class="block text-xs font-medium text-slate-300 mb-1.5">Email or Username</label>
           <input
             id="login-username"
             name="username"
             type="text"
             autocomplete="username"
             required
-            placeholder="admin"
+            placeholder="analyst@company.com or admin"
             class="w-full bg-[#0B1220] border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
           >
         </div>
@@ -49,7 +50,10 @@
         <div>
           <div class="flex items-center justify-between mb-1.5">
             <label for="login-password" class="block text-xs font-medium text-slate-300">Password</label>
-            <button type="button" id="toggle-pw-btn" class="text-[11px] font-medium text-slate-400 hover:text-slate-200 transition">Show</button>
+            <div class="flex items-center gap-3">
+              <a href="/forgot-password" class="text-[11px] font-medium text-blue-400 hover:text-blue-300 transition">Forgot password?</a>
+              <button type="button" id="toggle-pw-btn" class="text-[11px] font-medium text-slate-400 hover:text-slate-200 transition">Show</button>
+            </div>
           </div>
           <input
             id="login-password"
@@ -70,6 +74,48 @@
           Sign In
         </button>
       </form>
+
+      <form id="mfa-verify-form" class="space-y-4{% if not mfa_pending %} hidden{% endif %}">
+        <div class="space-y-1">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[11px] font-semibold">
+            Two-Factor Verification Required
+          </div>
+          <p class="text-xs text-slate-400 leading-relaxed pt-1">
+            Enter the 6-digit verification code from your authenticator app or a one-time recovery code.
+          </p>
+        </div>
+
+        <div>
+          <label for="mfa-code" class="block text-xs font-medium text-slate-300 mb-1.5">Authenticator / Recovery Code</label>
+          <input
+            id="mfa-code"
+            name="code"
+            type="text"
+            inputmode="text"
+            autocomplete="one-time-code"
+            required
+            placeholder="123456 or ABCD-EFGH"
+            class="w-full bg-[#0B1220] border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm font-mono tracking-wider text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
+          >
+        </div>
+
+        <div class="flex items-center gap-2.5">
+          <button
+            type="button"
+            id="mfa-back-btn"
+            class="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+          >
+            ← Back
+          </button>
+          <button
+            id="mfa-verify-btn"
+            type="submit"
+            class="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-blue-900/30 transition"
+          >
+            Verify &amp; Continue
+          </button>
+        </div>
+      </form>
     </div>
 
     <div class="flex items-center justify-between text-[11px] text-slate-500 px-1">
@@ -80,11 +126,57 @@
 
   <script>
     const nextPath = {{ next_path | tojson }};
+    const initialMfaPending = {{ mfa_pending | default(false) | tojson }};
     const form = document.getElementById("admin-login-form");
+    const mfaForm = document.getElementById("mfa-verify-form");
     const errEl = document.getElementById("login-error");
+    const infoEl = document.getElementById("login-info");
     const submitBtn = document.getElementById("login-submit-btn");
+    const mfaBtn = document.getElementById("mfa-verify-btn");
+    const mfaBackBtn = document.getElementById("mfa-back-btn");
+    const mfaCodeInput = document.getElementById("mfa-code");
     const pwInput = document.getElementById("login-password");
     const togglePwBtn = document.getElementById("toggle-pw-btn");
+
+    function showError(msg) {
+      if (infoEl) infoEl.classList.add("hidden");
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      }
+    }
+
+    function clearAlerts() {
+      if (errEl) {
+        errEl.textContent = "";
+        errEl.classList.add("hidden");
+      }
+      if (infoEl) {
+        infoEl.textContent = "";
+        infoEl.classList.add("hidden");
+      }
+    }
+
+    function redirectAfterAuth() {
+      const target = (typeof nextPath === "string" && nextPath.startsWith("/") && !nextPath.startsWith("//"))
+        ? nextPath
+        : "/dashboard";
+      window.location.assign(target);
+    }
+
+    function showMfaStep(infoMsg) {
+      if (form) form.classList.add("hidden");
+      if (mfaForm) mfaForm.classList.remove("hidden");
+      if (infoMsg && infoEl) {
+        infoEl.textContent = infoMsg;
+        infoEl.classList.remove("hidden");
+      }
+      if (mfaCodeInput) mfaCodeInput.focus();
+    }
+
+    if (initialMfaPending || new URLSearchParams(window.location.search).get("mfa") === "1") {
+      showMfaStep();
+    }
 
     if (togglePwBtn && pwInput) {
       togglePwBtn.addEventListener("click", () => {
@@ -97,10 +189,7 @@
     if (form) {
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
-        if (errEl) {
-          errEl.textContent = "";
-          errEl.classList.add("hidden");
-        }
+        clearAlerts();
         const username = (document.getElementById("login-username")?.value || "").trim();
         const password = pwInput?.value || "";
         if (!username || !password) return;
@@ -117,27 +206,68 @@
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            if (errEl) {
-              errEl.textContent = data.detail || "Authentication failed.";
-              errEl.classList.remove("hidden");
-            }
+            showError(data.detail || "Authentication failed.");
             return;
           }
-          const target = (typeof nextPath === "string" && nextPath.startsWith("/") && !nextPath.startsWith("//"))
-            ? nextPath
-            : "/dashboard";
-          window.location.assign(target);
-        } catch (err) {
-          if (errEl) {
-            errEl.textContent = "Network error while signing in.";
-            errEl.classList.remove("hidden");
+          if (data.mfa_required) {
+            showMfaStep(`Signing in as ${data.email || data.username || username}. Complete two-factor verification.`);
+            return;
           }
+          redirectAfterAuth();
+        } catch (err) {
+          showError("Network error while signing in.");
         } finally {
           if (submitBtn) {
             submitBtn.disabled = false;
             submitBtn.textContent = "Sign In";
           }
         }
+      });
+    }
+
+    if (mfaForm) {
+      mfaForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearAlerts();
+        const code = (mfaCodeInput?.value || "").trim();
+        if (!code) return;
+
+        if (mfaBtn) {
+          mfaBtn.disabled = true;
+          mfaBtn.textContent = "Verifying...";
+        }
+        try {
+          const res = await fetch("/api/v1/auth/mfa/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showError(data.detail || "Invalid verification code.");
+            return;
+          }
+          redirectAfterAuth();
+        } catch (err) {
+          showError("Network error while verifying MFA code.");
+        } finally {
+          if (mfaBtn) {
+            mfaBtn.disabled = false;
+            mfaBtn.textContent = "Verify & Continue";
+          }
+        }
+      });
+    }
+
+    if (mfaBackBtn) {
+      mfaBackBtn.addEventListener("click", async () => {
+        clearAlerts();
+        try {
+          await fetch("/api/v1/auth/logout", { method: "POST" });
+        } catch (_err) {}
+        if (mfaCodeInput) mfaCodeInput.value = "";
+        if (mfaForm) mfaForm.classList.add("hidden");
+        if (form) form.classList.remove("hidden");
       });
     }
   </script>

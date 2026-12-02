@@ -17,7 +17,7 @@ from packages.database.db import get_db
 from packages.database.repository import create_session
 from packages.generators.seed_data import generate_synthetic_session
 from packages.core.features import extract_all_features
-from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_admin
+from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_permission
 from apps.api.dependencies import get_detection_engine, DecisionEngine
 from apps.api.config import settings
 from apps.api.security import resolve_bool_setting
@@ -110,7 +110,7 @@ def seed_demo_data(
     request: Request,
     count_per_class: int = 30,
     seed: int = 42,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("seed.demo")),
     db: Session = Depends(get_db),
     engine: DecisionEngine = Depends(get_detection_engine),
 ) -> Dict[str, Any]:

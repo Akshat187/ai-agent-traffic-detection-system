@@ -40,9 +40,11 @@ class SiteRecord(Base):
     risk_threshold = Column(Integer, default=80)
     enforcement_mode = Column(String(16), default="monitor")  # monitor | challenge | block
     is_active = Column(Boolean, default=True)
+    created_by_user_id = Column(String(64), nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     sessions = relationship("SessionRecord", back_populates="site", cascade="all, delete-orphan")
+    user_access = relationship("UserSiteAccess", back_populates="site", cascade="all, delete-orphan")
 
 
 class AdminAuditLog(Base):
@@ -55,12 +57,16 @@ class AdminAuditLog(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     actor = Column(String(128), nullable=False, index=True)
+    actor_user_id = Column(String(64), nullable=True, index=True)
     auth_method = Column(String(32), nullable=False)  # cookie | api_key | login_form | system
     action = Column(String(64), nullable=False, index=True)
     target_type = Column(String(64), nullable=True)
     target_id = Column(String(128), nullable=True)
+    target_user_id = Column(String(64), nullable=True, index=True)
+    status = Column(String(16), nullable=False, default="success")
     details = Column(JSON, default=dict)
     client_ip = Column(String(64), nullable=True)
+    user_agent = Column(String(256), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
@@ -633,4 +639,184 @@ class WorkerHeartbeatRecord(Base):
     ws_connections = Column(Integer, nullable=False, default=0)
     started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_heartbeat_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+# ─── Multi-User Authentication & RBAC Models ─────────────────────────────────
+
+
+class RoleRecord(Base):
+    """RBAC role definition with hierarchy rank to prevent privilege escalation."""
+
+    __tablename__ = "roles"
+
+    id = Column(String(32), primary_key=True)
+    name = Column(String(32), unique=True, nullable=False, index=True)
+    display_name = Column(String(64), nullable=False)
+    description = Column(Text, nullable=False, default="")
+    hierarchy_rank = Column(Integer, nullable=False, default=25)
+    is_system = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    users = relationship("UserRecord", back_populates="role")
+    role_permissions = relationship(
+        "RolePermissionRecord",
+        back_populates="role",
+        cascade="all, delete-orphan",
+    )
+
+
+class PermissionRecord(Base):
+    """Fine-grained RBAC capability grouped by domain category."""
+
+    __tablename__ = "permissions"
+
+    id = Column(String(64), primary_key=True)
+    category = Column(String(32), nullable=False, index=True)
+    display_name = Column(String(96), nullable=False)
+    description = Column(Text, nullable=False, default="")
+
+
+class RolePermissionRecord(Base):
+    """Join table controlling granted permissions per role."""
+
+    __tablename__ = "role_permissions"
+
+    role_id = Column(String(32), ForeignKey("roles.id", ondelete="CASCADE"), nullable=False)
+    permission_id = Column(String(64), ForeignKey("permissions.id", ondelete="CASCADE"), nullable=False)
+    granted = Column(Boolean, nullable=False, default=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("role_id", "permission_id", name="pk_role_permissions"),
+    )
+
+    role = relationship("RoleRecord", back_populates="role_permissions")
+    permission = relationship("PermissionRecord")
+
+
+class UserRecord(Base):
+    """Individual SentinelTrace platform user account with Argon2id auth and optional/mandatory MFA."""
+
+    __tablename__ = "users"
+
+    id = Column(String(64), primary_key=True, index=True)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    username = Column(String(128), unique=True, nullable=True, index=True)
+    full_name = Column(String(128), nullable=False, default="")
+    password_hash = Column(Text, nullable=False)
+    role_id = Column(String(32), ForeignKey("roles.id"), nullable=False, index=True)
+    status = Column(String(24), nullable=False, default="active", index=True)  # pending | active | inactive | deactivated | suspended
+    all_sites_access = Column(Boolean, nullable=False, default=False)
+    can_invite_users = Column(Boolean, nullable=False, default=False)
+    is_system_owner = Column(Boolean, nullable=False, default=False)
+    is_env_bootstrapped = Column(Boolean, nullable=False, default=False)
+    mfa_enabled = Column(Boolean, nullable=False, default=False)
+    mfa_required = Column(Boolean, nullable=False, default=False)
+    mfa_secret_encrypted = Column(Text, nullable=True)
+    mfa_recovery_codes_hash = Column(JSON, nullable=True)
+    mfa_last_used_step = Column(Integer, nullable=True)
+    token_version = Column(Integer, nullable=False, default=1)
+    last_login_at = Column(DateTime, nullable=True)
+    last_login_ip = Column(String(64), nullable=True)
+    password_changed_at = Column(DateTime, nullable=True)
+    invited_by_user_id = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    role = relationship("RoleRecord", back_populates="users")
+    site_access = relationship(
+        "UserSiteAccess",
+        back_populates="user",
+        foreign_keys="UserSiteAccess.user_id",
+        cascade="all, delete-orphan",
+    )
+    sessions = relationship(
+        "UserSession",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
+
+class UserSiteAccess(Base):
+    """Per-user website authorization mapping."""
+
+    __tablename__ = "user_site_access"
+
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    site_id = Column(String(64), ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
+    granted_by_user_id = Column(String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("user_id", "site_id", name="pk_user_site_access"),
+    )
+
+    user = relationship("UserRecord", back_populates="site_access", foreign_keys=[user_id])
+    site = relationship("SiteRecord", back_populates="user_access")
+
+
+class UserInvitation(Base):
+    """Single-use hashed invitation token for email-based user onboarding."""
+
+    __tablename__ = "user_invitations"
+
+    id = Column(String(64), primary_key=True)
+    email = Column(String(255), nullable=False, index=True)
+    full_name = Column(String(128), nullable=False, default="")
+    role_id = Column(String(32), ForeignKey("roles.id"), nullable=False)
+    site_ids = Column(JSON, nullable=False, default=list)
+    all_sites_access = Column(Boolean, nullable=False, default=False)
+    can_invite_users = Column(Boolean, nullable=False, default=False)
+    token_hash = Column(String(128), unique=True, nullable=False, index=True)
+    invited_by_user_id = Column(String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    status = Column(String(24), nullable=False, default="pending", index=True)  # pending | accepted | revoked | expired
+    expires_at = Column(DateTime, nullable=False, index=True)
+    accepted_at = Column(DateTime, nullable=True)
+    accepted_user_id = Column(String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    role = relationship("RoleRecord")
+
+
+class PasswordResetToken(Base):
+    """Single-use hashed password reset token with strict TTL."""
+
+    __tablename__ = "password_reset_tokens"
+
+    id = Column(String(64), primary_key=True)
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(128), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    used_at = Column(DateTime, nullable=True)
+    requested_ip = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    user = relationship("UserRecord")
+
+
+class UserSession(Base):
+    """Server-side multi-device session record backing signed HttpOnly cookies and instant revocation."""
+
+    __tablename__ = "user_sessions"
+
+    session_id = Column(String(64), primary_key=True)
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_nonce = Column(String(64), nullable=False, index=True)
+    token_version = Column(Integer, nullable=False, default=1)
+    mfa_verified = Column(Boolean, nullable=False, default=False)
+    is_mfa_pending = Column(Boolean, nullable=False, default=False)
+    device_label = Column(String(128), nullable=False, default="Unknown Device")
+    user_agent = Column(String(512), nullable=True)
+    ip_address = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    revoked_at = Column(DateTime, nullable=True, index=True)
+    revoked_reason = Column(String(64), nullable=True)
+
+    __table_args__ = (
+        Index("ix_user_sessions_user_active", "user_id", "revoked_at", "expires_at"),
+    )
+
+    user = relationship("UserRecord", back_populates="sessions")
 

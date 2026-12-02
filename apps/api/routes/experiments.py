@@ -25,7 +25,7 @@ from packages.core.ground_truth import EXPERIMENT_ELIGIBLE_TRUST
 from packages.database.db import get_db
 from packages.database.models import SessionRecord, FeatureRecord
 from packages.detection.ml_classifier import BehavioralClassifier, CLASS_LABELS
-from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_admin
+from apps.api.auth import AdminPrincipal, extract_client_ip, filter_site_scope, record_audit_log, require_permission
 from apps.api.config import settings
 
 router = APIRouter(prefix="/api/v1/experiments", tags=["Experiments"])
@@ -244,19 +244,23 @@ def _run_single_experiment(
     }
 
 
-def _run_experiments_impl(random_seed: int, db: Session) -> Dict[str, Any]:
+def _run_experiments_impl(
+    random_seed: int,
+    db: Session,
+    *,
+    principal: Optional[AdminPrincipal] = None,
+) -> Dict[str, Any]:
     """Internal implementation running six visitor-grouped ablation experiments."""
     min_per_class = settings.MIN_EXPERIMENT_SAMPLES_PER_CLASS
 
     # ── Load labeled sessions and features (excluding UNVERIFIED and DISPUTED) ─
-    sessions = (
-        db.query(SessionRecord)
-        .filter(
-            SessionRecord.ground_truth_label.isnot(None),
-            SessionRecord.label_trust.in_(tuple(EXPERIMENT_ELIGIBLE_TRUST)),
-        )
-        .all()
+    sess_query = db.query(SessionRecord).filter(
+        SessionRecord.ground_truth_label.isnot(None),
+        SessionRecord.label_trust.in_(tuple(EXPERIMENT_ELIGIBLE_TRUST)),
     )
+    if principal is not None:
+        sess_query = filter_site_scope(sess_query, SessionRecord.site_id, principal)
+    sessions = sess_query.all()
 
     # Count per class
     class_counts: Dict[str, int] = {}
@@ -340,6 +344,7 @@ def _run_experiments_impl(random_seed: int, db: Session) -> Dict[str, Any]:
 
     # ── Persist to ExperimentRecord DB table ──────────────────────────────────
     from packages.database.models import ExperimentRecord
+    scope_tag = "global" if (principal is None or principal.all_sites_access) else sorted(principal.allowed_site_ids)
     for exp in experiment_results:
         exp_id = f"{exp['id']}_{sid_hash}_{int(time.time())}"
         rec = ExperimentRecord(
@@ -348,7 +353,7 @@ def _run_experiments_impl(random_seed: int, db: Session) -> Dict[str, Any]:
             description=exp.get("description", ""),
             dataset_version=sid_hash,
             random_seed=random_seed,
-            training_config={"feature_set": exp["feature_set"]},
+            training_config={"feature_set": exp["feature_set"], "site_scope": scope_tag},
             feature_set=exp["feature_set"],
             model_name="ExtraTreesClassifier",
             model_version=settings.MODEL_VERSION,
@@ -391,14 +396,15 @@ def _run_experiments_impl(random_seed: int, db: Session) -> Dict[str, Any]:
 def run_experiments(
     request: Request,
     random_seed: int = 42,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("experiments.run")),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Admin-protected endpoint running six ablation experiments on the labeled session dataset."""
-    result = _run_experiments_impl(random_seed=random_seed, db=db)
+    """Runs six ablation experiments on labeled sessions accessible to the caller."""
+    result = _run_experiments_impl(random_seed=random_seed, db=db, principal=admin)
     record_audit_log(
         db,
         actor=admin.username,
+        actor_user_id=admin.user_id,
         auth_method=admin.auth_method,
         action="experiments.run",
         target_type="experiments",
@@ -408,6 +414,7 @@ def run_experiments(
             "best_experiment": result.get("best_experiment"),
         },
         client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
         commit=True,
     )
     return result
@@ -415,12 +422,20 @@ def run_experiments(
 
 @router.get("/latest")
 def get_latest_experiments(
-    _admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("experiments.read")),
     db: Session = Depends(get_db),
 ):
-    """Returns latest experiment results or runs benchmark if none stored."""
+    """Returns latest experiment results scoped to caller permissions."""
     from packages.database.models import ExperimentRecord
-    records = db.query(ExperimentRecord).order_by(ExperimentRecord.created_at.desc()).limit(6).all()
+    all_records = db.query(ExperimentRecord).order_by(ExperimentRecord.created_at.desc()).limit(60).all()
+    if admin.all_sites_access:
+        records = [r for r in all_records if (r.training_config or {}).get("site_scope", "global") == "global"][:6]
+        if not records:
+            records = all_records[:6]
+    else:
+        allowed_scope = sorted(admin.allowed_site_ids)
+        records = [r for r in all_records if (r.training_config or {}).get("site_scope") == allowed_scope][:6]
+
     if records and len(records) >= 6:
         exp_list = []
         best_rec = max(records, key=lambda r: r.f1_macro or 0)
@@ -447,19 +462,32 @@ def get_latest_experiments(
             "feature_importance": combined_rec.feature_importance or best_rec.feature_importance or [],
             "confusion_matrix": best_rec.confusion_matrix or [],
         }
-    return _run_experiments_impl(random_seed=42, db=db)
+    if not admin.has_permission("experiments.run"):
+        return {
+            "status": "empty",
+            "data_provenance": "real_computed",
+            "total_sessions": 0,
+            "experiments": [],
+            "feature_importance": [],
+            "confusion_matrix": [],
+        }
+    return _run_experiments_impl(random_seed=42, db=db, principal=admin)
 
 
 @router.get("/history")
 def get_experiment_history(
-    _admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("experiments.read")),
     db: Session = Depends(get_db),
 ):
     """
-    Returns history of all benchmark experiments persisted in the database.
+    Returns history of benchmark experiments persisted in the database scoped to caller permissions.
     """
     from packages.database.models import ExperimentRecord
-    records = db.query(ExperimentRecord).order_by(ExperimentRecord.created_at.desc()).limit(50).all()
+    records = db.query(ExperimentRecord).order_by(ExperimentRecord.created_at.desc()).limit(100).all()
+    if not admin.all_sites_access:
+        allowed_scope = sorted(admin.allowed_site_ids)
+        records = [r for r in records if (r.training_config or {}).get("site_scope") == allowed_scope]
+    records = records[:50]
     history = []
     for r in records:
         history.append({

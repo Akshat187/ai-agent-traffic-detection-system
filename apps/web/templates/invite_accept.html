@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Accept Invitation — SentinelTrace SOC</title>
+  <script src="https://cdn.tailwindcss.com" referrerpolicy="no-referrer"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+  </style>
+</head>
+<body class="min-h-screen bg-[#0B1220] text-slate-100 flex items-center justify-center p-4 antialiased">
+  <div class="w-full max-w-md space-y-6">
+    <div class="text-center space-y-2">
+      <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 shadow-lg shadow-blue-900/40 font-extrabold text-white text-xl tracking-tight">
+        S
+      </div>
+      <h1 class="text-2xl font-bold tracking-tight text-white">Activate Your Account</h1>
+      <p class="text-xs text-slate-400">Accept your team invitation and create a strong password to join SentinelTrace.</p>
+    </div>
+
+    <div class="bg-[#111a2b] border border-slate-800 rounded-2xl shadow-2xl p-6 sm:p-7 space-y-5">
+      <div id="invite-loading" class="text-xs text-slate-400 text-center py-4">Validating invitation token...</div>
+      <div id="invite-error" class="hidden p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-medium" role="alert"></div>
+
+      <div id="invite-meta" class="hidden p-3.5 rounded-xl bg-[#0B1220] border border-slate-800 space-y-1.5">
+        <div class="flex items-center justify-between text-xs">
+          <span class="text-slate-400">Invited Email</span>
+          <span id="invite-email-text" class="font-mono text-white font-semibold">—</span>
+        </div>
+        <div class="flex items-center justify-between text-xs">
+          <span class="text-slate-400">Assigned Role</span>
+          <span id="invite-role-text" class="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-semibold">—</span>
+        </div>
+      </div>
+
+      <form id="invite-accept-form" class="hidden space-y-4">
+        <div>
+          <label for="invite-full-name" class="block text-xs font-medium text-slate-300 mb-1.5">Full Name</label>
+          <input
+            id="invite-full-name"
+            type="text"
+            required
+            placeholder="Alex Rivera"
+            class="w-full bg-[#0B1220] border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
+          >
+        </div>
+
+        <div>
+          <label for="invite-username" class="block text-xs font-medium text-slate-300 mb-1.5">Username <span class="text-slate-500">(optional)</span></label>
+          <input
+            id="invite-username"
+            type="text"
+            placeholder="arivera"
+            class="w-full bg-[#0B1220] border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
+          >
+        </div>
+
+        <div>
+          <label for="invite-password" class="block text-xs font-medium text-slate-300 mb-1.5">Password</label>
+          <input
+            id="invite-password"
+            type="password"
+            required
+            minlength="10"
+            autocomplete="new-password"
+            placeholder="At least 10 characters (upper, lower, digit)"
+            class="w-full bg-[#0B1220] border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
+          >
+        </div>
+
+        <div>
+          <label for="invite-password-confirm" class="block text-xs font-medium text-slate-300 mb-1.5">Confirm Password</label>
+          <input
+            id="invite-password-confirm"
+            type="password"
+            required
+            minlength="10"
+            autocomplete="new-password"
+            placeholder="Re-enter password"
+            class="w-full bg-[#0B1220] border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
+          >
+        </div>
+
+        <button
+          id="invite-submit-btn"
+          type="submit"
+          class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-blue-900/30 transition"
+        >
+          Activate Account &amp; Sign In
+        </button>
+      </form>
+    </div>
+
+    <div class="flex items-center justify-between text-[11px] text-slate-500 px-1">
+      <a href="/login" class="hover:text-slate-300 transition">← Back to Sign In</a>
+      <a href="/healthz" class="font-mono hover:text-slate-300 transition">/healthz</a>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const inviteToken = (params.get("token") || "").trim();
+    const loadingEl = document.getElementById("invite-loading");
+    const errEl = document.getElementById("invite-error");
+    const metaEl = document.getElementById("invite-meta");
+    const formEl = document.getElementById("invite-accept-form");
+    const submitBtn = document.getElementById("invite-submit-btn");
+
+    function showInviteError(msg) {
+      if (loadingEl) loadingEl.classList.add("hidden");
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      }
+    }
+
+    async function loadInvitation() {
+      if (!inviteToken) {
+        showInviteError("Missing invitation token. Please open the exact invitation link provided by your administrator.");
+        return;
+      }
+      try {
+        const res = await fetch(`/api/v1/auth/invitations/${encodeURIComponent(inviteToken)}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showInviteError(data.detail || "Invitation is invalid or expired.");
+          return;
+        }
+        if (loadingEl) loadingEl.classList.add("hidden");
+        document.getElementById("invite-email-text").textContent = data.email || "—";
+        document.getElementById("invite-role-text").textContent = data.role_display_name || data.role || "Viewer";
+        const fullNameInput = document.getElementById("invite-full-name");
+        if (fullNameInput && data.full_name) fullNameInput.value = data.full_name;
+        if (metaEl) metaEl.classList.remove("hidden");
+        if (formEl) formEl.classList.remove("hidden");
+      } catch (_err) {
+        showInviteError("Unable to validate invitation right now.");
+      }
+    }
+
+    if (formEl) {
+      formEl.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (errEl) errEl.classList.add("hidden");
+
+        const fullName = (document.getElementById("invite-full-name")?.value || "").trim();
+        const username = (document.getElementById("invite-username")?.value || "").trim();
+        const password = document.getElementById("invite-password")?.value || "";
+        const confirm = document.getElementById("invite-password-confirm")?.value || "";
+
+        if (password !== confirm) {
+          showInviteError("Passwords do not match.");
+          return;
+        }
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Activating...";
+        }
+        try {
+          const payload = { token: inviteToken, full_name: fullName, password };
+          if (username) payload.username = username;
+          const res = await fetch("/api/v1/auth/accept-invite", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showInviteError(data.detail || "Could not activate account.");
+            return;
+          }
+          window.location.assign("/dashboard");
+        } catch (_err) {
+          showInviteError("Network error while activating account.");
+        } finally {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Activate Account & Sign In";
+          }
+        }
+      });
+    }
+
+    loadInvitation();
+  </script>
+</body>
+</html>

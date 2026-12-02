@@ -13,12 +13,14 @@ from sqlalchemy import func
 
 from apps.api.auth import (
     AdminPrincipal,
+    assert_site_access,
     extract_client_ip,
+    filter_site_scope,
     generate_site_api_key,
     hash_site_api_key,
     mask_site_api_key,
     record_audit_log,
-    require_admin,
+    require_permission,
 )
 from apps.api.config import settings
 from apps.api.security import (
@@ -33,7 +35,7 @@ from apps.api.webhooks import (
     serialize_webhook_delivery,
 )
 from packages.database.db import get_db
-from packages.database.models import SiteRecord, SessionRecord
+from packages.database.models import SiteRecord, SessionRecord, UserSiteAccess
 from packages.database.schemas import (
     SiteCreateRequest,
     SiteListResponse,
@@ -78,22 +80,25 @@ def _site_to_response(
     origin: str,
     *,
     plaintext_api_key: Optional[str] = None,
+    include_admin_secrets: bool = True,
 ) -> SiteResponse:
     """
     Converts a SiteRecord ORM row into a SiteResponse with an embed snippet.
     Plaintext api_key is returned ONLY at creation or rotation time; read endpoints
-    expose only a non-reversible masked preview.
+    expose only a non-reversible masked preview (and hide webhook/key previews from read-only roles).
     """
-    preview = site.api_key_prefix or (
-        mask_site_api_key(site.api_key) if site.api_key else "ws_live_••••••••••••"
-    )
+    preview = None
+    if include_admin_secrets:
+        preview = site.api_key_prefix or (
+            mask_site_api_key(site.api_key) if site.api_key else "ws_live_••••••••••••"
+        )
     return SiteResponse(
         site_id=site.site_id,
         name=site.name,
         allowed_origins=site.allowed_origins,
         api_key=plaintext_api_key,
         api_key_preview=preview,
-        webhook_url=site.webhook_url,
+        webhook_url=site.webhook_url if include_admin_secrets else None,
         risk_threshold=site.risk_threshold if site.risk_threshold is not None else 80,
         enforcement_mode=site.enforcement_mode or "monitor",
         is_active=site.is_active,
@@ -107,7 +112,7 @@ def _site_to_response(
 def register_site(
     payload: SiteCreateRequest,
     request: Request,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sites.create")),
     db: Session = Depends(get_db),
 ):
     """
@@ -149,11 +154,22 @@ def register_site(
         risk_threshold=payload.risk_threshold,
         enforcement_mode=payload.enforcement_mode,
         is_active=True,
+        created_by_user_id=admin.user_id,
     )
     db.add(site)
+    db.flush()
+    if admin.user_id and not admin.all_sites_access:
+        db.add(
+            UserSiteAccess(
+                user_id=admin.user_id,
+                site_id=site_id,
+                granted_by_user_id=admin.user_id,
+            )
+        )
     record_audit_log(
         db,
         actor=admin.username,
+        actor_user_id=admin.user_id,
         auth_method=admin.auth_method,
         action="site.create",
         target_type="site",
@@ -165,6 +181,7 @@ def register_site(
             "api_key_prefix": key_prefix,
         },
         client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
     )
     db.commit()
     db.refresh(site)
@@ -176,20 +193,30 @@ def register_site(
 @router.get("", response_model=SiteListResponse)
 def list_sites(
     request: Request,
-    _admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sites.read")),
     db: Session = Depends(get_db),
 ):
     """
-    Lists all registered sites with masked key previews, session counts, and embed snippets.
+    Lists registered sites accessible to the current user with session counts and embed snippets.
     """
-    sites = db.query(SiteRecord).order_by(SiteRecord.created_at.desc()).all()
+    site_query = filter_site_scope(db.query(SiteRecord), SiteRecord.site_id, admin)
+    sites = site_query.order_by(SiteRecord.created_at.desc()).all()
     counts = dict(
         db.query(SessionRecord.site_id, func.count(SessionRecord.session_id))
         .group_by(SessionRecord.site_id)
         .all()
     )
     origin = _resolve_public_origin(request)
-    results = [_site_to_response(s, total_sessions=int(counts.get(s.site_id, 0)), origin=origin) for s in sites]
+    show_admin_meta = admin.has_permission("sites.update") or admin.has_permission("sites.keys.rotate") or admin.has_permission("webhooks.manage")
+    results = [
+        _site_to_response(
+            s,
+            total_sessions=int(counts.get(s.site_id, 0)),
+            origin=origin,
+            include_admin_secrets=show_admin_meta,
+        )
+        for s in sites
+    ]
     return SiteListResponse(sites=results)
 
 
@@ -197,19 +224,21 @@ def list_sites(
 def get_site(
     site_id: str,
     request: Request,
-    _admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sites.read")),
     db: Session = Depends(get_db),
 ):
     """
-    Retrieves details and embed snippet for a specific registered site (never returns secret key).
+    Retrieves details and embed snippet for an authorized site (never returns secret key).
     """
     site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
     if not site:
         raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+    assert_site_access(admin, site.site_id)
 
     count = db.query(func.count(SessionRecord.session_id)).filter(SessionRecord.site_id == site.site_id).scalar() or 0
     origin = _resolve_public_origin(request)
-    return _site_to_response(site, total_sessions=int(count), origin=origin)
+    show_admin_meta = admin.has_permission("sites.update") or admin.has_permission("sites.keys.rotate") or admin.has_permission("webhooks.manage")
+    return _site_to_response(site, total_sessions=int(count), origin=origin, include_admin_secrets=show_admin_meta)
 
 
 @router.patch("/{site_id}", response_model=SiteResponse)
@@ -217,13 +246,14 @@ def update_site(
     site_id: str,
     payload: SiteUpdateRequest,
     request: Request,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sites.update")),
     db: Session = Depends(get_db),
 ):
-    """Updates allowed origins, enforcement policy, or activation status for a site."""
+    """Updates allowed origins, enforcement policy, or activation status for an authorized site."""
     site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
     if not site:
         raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+    assert_site_access(admin, site.site_id)
 
     changed: dict = {}
     if payload.name is not None:
@@ -265,12 +295,14 @@ def update_site(
     record_audit_log(
         db,
         actor=admin.username,
+        actor_user_id=admin.user_id,
         auth_method=admin.auth_method,
         action="site.update",
         target_type="site",
         target_id=site_id,
         details=changed,
         client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
     )
     db.commit()
     db.refresh(site)
@@ -284,16 +316,17 @@ def update_site(
 def rotate_site_key(
     site_id: str,
     request: Request,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sites.keys.rotate")),
     db: Session = Depends(get_db),
 ):
     """
-    Rotates the server-to-server API key for a site, invalidating the old key immediately
-    and returning the new plaintext key once.
+    Rotates the server-to-server API key for an authorized site, invalidating the old key
+    immediately and returning the new plaintext key once.
     """
     site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
     if not site:
         raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+    assert_site_access(admin, site.site_id)
 
     new_raw_key = generate_site_api_key()
     new_prefix = mask_site_api_key(new_raw_key)
@@ -304,12 +337,14 @@ def rotate_site_key(
     record_audit_log(
         db,
         actor=admin.username,
+        actor_user_id=admin.user_id,
         auth_method=admin.auth_method,
         action="site.rotate_key",
         target_type="site",
         target_id=site_id,
         details={"api_key_prefix": new_prefix},
         client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
     )
     db.commit()
     db.refresh(site)
@@ -323,7 +358,7 @@ def rotate_site_key(
 def delete_site(
     site_id: str,
     request: Request,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sites.delete")),
     db: Session = Depends(get_db),
 ):
     """Deletes a non-default registered site and its associated telemetry."""
@@ -332,18 +367,21 @@ def delete_site(
     site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
     if not site:
         raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+    assert_site_access(admin, site.site_id)
 
     site_name = site.name
     db.delete(site)
     record_audit_log(
         db,
         actor=admin.username,
+        actor_user_id=admin.user_id,
         auth_method=admin.auth_method,
         action="site.delete",
         target_type="site",
         target_id=site_id,
         details={"name": site_name},
         client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
     )
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -353,13 +391,14 @@ def delete_site(
 def test_site_webhook(
     site_id: str,
     request: Request,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("webhooks.manage")),
     db: Session = Depends(get_db),
 ):
     """Enqueues and immediately dispatches a signed webhook.test connectivity event."""
     site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
     if not site:
         raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+    assert_site_access(admin, site.site_id)
     if not site.webhook_url:
         raise HTTPException(status_code=400, detail=f"Site '{site_id}' does not have a webhook_url configured.")
 
@@ -380,12 +419,14 @@ def test_site_webhook(
     record_audit_log(
         db,
         actor=admin.username,
+        actor_user_id=admin.user_id,
         auth_method=admin.auth_method,
         action="site.webhook.test",
         target_type="site",
         target_id=site.site_id,
         details={"event_id": delivery.event_id if delivery else None},
         client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
     )
     db.commit()
 

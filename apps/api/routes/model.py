@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_admin
+from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_permission
 from apps.api.config import settings
 from apps.api.dependencies import get_detection_engine, sync_detection_engine_config
 from apps.api.distributed import shared_runtime_config
@@ -79,7 +79,7 @@ def _current_config(engine: DecisionEngine) -> dict:
 
 @router.get("/config")
 def get_model_config(
-    _admin: AdminPrincipal = Depends(require_admin),
+    _admin: AdminPrincipal = Depends(require_permission("model.configure")),
     engine: DecisionEngine = Depends(get_detection_engine),
 ):
     """Returns active threshold parameters and runtime model configuration."""
@@ -90,7 +90,7 @@ def get_model_config(
 def update_model_config(
     payload: ThresholdConfigRequest,
     request: Request,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("model.configure")),
     db: Session = Depends(get_db),
     engine: DecisionEngine = Depends(get_detection_engine),
 ):
@@ -100,6 +100,7 @@ def update_model_config(
     record_audit_log(
         db,
         actor=admin.username,
+        actor_user_id=admin.user_id,
         auth_method=admin.auth_method,
         action="model.config.update",
         target_type="model",
@@ -110,6 +111,7 @@ def update_model_config(
             "key_cv_threshold": cfg["key_cv_threshold"],
         },
         client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
         commit=True,
     )
     return {"status": "updated", **cfg}
@@ -119,7 +121,7 @@ def update_model_config(
 def trigger_model_retrain(
     request: Request,
     payload: Optional[ThresholdConfigRequest] = None,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("model.retrain")),
     db: Session = Depends(get_db),
     engine: DecisionEngine = Depends(get_detection_engine),
 ):

@@ -38,6 +38,24 @@ class Settings(BaseModel):
     ADMIN_SESSION_TTL_SECONDS: int = int(os.getenv("ADMIN_SESSION_TTL_SECONDS", "43200"))  # 12h
     ADMIN_LOGIN_MAX_ATTEMPTS: int = int(os.getenv("ADMIN_LOGIN_MAX_ATTEMPTS", "10"))
     COOKIE_SECURE: bool = os.getenv("COOKIE_SECURE", "").lower() in ("true", "1")
+
+    # Multi-User RBAC, Invitations, Password Resets, MFA & Email
+    INVITE_TOKEN_TTL_HOURS: int = int(os.getenv("INVITE_TOKEN_TTL_HOURS", "72"))
+    PASSWORD_RESET_TOKEN_TTL_MINUTES: int = int(os.getenv("PASSWORD_RESET_TOKEN_TTL_MINUTES", "30"))
+    MFA_CHALLENGE_TTL_SECONDS: int = int(os.getenv("MFA_CHALLENGE_TTL_SECONDS", "300"))
+    MFA_ENCRYPTION_KEY: str = os.getenv("MFA_ENCRYPTION_KEY", "").strip()
+    ENFORCE_SUPER_ADMIN_MFA: bool = resolve_bool_setting("ENFORCE_SUPER_ADMIN_MFA", False)
+    AUTH_RESET_MAX_ATTEMPTS: int = int(os.getenv("AUTH_RESET_MAX_ATTEMPTS", "5"))
+    AUTH_INVITE_MAX_ATTEMPTS: int = int(os.getenv("AUTH_INVITE_MAX_ATTEMPTS", "20"))
+    MFA_VERIFY_MAX_ATTEMPTS: int = int(os.getenv("MFA_VERIFY_MAX_ATTEMPTS", "5"))
+
+    SMTP_HOST: str = os.getenv("SMTP_HOST", "").strip()
+    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_USERNAME: str = os.getenv("SMTP_USERNAME", "").strip()
+    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+    SMTP_FROM_EMAIL: str = os.getenv("SMTP_FROM_EMAIL", "noreply@sentineltrace.local").strip() or "noreply@sentineltrace.local"
+    SMTP_USE_TLS: bool = resolve_bool_setting("SMTP_USE_TLS", True)
+    SMTP_USE_SSL: bool = resolve_bool_setting("SMTP_USE_SSL", False)
     DEFAULT_SITE_ALLOWED_ORIGINS: str = resolve_default_site_allowed_origins(
         os.getenv("DEFAULT_SITE_ALLOWED_ORIGINS", ""),
         os.getenv("PUBLIC_BASE_URL", ""),

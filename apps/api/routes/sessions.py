@@ -39,10 +39,12 @@ from packages.database.schemas import (
 )
 from apps.api.auth import (
     AdminPrincipal,
+    assert_site_access,
     extract_client_ip,
+    filter_site_scope,
     hash_site_api_key,
     record_audit_log,
-    require_admin,
+    require_permission,
     verify_site_key_against_record,
 )
 from apps.api.dependencies import get_detection_engine, DecisionEngine
@@ -350,15 +352,14 @@ def list_sessions(
     include_synthetic: Optional[bool] = Query(None, description="Explicitly include synthetic sessions when DEMO_MODE=false"),
     journey_id: Optional[str] = Query(None, description="Only page visits of this tab journey"),
     visitor_id: Optional[str] = Query(None, description="Filter by visitor_id"),
-    _admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
-    """Lists recent page visits (one row per visit) with optional filters."""
+    """Lists recent page visits (one row per visit) scoped to authorized websites."""
     query = db.query(SessionRecord).order_by(SessionRecord.created_at.desc())
+    query = filter_site_scope(query, SessionRecord.site_id, admin, site_id)
     if label and label != "ALL":
         query = query.filter(SessionRecord.predicted_label == label)
-    if site_id and site_id != "ALL":
-        query = query.filter(SessionRecord.site_id == site_id)
     demo_mode = resolve_bool_setting("DEMO_MODE", settings.DEMO_MODE)
     exclude_synth = (not demo_mode) and (include_synthetic is not True)
     query = apply_source_filter(query, source, exclude_synthetic_when_unfiltered=exclude_synth)
@@ -379,12 +380,14 @@ def list_sessions(
 @router.get("/{session_id}/timeline")
 def get_session_timeline(
     session_id: str,
-    _admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
     """Verdict after every accepted chunk of this page visit (confidence timeline)."""
-    if not db.query(SessionRecord.session_id).filter(SessionRecord.session_id == session_id).first():
+    sess_row = db.query(SessionRecord.session_id, SessionRecord.site_id).filter(SessionRecord.session_id == session_id).first()
+    if not sess_row:
         raise HTTPException(status_code=404, detail="Session not found")
+    assert_site_access(admin, sess_row.site_id)
     rows = (
         db.query(VerdictHistory)
         .filter(VerdictHistory.session_id == session_id)
@@ -412,12 +415,19 @@ def get_session_timeline(
     }
 
 
-def _build_session_detail_response(session_id: str, db: Session) -> SessionDetailResponse:
+def _build_session_detail_response(
+    session_id: str,
+    db: Session,
+    *,
+    principal: Optional[AdminPrincipal] = None,
+) -> SessionDetailResponse:
     """Builds full session details including 2D trajectory coordinates, features, and layer breakdown."""
     session = db.query(SessionRecord).filter(SessionRecord.session_id == session_id).first()
     if not session:
         logger.warning("session_detail_not_found session_id=%s", session_id)
         raise HTTPException(status_code=404, detail="Session not found")
+    if principal is not None:
+        assert_site_access(principal, session.site_id)
 
     logger.info(
         "session_detail session_id=%s verdict=%s confidence=%.1f risk=%.1f site=%s",
@@ -502,21 +512,21 @@ def _build_session_detail_response(session_id: str, db: Session) -> SessionDetai
 @router.get("/{session_id}/history", response_model=SessionDetailResponse)
 def get_session_history(
     session_id: str,
-    _admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
     """Session history inspection endpoint (alias for get_session_detail)."""
-    return _build_session_detail_response(session_id=session_id, db=db)
+    return _build_session_detail_response(session_id=session_id, db=db, principal=admin)
 
 
 @router.get("/{session_id}", response_model=SessionDetailResponse)
 def get_session_detail(
     session_id: str,
-    _admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
     """Fetches full session details including 2D trajectory coordinates, features, and layer breakdown."""
-    return _build_session_detail_response(session_id=session_id, db=db)
+    return _build_session_detail_response(session_id=session_id, db=db, principal=admin)
 
 
 @router.post("/{session_id}/feedback", response_model=SessionFeedbackResponse, status_code=status.HTTP_201_CREATED)
@@ -524,17 +534,18 @@ def submit_session_feedback(
     session_id: str,
     payload: SessionFeedbackRequest,
     request: Request,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sessions.feedback")),
     db: Session = Depends(get_db),
 ):
     """
-    Allows analysts/users on /dashboard or the Chrome extension to confirm or override
+    Allows analysts/admins on /dashboard or the Chrome extension to confirm or override
     a session's predicted label, recording predicted_label & is_correct and syncing
     SessionRecord.ground_truth_label.
     """
     session = db.query(SessionRecord).filter(SessionRecord.session_id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    assert_site_access(admin, session.site_id)
 
     predicted = session.predicted_label or "UNCERTAIN"
     if payload.analyst_label:
@@ -600,6 +611,7 @@ def submit_session_feedback(
     record_audit_log(
         db,
         actor=admin.username,
+        actor_user_id=admin.user_id,
         auth_method=admin.auth_method,
         action="session.feedback.submit",
         target_type="session",
@@ -612,6 +624,7 @@ def submit_session_feedback(
             "provenance": provenance,
         },
         client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
     )
     db.commit()
     db.refresh(feedback)
@@ -802,13 +815,14 @@ def record_human_study_consent(
 @router.get("/{session_id}/feedback")
 def get_session_feedback(
     session_id: str,
-    _admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
     """Returns whether a session has been verified by an analyst/user and the latest feedback record."""
     session = db.query(SessionRecord).filter(SessionRecord.session_id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    assert_site_access(admin, session.site_id)
 
     latest = (
         db.query(SessionFeedback)

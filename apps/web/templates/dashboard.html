@@ -73,7 +73,7 @@
             <i data-lucide="play-circle" class="w-4 h-4 shrink-0"></i>
             <span>Replay &amp; Forensics</span>
           </button>
-          <button class="sidebar-nav-item nav-tab" data-target="tab-adversarial">
+          <button class="sidebar-nav-item nav-tab" data-target="tab-adversarial" data-perm="adversarial.run">
             <i data-lucide="swords" class="w-4 h-4 shrink-0"></i>
             <span>Attack Simulator</span>
           </button>
@@ -82,11 +82,11 @@
         <!-- INTELLIGENCE -->
         <div class="space-y-1">
           <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Intelligence</div>
-          <button class="sidebar-nav-item nav-tab" data-target="tab-experiments">
+          <button class="sidebar-nav-item nav-tab" data-target="tab-experiments" data-any-perm="experiments.read,experiments.run">
             <i data-lucide="flask-conical" class="w-4 h-4 shrink-0"></i>
             <span>Benchmark Lab</span>
           </button>
-          <button class="sidebar-nav-item nav-tab" data-target="tab-experiments" data-focus="model">
+          <button class="sidebar-nav-item nav-tab" data-target="tab-experiments" data-focus="model" data-any-perm="experiments.read,experiments.run">
             <i data-lucide="bar-chart-3" class="w-4 h-4 shrink-0"></i>
             <span>Model Performance</span>
           </button>
@@ -95,17 +95,34 @@
         <!-- ADMINISTRATION -->
         <div class="space-y-1">
           <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Administration</div>
-          <button class="sidebar-nav-item nav-tab" data-target="tab-sites">
+          <button class="sidebar-nav-item nav-tab" data-target="tab-sites" data-perm="sites.read">
             <i data-lucide="globe" class="w-4 h-4 shrink-0"></i>
             <span>Sites &amp; SDK</span>
           </button>
-          <button class="sidebar-nav-item nav-tab" data-target="tab-health">
+          <button class="sidebar-nav-item nav-tab" data-target="tab-team" data-any-perm="users.read,users.invite,users.manage,roles.manage">
+            <i data-lucide="users" class="w-4 h-4 shrink-0"></i>
+            <span>Team Management</span>
+          </button>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-health" data-perm="system.health.read">
             <i data-lucide="server" class="w-4 h-4 shrink-0"></i>
             <span>System Health</span>
           </button>
-          <button class="sidebar-nav-item nav-tab" data-target="tab-settings">
+          <button class="sidebar-nav-item nav-tab" data-target="tab-settings" data-any-perm="model.configure,model.retrain">
             <i data-lucide="sliders-horizontal" class="w-4 h-4 shrink-0"></i>
             <span>Detection Settings</span>
+          </button>
+        </div>
+
+        <!-- ACCOUNT -->
+        <div class="space-y-1">
+          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Account</div>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-profile">
+            <i data-lucide="user-circle" class="w-4 h-4 shrink-0"></i>
+            <span>User Profile</span>
+          </button>
+          <button class="sidebar-nav-item nav-tab" data-target="tab-security">
+            <i data-lucide="shield-check" class="w-4 h-4 shrink-0"></i>
+            <span>Account Security</span>
           </button>
         </div>
       </nav>
@@ -124,11 +141,17 @@
         <span>Realtime Stream</span>
         <span id="sidebar-ws-status" class="text-slate-300">Connecting…</span>
       </div>
-      <div class="flex items-center justify-between text-[11px] bg-[#111a2b] border border-slate-800 rounded-lg px-2.5 py-1.5">
-        <span class="text-slate-300 font-mono truncate max-w-[110px]" title="Signed in administrator">{{ admin_username | default('admin') }}</span>
-        <button id="admin-logout-btn" type="button" onclick="logoutAdmin()" class="text-[11px] font-semibold text-rose-400 hover:text-rose-300 transition">
-          Sign Out
-        </button>
+      <div class="bg-[#111a2b] border border-slate-800 rounded-lg px-2.5 py-2 space-y-1">
+        <div class="flex items-center justify-between text-[11px] gap-2">
+          <span id="sidebar-user-name" class="text-slate-200 font-mono truncate max-w-[115px]" title="Signed in account">{{ admin_full_name | default(admin_username | default('admin')) }}</span>
+          <span id="sidebar-user-role" class="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">{{ (admin_role | default('super_admin')).replace('_', ' ') }}</span>
+        </div>
+        <div class="flex items-center justify-between text-[10px]">
+          <button type="button" onclick="activateTab('tab-security'); syncDashboardHistory({ tab: 'tab-security', session: null });" class="text-slate-400 hover:text-slate-200 transition">Security &amp; MFA</button>
+          <button id="admin-logout-btn" type="button" onclick="logoutAdmin()" class="font-semibold text-rose-400 hover:text-rose-300 transition">
+            Sign Out
+          </button>
+        </div>
       </div>
       <div class="flex items-center justify-between text-[11px] text-slate-400">
         <a href="/docs" target="_blank" class="hover:text-white transition flex items-center gap-1 font-mono">
@@ -184,12 +207,12 @@
             </label>
           </div>
 
-          <button id="header-register-site-btn" type="button" onclick="openSitesTab()" class="moving-border-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-xs font-semibold transition">
+          <button id="header-register-site-btn" type="button" data-perm="sites.create" onclick="openSitesTab()" class="moving-border-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-xs font-semibold transition">
             <i data-lucide="plus" class="w-3.5 h-3.5"></i>
             <span>Register Site</span>
           </button>
 
-          <button id="seed-demo-btn" type="button" title="Seeds synthetic sessions for evaluation" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-slate-200 text-xs font-medium transition">
+          <button id="seed-demo-btn" type="button" data-perm="seed.demo" title="Seeds synthetic sessions for evaluation" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-slate-200 text-xs font-medium transition">
             <i data-lucide="database" class="w-3.5 h-3.5 text-blue-400"></i>
             <span class="hidden sm:inline">Sample Data</span>
           </button>
@@ -235,6 +258,21 @@
 
     <!-- Main Workspace -->
     <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+      <!-- Mandatory Super Admin MFA Alert Banner -->
+      <div id="mfa-required-banner" class="hidden soc-card p-4 border-amber-500/40 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="space-y-0.5">
+          <div class="text-xs font-bold text-amber-300 flex items-center gap-2">
+            <span>Two-Factor Authentication (MFA) Enrollment Required for Super Admin</span>
+          </div>
+          <p class="text-[11px] text-amber-200/80">
+            Protect platform-wide privileges by configuring a TOTP authenticator app and saving your recovery codes.
+          </p>
+        </div>
+        <button type="button" onclick="activateTab('tab-security'); syncDashboardHistory({ tab: 'tab-security', session: null });" class="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold whitespace-nowrap transition">
+          Set Up MFA Now →
+        </button>
+      </div>
 
       <!-- =============================================================== -->
       <!-- TAB 1: OVERVIEW DASHBOARD -->
@@ -445,10 +483,10 @@
             </p>
           </div>
           <div class="flex items-center justify-center gap-3 flex-wrap">
-            <button type="button" onclick="openSitesTab()" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
+            <button type="button" data-perm="sites.create" onclick="openSitesTab()" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
               Register Your First Site
             </button>
-            <button type="button" onclick="document.getElementById('seed-demo-btn').click()" class="px-4 py-2 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition">
+            <button type="button" data-perm="seed.demo" onclick="document.getElementById('seed-demo-btn').click()" class="px-4 py-2 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition">
               Load Demo Data
             </button>
           </div>
@@ -592,7 +630,7 @@
           </div>
 
           <div class="flex items-center gap-2 w-full lg:w-auto shrink-0 flex-wrap">
-            <div id="explorer-feedback-bar" class="flex items-center gap-1.5 bg-[#111a2b] p-1 rounded-lg border border-slate-700/60 text-[10px]">
+            <div id="explorer-feedback-bar" data-perm="sessions.feedback" class="flex items-center gap-1.5 bg-[#111a2b] p-1 rounded-lg border border-slate-700/60 text-[10px]">
               <div id="explorer-fb-prompt" class="flex items-center gap-1">
                 <span class="text-slate-400 font-semibold px-1.5">Verify:</span>
                 <button type="button" onclick="confirmExplorerVerdict()" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-emerald-500/20 text-emerald-400 font-semibold border border-slate-700/60">Correct</button>
@@ -759,7 +797,7 @@
             <div class="flex items-center gap-2 flex-wrap">
               <button type="button" onclick="exportBenchmarkReport('csv')" class="px-3 py-2 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-medium rounded-lg transition">Export CSV</button>
               <button type="button" onclick="exportBenchmarkReport('json')" class="px-3 py-2 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-medium rounded-lg transition">Export JSON</button>
-              <button id="run-benchmark-btn" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition">Run Full Benchmark</button>
+              <button id="run-benchmark-btn" data-perm="experiments.run" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition">Run Full Benchmark</button>
             </div>
           </div>
 
@@ -1112,7 +1150,7 @@
           </div>
 
           <div class="pt-2 space-y-2">
-            <button id="btn-retrain-model" type="button" onclick="confirmAndRetrain()" class="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
+            <button id="btn-retrain-model" type="button" data-perm="model.retrain" onclick="confirmAndRetrain()" class="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
               Save &amp; Retrain Classifiers
             </button>
             <div id="retrain-status" class="text-[11px] font-mono text-slate-400 hidden"></div>
@@ -1141,7 +1179,7 @@
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div class="lg:col-span-5 soc-card p-6 space-y-4">
+          <div class="lg:col-span-5 soc-card p-6 space-y-4" data-perm="sites.create">
             <div>
               <h2 class="text-base font-bold text-white">Register a Customer Site</h2>
               <p class="text-xs text-slate-400 mt-0.5">Generates an isolated <code class="font-mono text-blue-400">site_id</code> and install snippet.</p>
@@ -1264,7 +1302,7 @@
                   <span class="text-[11px] font-bold text-slate-200">Server-to-Server API Key</span>
                   <div class="flex items-center gap-2.5">
                     <code id="install-api-key-value" class="text-[11px] font-mono text-slate-300">ws_live_••••••••••••</code>
-                    <button id="rotate-api-key-btn" type="button" class="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[11px] font-semibold transition">Rotate Key</button>
+                    <button id="rotate-api-key-btn" data-perm="sites.keys.rotate" type="button" class="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[11px] font-semibold transition">Rotate Key</button>
                   </div>
                 </div>
                 <p class="text-[11px] text-slate-400">
@@ -1303,7 +1341,7 @@
           </div>
         </div>
 
-        <div class="soc-card p-6 space-y-4" id="webhook-deliveries-card">
+        <div class="soc-card p-6 space-y-4" id="webhook-deliveries-card" data-perm="webhooks.manage">
           <div class="flex items-center justify-between gap-3 flex-wrap">
             <div>
               <h3 class="text-sm font-semibold text-white">Webhook Delivery History</h3>
@@ -1346,7 +1384,7 @@
           </div>
         </div>
 
-        <div class="soc-card p-6 space-y-4">
+        <div class="soc-card p-6 space-y-4" data-perm="audit.read">
           <div class="flex items-center justify-between gap-3">
             <div>
               <h3 class="text-sm font-semibold text-white">Security Audit Log</h3>
@@ -1374,6 +1412,495 @@
           </div>
         </div>
       </section>
+
+
+      <!-- =============================================================== -->
+      <!-- TAB 9: TEAM MANAGEMENT (RBAC USERS, INVITES, ROLES DRAWER) -->
+      <!-- =============================================================== -->
+      <section id="tab-team" class="tab-content space-y-6 hidden">
+        <div class="soc-card p-6 space-y-5">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h1 class="text-lg font-bold text-white flex items-center gap-2.5">
+                <span>Users &amp; Roles</span>
+                <span id="team-member-count-pill" class="px-2 py-0.5 rounded-full text-[11px] font-mono bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">0 members</span>
+              </h1>
+              <p class="text-xs text-slate-400 mt-0.5">Manage multi-user access, per-website boundaries, invitations, and role permissions.</p>
+            </div>
+            <div class="flex items-center gap-2.5 flex-wrap">
+              <button id="open-roles-drawer-btn" type="button" data-any-perm="users.read,users.manage,roles.manage" onclick="openRolesDrawer()" class="px-3.5 py-2 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-semibold transition inline-flex items-center gap-1.5">
+                <i data-lucide="shield" class="w-3.5 h-3.5 text-indigo-400"></i>
+                <span>Roles &amp; Permissions</span>
+              </button>
+              <button id="open-invite-modal-btn" type="button" data-perm="users.invite" onclick="openInviteModal()" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-900/30 transition inline-flex items-center gap-1.5">
+                <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
+                <span>+ Invite Member</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Search & Filter Toolbar (matches Users & Roles mockup) -->
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1">
+            <div class="sm:col-span-5">
+              <input id="team-search-input" type="text" placeholder="Search name or email..." class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500">
+            </div>
+            <div class="sm:col-span-3">
+              <select id="team-role-filter" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                <option value="ALL">Filter by Role: All</option>
+                <option value="super_admin">Super Admin</option>
+                <option value="admin">Admin</option>
+                <option value="analyst">Analyst</option>
+                <option value="viewer">Viewer</option>
+              </select>
+            </div>
+            <div class="sm:col-span-3">
+              <select id="team-status-filter" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                <option value="ALL">Filter by Status: All</option>
+                <option value="active">Active</option>
+                <option value="deactivated">Deactivated</option>
+                <option value="suspended">Suspended</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+            <div class="sm:col-span-1 flex justify-end">
+              <button type="button" onclick="loadTeamData()" class="w-full px-3 py-2 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-xs font-medium text-slate-200 transition">Refresh</button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto rounded-lg border border-slate-700/50">
+            <table class="w-full text-left text-xs saas-table">
+              <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
+                <tr>
+                  <th class="py-3 px-3.5">Name</th>
+                  <th class="py-3 px-3.5">Email</th>
+                  <th class="py-3 px-3.5">Role</th>
+                  <th class="py-3 px-3.5">Website Access</th>
+                  <th class="py-3 px-3.5">Status</th>
+                  <th class="py-3 px-3.5">Last Login</th>
+                  <th class="py-3 px-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="team-users-tbody" class="divide-y divide-slate-800 text-slate-300">
+                <tr><td colspan="7" class="py-8 text-center text-slate-500">Loading team members...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Pending & Recent Invitations -->
+        <div class="soc-card p-6 space-y-4">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h2 class="text-sm font-semibold text-white">Team Invitations</h2>
+              <p class="text-xs text-slate-400">Expiring single-use email onboarding invitations and website assignments.</p>
+            </div>
+            <button type="button" onclick="loadTeamData()" class="px-3 py-1.5 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-xs font-medium text-slate-200 transition">Refresh</button>
+          </div>
+          <div class="overflow-x-auto rounded-lg border border-slate-700/50">
+            <table class="w-full text-left text-xs saas-table">
+              <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
+                <tr>
+                  <th class="py-2.5 px-3">Email</th>
+                  <th class="py-2.5 px-3">Role</th>
+                  <th class="py-2.5 px-3">Website Scope</th>
+                  <th class="py-2.5 px-3">Status</th>
+                  <th class="py-2.5 px-3">Expires (UTC)</th>
+                  <th class="py-2.5 px-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="team-invitations-tbody" class="divide-y divide-slate-800 text-slate-300">
+                <tr><td colspan="6" class="py-6 text-center text-slate-500">No invitations sent yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- =============================================================== -->
+      <!-- TAB 10: USER PROFILE -->
+      <!-- =============================================================== -->
+      <section id="tab-profile" class="tab-content space-y-6 hidden">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-5 soc-card p-6 space-y-4">
+            <div class="flex items-center gap-3.5">
+              <div id="profile-avatar-initials" class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-white font-bold text-base shadow-lg">
+                SA
+              </div>
+              <div class="min-w-0">
+                <h1 id="profile-display-name" class="text-base font-bold text-white truncate">—</h1>
+                <div id="profile-display-email" class="text-xs font-mono text-slate-400 truncate">—</div>
+              </div>
+            </div>
+
+            <div class="space-y-2.5 pt-2 border-t border-slate-800 text-xs">
+              <div class="flex items-center justify-between">
+                <span class="text-slate-400">Assigned Role</span>
+                <span id="profile-role-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">—</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-slate-400">MFA Protection</span>
+                <span id="profile-mfa-badge" class="font-mono text-slate-300">—</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-slate-400">User ID</span>
+                <code id="profile-user-id" class="font-mono text-[11px] text-slate-300">—</code>
+              </div>
+            </div>
+
+            <div class="pt-2 border-t border-slate-800 space-y-1.5">
+              <div class="text-[11px] font-mono uppercase tracking-wider text-slate-400">Permitted Websites</div>
+              <div id="profile-sites-list" class="flex flex-wrap gap-1.5 text-[11px] font-mono text-slate-300"></div>
+            </div>
+          </div>
+
+          <div class="lg:col-span-7 soc-card p-6 space-y-5">
+            <div>
+              <h2 class="text-base font-bold text-white">Profile Settings</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Update your display name and optional login username.</p>
+            </div>
+            <div id="profile-form-alert" class="hidden p-3 rounded-lg text-xs font-medium border"></div>
+            <form id="profile-update-form" class="space-y-4 max-w-md">
+              <div>
+                <label for="profile-full-name" class="block text-xs font-medium text-slate-300 mb-1.5">Full Name</label>
+                <input id="profile-full-name" type="text" maxlength="128" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500">
+              </div>
+              <div>
+                <label for="profile-username" class="block text-xs font-medium text-slate-300 mb-1.5">Username</label>
+                <input id="profile-username" type="text" maxlength="128" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-blue-500">
+              </div>
+              <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
+                Save Profile
+              </button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- =============================================================== -->
+      <!-- TAB 11: ACCOUNT SECURITY (PASSWORD, TOTP MFA, SESSIONS) -->
+      <!-- =============================================================== -->
+      <section id="tab-security" class="tab-content space-y-6 hidden">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <!-- Change Password -->
+          <div class="lg:col-span-5 soc-card p-6 space-y-4">
+            <div>
+              <h2 class="text-base font-bold text-white">Change Password</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Uses Argon2id hashing and requires at least 10 characters with mixed case and a digit.</p>
+            </div>
+            <div id="password-form-alert" class="hidden p-3 rounded-lg text-xs font-medium border"></div>
+            <form id="change-password-form" class="space-y-3.5">
+              <div>
+                <label for="pw-current" class="block text-xs font-medium text-slate-300 mb-1">Current Password</label>
+                <input id="pw-current" type="password" required autocomplete="current-password" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500">
+              </div>
+              <div>
+                <label for="pw-new" class="block text-xs font-medium text-slate-300 mb-1">New Password</label>
+                <input id="pw-new" type="password" required minlength="10" autocomplete="new-password" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500">
+              </div>
+              <div>
+                <label for="pw-confirm" class="block text-xs font-medium text-slate-300 mb-1">Confirm New Password</label>
+                <input id="pw-confirm" type="password" required minlength="10" autocomplete="new-password" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500">
+              </div>
+              <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input id="pw-revoke-others" type="checkbox" checked class="rounded border-slate-600 bg-[#111a2b]">
+                <span>Sign out all other devices immediately</span>
+              </label>
+              <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
+                Update Password
+              </button>
+            </form>
+          </div>
+
+          <!-- Two-Factor Authentication (MFA) -->
+          <div class="lg:col-span-7 soc-card p-6 space-y-4">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 class="text-base font-bold text-white">Two-Factor Authentication (TOTP MFA)</h2>
+                <p id="mfa-policy-note" class="text-xs text-slate-400 mt-0.5">Optional for team members; mandatory for Super Admin accounts.</p>
+              </div>
+              <span id="mfa-status-badge" class="px-2.5 py-1 rounded-full text-[11px] font-bold border bg-slate-700/40 text-slate-300 border-slate-600/50">Checking...</span>
+            </div>
+
+            <div id="mfa-alert" class="hidden p-3 rounded-lg text-xs font-medium border"></div>
+
+            <!-- MFA Disabled View -->
+            <div id="mfa-disabled-view" class="space-y-4 hidden">
+              <button id="start-mfa-setup-btn" type="button" onclick="startMfaSetup()" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition">
+                Set Up Authenticator App
+              </button>
+
+              <div id="mfa-setup-panel" class="hidden p-4 rounded-xl bg-[#111a2b] border border-slate-700/60 space-y-3.5">
+                <div class="space-y-1">
+                  <div class="text-xs font-semibold text-white">1. Add Secret to Authenticator App</div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <code id="mfa-secret-text" class="px-2.5 py-1.5 rounded bg-[#0c1322] border border-slate-800 text-xs font-mono text-emerald-300 select-all"></code>
+                    <button type="button" onclick="copyTextToClipboard(document.getElementById('mfa-secret-text')?.textContent || '', this, 'Copy Secret')" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 transition">Copy Secret</button>
+                  </div>
+                  <div class="text-[11px] text-slate-400 break-all font-mono" id="mfa-otpauth-uri"></div>
+                </div>
+                <form id="mfa-confirm-form" class="space-y-2.5 max-w-xs">
+                  <label for="mfa-confirm-code" class="block text-xs font-medium text-slate-300">2. Enter 6-Digit Verification Code</label>
+                  <div class="flex items-center gap-2">
+                    <input id="mfa-confirm-code" type="text" required minlength="6" maxlength="16" placeholder="123456" class="flex-1 bg-[#0c1322] border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono text-white">
+                    <button type="submit" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">Enable MFA</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <!-- One-Time Recovery Codes Banner -->
+            <div id="mfa-recovery-codes-box" class="hidden p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/35 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-emerald-300">Backup Recovery Codes (Save Now — Shown Once)</span>
+                <button type="button" onclick="copyTextToClipboard(document.getElementById('mfa-recovery-codes-grid')?.innerText || '', this, 'Copy Codes')" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold">Copy Codes</button>
+              </div>
+              <pre id="mfa-recovery-codes-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono text-emerald-200 bg-[#0c1322] p-3 rounded border border-emerald-500/20"></pre>
+            </div>
+
+            <!-- MFA Enabled View -->
+            <div id="mfa-enabled-view" class="space-y-4 hidden">
+              <form id="mfa-regen-form" class="p-4 rounded-xl bg-[#111a2b] border border-slate-700/60 space-y-2.5">
+                <div class="text-xs font-semibold text-white">Regenerate Backup Recovery Codes</div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input id="mfa-regen-password" type="password" required placeholder="Current password" class="bg-[#0c1322] border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs text-white">
+                  <input id="mfa-regen-code" type="text" placeholder="Current TOTP (optional)" class="bg-[#0c1322] border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs font-mono text-white">
+                  <button type="submit" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 transition">Regenerate Codes</button>
+                </div>
+              </form>
+
+              <form id="mfa-disable-form" class="p-4 rounded-xl bg-rose-500/5 border border-rose-500/25 space-y-2.5">
+                <div class="text-xs font-semibold text-rose-300">Disable Two-Factor Authentication</div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input id="mfa-disable-password" type="password" required placeholder="Current password" class="bg-[#0c1322] border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs text-white">
+                  <input id="mfa-disable-code" type="text" placeholder="Current TOTP / code" class="bg-[#0c1322] border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs font-mono text-white">
+                  <button type="submit" class="px-3 py-1.5 rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-semibold transition">Disable MFA</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Multi-Device Sessions -->
+        <div class="soc-card p-6 space-y-4">
+          <div class="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <h3 class="text-sm font-semibold text-white">Active Device Sessions</h3>
+              <p class="text-xs text-slate-400">Monitor signed-in browsers and revoke access from lost or untrusted devices.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="revoke-other-sessions-btn" type="button" onclick="revokeOtherSessions()" class="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold transition">Sign Out Other Devices</button>
+              <button type="button" onclick="loadMySessions()" class="px-3 py-1.5 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-xs font-medium text-slate-200 transition">Refresh</button>
+            </div>
+          </div>
+          <div class="overflow-x-auto rounded-lg border border-slate-700/50">
+            <table class="w-full text-left text-xs saas-table">
+              <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
+                <tr>
+                  <th class="py-2.5 px-3">Device / Client</th>
+                  <th class="py-2.5 px-3">IP Address</th>
+                  <th class="py-2.5 px-3">Verification</th>
+                  <th class="py-2.5 px-3">Last Active (UTC)</th>
+                  <th class="py-2.5 px-3">Expires (UTC)</th>
+                  <th class="py-2.5 px-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="my-sessions-tbody" class="divide-y divide-slate-800 text-slate-300">
+                <tr><td colspan="6" class="py-6 text-center text-slate-500">Loading active sessions...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Invite Member Modal -->
+  <div id="invite-member-modal" class="fixed inset-0 z-[110] hidden items-center justify-center p-4 bg-black/70 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Invite Team Member">
+    <div class="w-full max-w-lg rounded-2xl bg-[#111a2b] border border-slate-700/80 shadow-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-white">Invite Team Member</h3>
+          <p class="text-xs text-slate-400">Assign a least-privilege role and explicit website boundaries.</p>
+        </div>
+        <button type="button" onclick="closeInviteModal()" class="text-slate-400 hover:text-white text-sm font-mono">✕</button>
+      </div>
+      <div id="invite-form-error" class="hidden p-3 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs"></div>
+      <div id="invite-created-url-box" class="hidden p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold text-emerald-300">Invitation Created</span>
+          <button type="button" onclick="copyTextToClipboard(document.getElementById('invite-created-url-text')?.textContent || '', this, 'Copy Link')" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold">Copy Link</button>
+        </div>
+        <div id="invite-delivery-note" class="text-[11px] text-emerald-200/80"></div>
+        <code id="invite-created-url-text" class="hidden block text-[11px] font-mono text-emerald-200 break-all bg-[#0c1322] p-2 rounded border border-emerald-500/20 select-all"></code>
+      </div>
+      <form id="invite-member-form" class="space-y-3.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="invite-email" class="block text-xs font-medium text-slate-300 mb-1">Work Email</label>
+            <input id="invite-email" type="email" required placeholder="analyst@company.com" class="w-full bg-[#0B1220] border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+          </div>
+          <div>
+            <label for="invite-full-name" class="block text-xs font-medium text-slate-300 mb-1">Full Name</label>
+            <input id="invite-full-name" type="text" placeholder="Jordan Lee" class="w-full bg-[#0B1220] border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+          </div>
+        </div>
+        <div>
+          <label for="invite-role-select" class="block text-xs font-medium text-slate-300 mb-1">Role</label>
+          <select id="invite-role-select" class="w-full bg-[#0B1220] border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+            <option value="viewer">Viewer (Read-only)</option>
+            <option value="analyst">Analyst (Forensics &amp; Verifications)</option>
+            <option value="admin">Admin (Website &amp; Alert Config)</option>
+            <option value="super_admin">Super Admin (Full Platform Control)</option>
+          </select>
+        </div>
+        <div class="space-y-2 p-3 rounded-xl bg-[#0B1220] border border-slate-800">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-200">Website Access Scope</span>
+            <label id="invite-all-sites-wrap" class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+              <input id="invite-all-sites-checkbox" type="checkbox" class="rounded border-slate-600">
+              <span>All Websites</span>
+            </label>
+          </div>
+          <div id="invite-sites-checklist" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto text-xs"></div>
+        </div>
+        <label id="invite-can-invite-wrap" class="hidden flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <input id="invite-can-invite-checkbox" type="checkbox" class="rounded border-slate-600">
+          <span>Allow this Admin to invite Analysts &amp; Viewers</span>
+        </label>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeInviteModal()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-semibold transition">Close</button>
+          <button id="invite-submit-btn" type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition">Send Invitation</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Member Modal -->
+  <div id="edit-member-modal" class="fixed inset-0 z-[110] hidden items-center justify-center p-4 bg-black/70 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Edit Team Member">
+    <div class="w-full max-w-lg rounded-2xl bg-[#111a2b] border border-slate-700/80 shadow-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-white">Edit Member Role &amp; Access</h3>
+          <p id="edit-member-subtitle" class="text-xs font-mono text-slate-400">—</p>
+        </div>
+        <button type="button" onclick="closeEditMemberModal()" class="text-slate-400 hover:text-white text-sm font-mono">✕</button>
+      </div>
+      <div id="edit-user-error" class="hidden p-3 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs"></div>
+      <form id="edit-member-form" class="space-y-3.5">
+        <input id="edit-user-id" type="hidden">
+        <div>
+          <label for="edit-user-fullname" class="block text-xs font-medium text-slate-300 mb-1">Full Name</label>
+          <input id="edit-user-fullname" type="text" required class="w-full bg-[#0B1220] border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="edit-user-role" class="block text-xs font-medium text-slate-300 mb-1">Role</label>
+            <select id="edit-user-role" class="w-full bg-[#0B1220] border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+              <option value="viewer">Viewer</option>
+              <option value="analyst">Analyst</option>
+              <option value="admin">Admin</option>
+              <option value="super_admin">Super Admin</option>
+            </select>
+          </div>
+          <div>
+            <label for="edit-user-status" class="block text-xs font-medium text-slate-300 mb-1">Account Status</label>
+            <select id="edit-user-status" class="w-full bg-[#0B1220] border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+              <option value="active">Active</option>
+              <option value="deactivated">Deactivated</option>
+              <option value="suspended">Suspended</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </div>
+        </div>
+        <div class="space-y-2 p-3 rounded-xl bg-[#0B1220] border border-slate-800">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-200">Permitted Websites</span>
+            <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+              <input id="edit-all-sites-checkbox" type="checkbox" class="rounded border-slate-600">
+              <span>All Websites</span>
+            </label>
+          </div>
+          <div id="edit-sites-checklist" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto text-xs"></div>
+        </div>
+        <label id="edit-can-invite-wrap" class="hidden flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <input id="edit-can-invite-checkbox" type="checkbox" class="rounded border-slate-600">
+          <span>Allow Admin to invite members</span>
+        </label>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeEditMemberModal()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-semibold transition">Cancel</button>
+          <button id="edit-user-save-btn" type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Roles & Permissions Slide-Over Drawer (Matches Mockup Right Card 1) -->
+  <div id="roles-permissions-drawer" class="fixed inset-0 z-[115] hidden justify-end bg-black/65 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Roles and Permissions">
+    <div class="w-full max-w-md h-full bg-[#111a2b] border-l border-slate-800 shadow-2xl flex flex-col">
+      <div class="px-6 py-5 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-white">Roles &amp; Permissions.</h3>
+          <p class="text-[11px] text-slate-400">Configure fine-grained capability toggles per RBAC role.</p>
+        </div>
+        <button type="button" onclick="closeRolesDrawer()" class="text-slate-400 hover:text-white text-sm font-mono">✕</button>
+      </div>
+      <div class="p-6 space-y-4 overflow-y-auto flex-1">
+        <div>
+          <label for="drawer-role-select" class="block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-1.5">Select Role</label>
+          <select id="drawer-role-select" class="w-full bg-[#0B1220] border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-indigo-500"></select>
+        </div>
+        <div id="drawer-role-readonly-note" class="hidden p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 text-[11px]"></div>
+        <div id="drawer-role-error" class="hidden p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs"></div>
+        <div id="drawer-permissions-list" class="space-y-4"></div>
+      </div>
+      <div class="px-6 py-4 border-t border-slate-800 flex items-center justify-end gap-2.5 bg-[#0e1626]">
+        <button type="button" onclick="closeRolesDrawer()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">Cancel</button>
+        <button id="drawer-role-save-btn" type="button" onclick="saveRolePermissions()" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- User Detail & Security Activity Drawer (Matches Mockup Right Card 2) -->
+  <div id="user-detail-drawer" class="fixed inset-0 z-[115] hidden justify-end bg-black/65 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Member Security Details">
+    <div class="w-full max-w-md h-full bg-[#111a2b] border-l border-slate-800 shadow-2xl flex flex-col">
+      <div class="px-6 py-5 border-b border-slate-800 flex items-start justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div id="drawer-user-avatar" class="w-11 h-11 rounded-full bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-white font-bold text-sm shrink-0">U</div>
+          <div class="min-w-0">
+            <h3 id="drawer-user-name" class="text-sm font-bold text-white truncate">—</h3>
+            <div id="drawer-user-email" class="text-[11px] font-mono text-slate-400 truncate">—</div>
+            <div class="flex items-center gap-1.5 mt-1">
+              <span id="drawer-user-role-pill" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">—</span>
+              <span id="drawer-user-status-pill" class="px-2 py-0.5 rounded-full text-[10px] font-bold">—</span>
+            </div>
+          </div>
+        </div>
+        <button type="button" onclick="closeUserDrawer()" class="text-slate-400 hover:text-white text-sm font-mono">✕</button>
+      </div>
+      <div class="p-6 space-y-5 overflow-y-auto flex-1">
+        <div class="flex items-center justify-between gap-2">
+          <select id="drawer-user-event-filter" class="bg-[#0B1220] border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+            <option value="ALL">Event Type: All</option>
+            <option value="login">Logins</option>
+            <option value="password">Password Changes</option>
+            <option value="role">Role &amp; Access Updates</option>
+            <option value="mfa">MFA Events</option>
+          </select>
+          <button id="drawer-revoke-user-sessions-btn" type="button" class="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition">Revoke Sessions</button>
+        </div>
+
+        <div id="drawer-user-sessions-summary" class="text-[11px] font-mono text-slate-400"></div>
+        <div id="drawer-user-timeline" class="space-y-3"></div>
+      </div>
+      <div class="px-6 py-4 border-t border-slate-800 flex items-center justify-between gap-2.5 bg-[#0e1626]">
+        <button type="button" onclick="closeUserDrawer()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">Close</button>
+        <button id="drawer-toggle-status-btn" type="button" class="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">Deactivate User</button>
+      </div>
+    </div>
+  </div>
 
     </main>
   </div>
@@ -1582,18 +2109,34 @@
       const list = document.getElementById('cmd-palette-list');
       if (!modal || !input || !list) return;
       const commands = [
-        { label: 'Overview Dashboard', hint: 'Overview', action: () => document.querySelector('[data-target="tab-overview"]')?.click() },
-        { label: 'Live Monitor', hint: 'Overview', action: () => document.querySelector('[data-target="tab-sessions"]')?.click() },
-        { label: 'Session Explorer & 2D Replay', hint: 'Detection', action: () => document.querySelector('[data-target="tab-explorer"]')?.click() },
-        { label: 'Attack Simulator', hint: 'Detection', action: () => document.querySelector('[data-target="tab-adversarial"]')?.click() },
-        { label: 'Benchmark Lab', hint: 'Intelligence', action: () => document.querySelector('[data-target="tab-experiments"]')?.click() },
-        { label: 'Sites & SDK', hint: 'Admin', action: () => document.querySelector('[data-target="tab-sites"]')?.click() },
-        { label: 'System Health', hint: 'Admin', action: () => document.querySelector('[data-target="tab-health"]')?.click() },
-        { label: 'Detection Settings', hint: 'Admin', action: () => document.querySelector('[data-target="tab-settings"]')?.click() },
+        { label: 'Overview Dashboard', hint: 'Overview', tab: 'tab-overview', action: () => document.querySelector('[data-target="tab-overview"]')?.click() },
+        { label: 'Live Monitor', hint: 'Overview', tab: 'tab-sessions', action: () => document.querySelector('[data-target="tab-sessions"]')?.click() },
+        { label: 'Session Explorer & 2D Replay', hint: 'Detection', tab: 'tab-explorer', action: () => document.querySelector('[data-target="tab-explorer"]')?.click() },
+        { label: 'Attack Simulator', hint: 'Detection', tab: 'tab-adversarial', action: () => document.querySelector('[data-target="tab-adversarial"]')?.click() },
+        { label: 'Benchmark Lab', hint: 'Intelligence', tab: 'tab-experiments', action: () => document.querySelector('[data-target="tab-experiments"]')?.click() },
+        { label: 'Sites & SDK', hint: 'Admin', tab: 'tab-sites', action: () => document.querySelector('[data-target="tab-sites"]')?.click() },
+        { label: 'Team Management & Roles', hint: 'Admin', tab: 'tab-team', action: () => document.querySelector('[data-target="tab-team"]')?.click() },
+        { label: 'System Health', hint: 'Admin', tab: 'tab-health', action: () => document.querySelector('[data-target="tab-health"]')?.click() },
+        { label: 'Detection Settings', hint: 'Admin', tab: 'tab-settings', action: () => document.querySelector('[data-target="tab-settings"]')?.click() },
+        { label: 'User Profile', hint: 'Account', tab: 'tab-profile', action: () => document.querySelector('[data-target="tab-profile"]')?.click() },
+        { label: 'Account Security (Password, MFA, Sessions)', hint: 'Account', tab: 'tab-security', action: () => document.querySelector('[data-target="tab-security"]')?.click() },
         { label: 'Toggle Light / Dark Mode', hint: 'Theme', action: () => toggleThemeMode() },
-        { label: 'Load Sample Demo Data', hint: 'Action', action: () => document.getElementById('seed-demo-btn')?.click() }
+        { label: 'Load Sample Demo Data', hint: 'Action', permBtn: 'seed-demo-btn', action: () => document.getElementById('seed-demo-btn')?.click() }
       ];
-      let selectedIdx = 0; let filtered = commands.slice();
+      function visibleCommands() {
+        return commands.filter(c => {
+          if (c.tab) {
+            const navBtn = document.querySelector(`[data-target="${c.tab}"]`);
+            if (navBtn && navBtn.classList.contains('hidden')) return false;
+          }
+          if (c.permBtn) {
+            const btn = document.getElementById(c.permBtn);
+            if (btn && btn.classList.contains('hidden')) return false;
+          }
+          return true;
+        });
+      }
+      let selectedIdx = 0; let filtered = visibleCommands();
       function render() {
         list.innerHTML = filtered.map((c, i) => `
           <button type="button" data-cmd-idx="${i}" class="cmd-item w-full flex items-center justify-between px-3 py-2 rounded-lg border border-transparent text-left text-slate-200 hover:bg-white/5 transition ${i === selectedIdx ? 'selected' : ''}">
@@ -1606,9 +2149,9 @@
           if (filtered[idx]) { closeCommandPalette(); filtered[idx].action(); }
         }));
       }
-      window.openCommandPalette = function () { modal.classList.remove('hidden'); modal.classList.add('flex'); input.value = ''; filtered = commands.slice(); selectedIdx = 0; render(); setTimeout(() => input.focus(), 20); };
+      window.openCommandPalette = function () { modal.classList.remove('hidden'); modal.classList.add('flex'); input.value = ''; filtered = visibleCommands(); selectedIdx = 0; render(); setTimeout(() => input.focus(), 20); };
       window.closeCommandPalette = function () { modal.classList.add('hidden'); modal.classList.remove('flex'); };
-      input.addEventListener('input', () => { const q = input.value.trim().toLowerCase(); filtered = commands.filter(c => c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q)); selectedIdx = 0; render(); });
+      input.addEventListener('input', () => { const q = input.value.trim().toLowerCase(); filtered = visibleCommands().filter(c => c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q)); selectedIdx = 0; render(); });
       input.addEventListener('keydown', e => {
         if (e.key === 'ArrowDown') { e.preventDefault(); selectedIdx = Math.min(filtered.length - 1, selectedIdx + 1); render(); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); selectedIdx = Math.max(0, selectedIdx - 1); render(); }

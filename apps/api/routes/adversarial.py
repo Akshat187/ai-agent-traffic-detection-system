@@ -20,7 +20,7 @@ from packages.generators.seed_data import (
 )
 from packages.core.features import extract_all_features
 from packages.version import MODEL_VERSION
-from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_admin
+from apps.api.auth import AdminPrincipal, extract_client_ip, record_audit_log, require_permission
 from apps.api.dependencies import get_detection_engine, DecisionEngine
 
 router = APIRouter(prefix="/api/v1/adversarial", tags=["Adversarial"])
@@ -73,7 +73,7 @@ class AdversarialRequest(BaseModel):
 def simulate_attack(
     payload: AdversarialRequest,
     request: Request,
-    admin: AdminPrincipal = Depends(require_admin),
+    admin: AdminPrincipal = Depends(require_permission("adversarial.run")),
     db: Session = Depends(get_db),
     engine: DecisionEngine = Depends(get_detection_engine),
 ) -> Dict[str, Any]:
