@@ -5,6 +5,7 @@ Schema v1.1 — separates raw telemetry, derived features, predictions, ground t
 
 from datetime import datetime
 from sqlalchemy import (
+    BigInteger,
     Column,
     String,
     Float,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     Index,
     PrimaryKeyConstraint,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import relationship
 from packages.database.db import Base
@@ -607,6 +609,7 @@ class RealtimeEventRecord(Base):
     site_id = Column(String(64), nullable=True, index=True)
     session_id = Column(String(64), nullable=True, index=True)
     sequence_key = Column(String(160), nullable=True, index=True)
+    commit_seq = Column(BigInteger, nullable=True)
     is_alert = Column(Boolean, nullable=False, default=False, index=True)
     origin_worker = Column(String(80), nullable=False)
     payload = Column(JSON, nullable=False, default=dict)
@@ -617,11 +620,29 @@ class RealtimeEventRecord(Base):
         Index("ix_rt_created_id", "created_at", "id"),
         Index("ix_rt_alert_id", "is_alert", "id"),
         Index("ix_rt_site_id_id", "site_id", "id"),
+        Index("ix_rt_commit_seq", "commit_seq", unique=True),
+        Index("ix_rt_site_commit_seq", "site_id", "commit_seq"),
+        Index(
+            "ix_rt_unpromoted",
+            "id",
+            postgresql_where=text("commit_seq IS NULL"),
+            sqlite_where=text("commit_seq IS NULL"),
+        ),
     )
 
 
+class RealtimeDeliverySequence(Base):
+    """Single-row monotonic commit sequence counter resilient to event pruning."""
+
+    __tablename__ = "realtime_delivery_seq"
+
+    id = Column(Integer, primary_key=True)
+    last_commit_seq = Column(BigInteger, nullable=False, default=0)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class RealtimeConsumerCursor(Base):
-    """Persistent consumer checkpoint bound to an authenticated user + client_id."""
+    """Persistent consumer checkpoint bound to an authenticated user + site scope + client_id."""
 
     __tablename__ = "realtime_consumer_cursors"
 
@@ -630,7 +651,7 @@ class RealtimeConsumerCursor(Base):
     user_id = Column(String(64), nullable=True, index=True)
     client_id = Column(String(80), nullable=False)
     site_scope = Column(String(64), nullable=False, default="ALL")
-    last_acked_cursor = Column(Integer, nullable=False, default=0)
+    last_acked_cursor = Column(BigInteger, nullable=False, default=0)
     last_acked_event_id = Column(String(64), nullable=True)
     last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -645,7 +666,7 @@ class RealtimeEventAck(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     consumer_key = Column(String(160), nullable=False, index=True)
     event_id = Column(String(64), nullable=False, index=True)
-    event_cursor = Column(Integer, nullable=False, default=0, index=True)
+    event_cursor = Column(BigInteger, nullable=False, default=0, index=True)
     acked_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
     __table_args__ = (

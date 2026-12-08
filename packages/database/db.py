@@ -62,6 +62,7 @@ def _add_missing_columns_and_indexes() -> None:
     insp = inspect(engine)
     is_sqlite = (engine.dialect.name == "sqlite")
     existing_tables = set(insp.get_table_names())
+    added_rt_commit_seq = False
     with engine.begin() as conn:
         for table in Base.metadata.sorted_tables:
             if table.name not in existing_tables:
@@ -70,6 +71,8 @@ def _add_missing_columns_and_indexes() -> None:
             for col in table.columns:
                 if col.name in present_cols:
                     continue
+                if table.name == "realtime_events" and col.name == "commit_seq":
+                    added_rt_commit_seq = True
                 col_type = col.type.compile(dialect=engine.dialect)
                 ddl = f'ALTER TABLE {table.name} ADD COLUMN {col.name} {col_type}'
                 default = getattr(col.default, "arg", None)
@@ -172,6 +175,31 @@ def _add_missing_columns_and_indexes() -> None:
                     "  AND (notes IS NULL OR notes NOT LIKE 'consented_human_study%')"
                     ")"
                 ))
+
+        if added_rt_commit_seq and "realtime_events" in existing_tables:
+            conn.execute(text(
+                "UPDATE realtime_events SET commit_seq = id WHERE commit_seq IS NULL"
+            ))
+        if "realtime_delivery_seq" in set(inspect(conn).get_table_names()):
+            seq_exists = conn.execute(
+                text("SELECT 1 FROM realtime_delivery_seq WHERE id = 1")
+            ).first()
+            if seq_exists is None:
+                max_seq = 0
+                if "realtime_events" in existing_tables:
+                    max_seq = int(
+                        conn.execute(
+                            text("SELECT COALESCE(MAX(commit_seq), 0) FROM realtime_events")
+                        ).scalar()
+                        or 0
+                    )
+                conn.execute(
+                    text(
+                        "INSERT INTO realtime_delivery_seq (id, last_commit_seq, updated_at) "
+                        "VALUES (1, :seq, CURRENT_TIMESTAMP)"
+                    ),
+                    {"seq": max_seq},
+                )
 
 
 EXPECTED_SCHEMA_REVISION = "0005_durable_ws_delivery"

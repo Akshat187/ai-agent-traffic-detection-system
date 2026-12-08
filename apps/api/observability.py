@@ -205,6 +205,7 @@ class MetricsRegistry:
         duplicate_acks: int = 0,
         catchup_sent: int = 0,
         spooled: int = 0,
+        spool_dropped: int = 0,
         delivery_lag_ms: Optional[float] = None,
     ) -> None:
         with self._lock:
@@ -230,6 +231,8 @@ class MetricsRegistry:
                 self._add_delta_locked("ws_catchup_total", float(catchup_sent))
             if spooled:
                 self._add_delta_locked("ws_spool_total", float(spooled))
+            if spool_dropped:
+                self._add_delta_locked("ws_spool_drop_total", float(spool_dropped))
             if delivery_lag_ms is not None and delivery_lag_ms >= 0.0:
                 self._add_delta_locked("ws_lag_ms_sum", float(delivery_lag_ms))
                 self._add_delta_locked("ws_lag_ms_count", 1.0)
@@ -796,6 +799,7 @@ class MetricsRegistry:
                     "duplicate_acks": int(round(counters.get("ws_ack_dup_total", 0.0))),
                     "catchup_sent": int(round(counters.get("ws_catchup_total", 0.0))),
                     "spooled_events": int(round(counters.get("ws_spool_total", 0.0))),
+                    "spool_dropped": int(round(counters.get("ws_spool_drop_total", 0.0))),
                     "spooled_queue_depth": int(ws_status.get("spooled_events", 0)),
                     "pending_acks": int(ws_status.get("pending_acks", self._ws_pending_acks)),
                     "avg_delivery_lag_ms": ws_avg_lag_ms,
@@ -954,6 +958,12 @@ class MetricsRegistry:
             "# HELP sentineltrace_websocket_persist_errors_total Realtime DB persistence failures",
             "# TYPE sentineltrace_websocket_persist_errors_total counter",
             f'sentineltrace_websocket_persist_errors_total {rt_info["persist_errors"]}',
+            "# HELP sentineltrace_websocket_spool_dropped_total Realtime events dropped after in-memory spool overflow",
+            "# TYPE sentineltrace_websocket_spool_dropped_total counter",
+            f'sentineltrace_websocket_spool_dropped_total {rt_info["spool_dropped"]}',
+            "# HELP sentineltrace_websocket_spool_depth Current volatile in-memory spooled event backlog",
+            "# TYPE sentineltrace_websocket_spool_depth gauge",
+            f'sentineltrace_websocket_spool_depth {rt_info["spooled_queue_depth"]}',
             "# HELP sentineltrace_websocket_delivery_lag_ms Average ACK delivery lag in milliseconds",
             "# TYPE sentineltrace_websocket_delivery_lag_ms gauge",
             f'sentineltrace_websocket_delivery_lag_ms {float(rt_info["avg_delivery_lag_ms"]):.2f}',

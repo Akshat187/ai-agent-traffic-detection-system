@@ -42,7 +42,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -69,6 +69,7 @@ from apps.api.observability import metrics_registry
 from packages.database.db import get_db
 from packages.database.models import (
     RealtimeConsumerCursor,
+    RealtimeDeliverySequence,
     RealtimeEventAck,
     RealtimeEventRecord,
 )
@@ -96,13 +97,17 @@ _ALLOWED_WS_FIELDS = (
     "is_alert",
     "origin_worker",
     "cursor",
+    "durable",
     "delivery_attempt",
 )
 
 _MAX_SEEN_EVENT_IDS = 4096
 _MAX_SOCKET_SEEN_IDS = 2048
 _MAX_DB_SPOOL_SIZE = 2048
+_MAX_PENDING_ACKS_PER_SOCKET = 2000
 _SAFE_CLIENT_ID_RE = re.compile(r"[^a-zA-Z0-9_.\-:]")
+_PROMOTE_LOCK = threading.Lock()
+_PG_PROMOTE_ADVISORY_KEY = 74829103
 
 
 def _utcnow() -> datetime:
@@ -176,15 +181,23 @@ def _normalize_client_id(raw_client_id: Optional[str]) -> Optional[str]:
     return cleaned or None
 
 
+def _normalize_site_scope(site_scope: Optional[str]) -> str:
+    cleaned = _SAFE_CLIENT_ID_RE.sub("", str(site_scope or "ALL").strip())[:40]
+    return cleaned or "ALL"
+
+
 def build_consumer_key(
-    principal: AdminPrincipal, client_id: Optional[str]
+    principal: AdminPrincipal,
+    client_id: Optional[str],
+    site_scope: str = "ALL",
 ) -> Optional[str]:
-    """Binds durable consumer checkpoints strictly to an authenticated principal + client_id."""
+    """Binds durable consumer checkpoints strictly to authenticated principal + site scope + client_id."""
     clean_cid = _normalize_client_id(client_id)
     if not clean_cid:
         return None
+    clean_scope = _normalize_site_scope(site_scope)
     actor_key = principal.user_id or f"apikey:{principal.username}"
-    return f"{actor_key}:{clean_cid}"[:160]
+    return f"{actor_key}:{clean_scope}:{clean_cid}"[:160]
 
 
 def sanitize_ws_event(payload: Dict[str, Any], *, worker_id: str) -> Dict[str, Any]:
@@ -270,12 +283,158 @@ def _row_to_wire_payload(
     if row.session_id is not None:
         item.setdefault("session_id", row.session_id)
     item["is_alert"] = bool(row.is_alert)
-    item["cursor"] = int(row.id)
+    item["durable"] = True
+    if row.commit_seq is not None:
+        item["cursor"] = int(row.commit_seq)
+    else:
+        item.pop("cursor", None)
     if include_origin:
         item.setdefault("origin_worker", row.origin_worker)
     else:
         item.pop("origin_worker", None)
     return item
+
+
+def promote_committed_events_sync(
+    db: Optional[Session] = None,
+    *,
+    batch_limit: int = 500,
+    target_event_id: Optional[str] = None,
+) -> Tuple[int, Optional[int]]:
+    """
+    Gap-safe committed cursor assigner.
+
+    Assigns strictly monotonic, contiguous ``commit_seq`` values ONLY to rows whose inserting
+    transaction has already committed and is visible in commit order. Prevents concurrent
+    transactions that obtain lower auto-increment ``id``s and commit slowly from ever being
+    skipped past higher-numbered faster commits.
+
+    Returns ``(promoted_count, target_commit_seq_if_requested)``.
+    """
+    owns = db is None
+    with _PROMOTE_LOCK:
+        session = db
+        try:
+            if owns:
+                session = db_module.SessionLocal()
+
+            # Fast probe: skip locking if no committed unpromoted rows exist
+            unpromoted_exists = (
+                session.query(RealtimeEventRecord.id)
+                .filter(RealtimeEventRecord.commit_seq.is_(None))
+                .limit(1)
+                .first()
+            )
+            if unpromoted_exists is None:
+                target_seq: Optional[int] = None
+                if target_event_id:
+                    found = (
+                        session.query(RealtimeEventRecord.commit_seq)
+                        .filter(RealtimeEventRecord.event_id == target_event_id)
+                        .first()
+                    )
+                    if found and found[0] is not None:
+                        target_seq = int(found[0])
+                return 0, target_seq
+
+            bind = session.get_bind()
+            dialect = bind.dialect.name if bind is not None else "sqlite"
+            if dialect == "postgresql":
+                session.execute(
+                    text("SELECT pg_advisory_xact_lock(:k)"),
+                    {"k": _PG_PROMOTE_ADVISORY_KEY},
+                )
+                session.execute(
+                    text(
+                        "INSERT INTO realtime_delivery_seq (id, last_commit_seq, updated_at) "
+                        "VALUES (1, 0, CURRENT_TIMESTAMP) ON CONFLICT (id) DO NOTHING"
+                    )
+                )
+                seq_row = (
+                    session.query(RealtimeDeliverySequence)
+                    .filter(RealtimeDeliverySequence.id == 1)
+                    .with_for_update()
+                    .first()
+                )
+            else:
+                if dialect == "sqlite":
+                    session.execute(
+                        text(
+                            "INSERT OR IGNORE INTO realtime_delivery_seq (id, last_commit_seq, updated_at) "
+                            "VALUES (1, 0, CURRENT_TIMESTAMP)"
+                        )
+                    )
+                    # Take write lock before SELECT so concurrent workers cannot overlap commit_seq assignment
+                    session.execute(
+                        text(
+                            "UPDATE realtime_delivery_seq SET updated_at = CURRENT_TIMESTAMP WHERE id = 1"
+                        )
+                    )
+                seq_row = (
+                    session.query(RealtimeDeliverySequence)
+                    .filter(RealtimeDeliverySequence.id == 1)
+                    .first()
+                )
+                if seq_row is None:
+                    seq_row = RealtimeDeliverySequence(
+                        id=1, last_commit_seq=0, updated_at=_utcnow()
+                    )
+                    session.add(seq_row)
+                    session.flush()
+
+            max_existing = int(
+                session.query(func.max(RealtimeEventRecord.commit_seq)).scalar() or 0
+            )
+            cur_seq = max(int(seq_row.last_commit_seq or 0), max_existing)
+            total_promoted = 0
+
+            while True:
+                rows = (
+                    session.query(RealtimeEventRecord)
+                    .filter(RealtimeEventRecord.commit_seq.is_(None))
+                    .order_by(RealtimeEventRecord.id.asc())
+                    .limit(batch_limit)
+                    .all()
+                )
+                if not rows:
+                    break
+                for row in rows:
+                    cur_seq += 1
+                    row.commit_seq = cur_seq
+                    base_payload = (
+                        dict(row.payload) if isinstance(row.payload, dict) else {}
+                    )
+                    base_payload["cursor"] = cur_seq
+                    base_payload["durable"] = True
+                    row.payload = base_payload
+                seq_row.last_commit_seq = cur_seq
+                seq_row.updated_at = _utcnow()
+                session.flush()
+                total_promoted += len(rows)
+                if len(rows) < batch_limit:
+                    break
+
+            target_seq = None
+            if target_event_id:
+                found = (
+                    session.query(RealtimeEventRecord.commit_seq)
+                    .filter(RealtimeEventRecord.event_id == target_event_id)
+                    .first()
+                )
+                if found and found[0] is not None:
+                    target_seq = int(found[0])
+
+            if owns:
+                session.commit()
+            return total_promoted, target_seq
+        except Exception as exc:
+            if owns and session is not None:
+                session.rollback()
+            logger.warning("ws_promote_commit_seq_failed err=%s", type(exc).__name__)
+            return 0, None
+        finally:
+            if owns and session is not None:
+                session.close()
 
 
 def persist_realtime_event_in_session(
@@ -286,7 +445,7 @@ def persist_realtime_event_in_session(
 ) -> Tuple[Dict[str, Any], bool]:
     """
     Idempotently inserts an event into ``realtime_events`` inside the caller's open SQLAlchemy
-    transaction, returning ``(normalized_event_with_cursor, newly_inserted)``.
+    transaction with ``commit_seq=None`` (promoted monotonically upon visibility after commit).
     """
     clean = sanitize_ws_event(payload, worker_id=worker_id)
     existing = (
@@ -295,7 +454,11 @@ def persist_realtime_event_in_session(
         .first()
     )
     if existing is not None:
-        clean["cursor"] = int(existing.id)
+        if existing.commit_seq is not None:
+            clean["cursor"] = int(existing.commit_seq)
+        else:
+            clean.pop("cursor", None)
+        clean["durable"] = True
         return clean, False
 
     ts = clean.get("timestamp")
@@ -305,13 +468,19 @@ def persist_realtime_event_in_session(
         else _utcnow()
     )
     expires_at = created_at + timedelta(hours=_resolve_retention_hours())
-    wire = {k: v for k, v in clean.items() if k != "origin_worker"}
+    wire = {
+        k: v
+        for k, v in clean.items()
+        if k not in ("origin_worker", "cursor", "durable")
+    }
+    wire["durable"] = True
     rec = RealtimeEventRecord(
         event_id=clean["event_id"],
         event_type=str(clean.get("event_type") or "session.classified"),
         site_id=clean.get("site_id"),
         session_id=clean.get("session_id"),
         sequence_key=_build_sequence_key(clean),
+        commit_seq=None,
         is_alert=bool(clean.get("is_alert", False)),
         origin_worker=str(clean.get("origin_worker") or worker_id),
         payload=wire,
@@ -320,9 +489,8 @@ def persist_realtime_event_in_session(
     )
     db.add(rec)
     db.flush()
-    cursor_val = int(rec.id)
-    clean["cursor"] = cursor_val
-    rec.payload = {**wire, "cursor": cursor_val}
+    clean.pop("cursor", None)
+    clean["durable"] = True
     return clean, True
 
 
@@ -338,6 +506,7 @@ class _PendingAck:
 
 
 class _RealtimeAckRequest(BaseModel):
+    site_id: str = Field(default="ALL", max_length=64)
     client_id: Optional[str] = Field(default=None, max_length=80)
     event_ids: List[str] = Field(default_factory=list, max_length=500)
     cursor: Optional[int] = Field(default=None, ge=0)
@@ -349,22 +518,39 @@ class ConnectionManager:
     event delivery backed by ``realtime_events`` + Redis Pub/Sub low-latency fan-out.
     """
 
-    def __init__(self, worker_id: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        worker_id: Optional[str] = None,
+        *,
+        max_db_spool_size: Optional[int] = None,
+    ) -> None:
         self.worker_id: str = worker_id or WORKER_ID
+        self._max_db_spool_size: int = max(
+            1,
+            int(
+                max_db_spool_size
+                if max_db_spool_size is not None
+                else _MAX_DB_SPOOL_SIZE
+            ),
+        )
         self.active_connections: Dict[str, List[WebSocket]] = {}
         self._ws_refs: Dict[int, WebSocket] = {}
         self._ws_scopes: Dict[int, Optional[FrozenSet[str]]] = {}
+        self._ws_site_scopes: Dict[int, str] = {}
         self._ws_consumers: Dict[int, str] = {}
+        self._ws_revalidators: Dict[int, Any] = {}
         self._seen_events: "OrderedDict[str, float]" = OrderedDict()
         self._socket_sent_ids: Dict[int, "OrderedDict[str, float]"] = {}
         self._socket_acked_ids: Dict[int, "OrderedDict[str, float]"] = {}
         self._pending_acks: Dict[int, Dict[str, _PendingAck]] = {}
-        self._pending_db_spool: Deque[Dict[str, Any]] = deque(maxlen=_MAX_DB_SPOOL_SIZE)
+        self._pending_db_spool: Deque[Dict[str, Any]] = deque()
+        self._spool_lock = threading.Lock()
         self._persist_lock = threading.Lock()
         self._pubsub_status: str = "disabled"  # connected | reconnecting | disabled
         self._db_cursor: int = 0
         self._last_db_poll_mono: float = 0.0
         self._last_retry_check_mono: float = 0.0
+        self._last_reauth_mono: float = 0.0
         self._bus_task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
         self._last_reported_condition: Optional[str] = None
@@ -426,6 +612,8 @@ class ConnectionManager:
             condition = "healthy"
             backend = "database"
 
+        with self._spool_lock:
+            spooled_len = len(self._pending_db_spool)
         return {
             "type": "ws_status",
             "status": condition,
@@ -435,18 +623,20 @@ class ConnectionManager:
             "pubsub_status": self._pubsub_status,
             "active_connections": self.connection_count(),
             "pending_acks": self.pending_ack_count(),
-            "spooled_events": len(self._pending_db_spool),
+            "spooled_events": spooled_len,
+            "spool_capacity": self._max_db_spool_size,
             "db_cursor": self._db_cursor,
             "worker_id": self.worker_id,
             "timestamp": time.time(),
         }
 
     def _init_db_cursor_sync(self) -> int:
+        promote_committed_events_sync()
         db = None
         try:
             db = db_module.SessionLocal()
-            max_id = db.query(func.max(RealtimeEventRecord.id)).scalar()
-            return int(max_id or 0)
+            max_seq = db.query(func.max(RealtimeEventRecord.commit_seq)).scalar()
+            return int(max_seq or 0)
         except Exception as exc:
             logger.warning("ws_init_db_cursor_failed err=%s", type(exc).__name__)
             return 0
@@ -486,12 +676,22 @@ class ConnectionManager:
     ) -> bool:
         ws_id = id(ws)
         event_id = str(clean_payload.get("event_id") or "")
+        if (
+            attempt == 1
+            and event_id
+            and event_id in self._socket_acked_ids.get(ws_id, ())
+        ):
+            metrics_registry.record_ws_event(deduped=1)
+            return True
         if attempt == 1 and not self._remember_socket_event(ws_id, event_id):
             metrics_registry.record_ws_event(deduped=1)
             return True
 
         wire = {k: v for k, v in clean_payload.items() if k != "origin_worker"}
         wire["delivery_attempt"] = attempt
+        wire["durable"] = bool(
+            wire.get("durable", True) and wire.get("cursor") is not None
+        )
         if is_catchup:
             wire["catchup"] = True
         if attempt > 1:
@@ -506,14 +706,20 @@ class ConnectionManager:
             metrics_registry.record_ws_event(errors=1)
             return False
 
-        if event_id:
+        if event_id and wire["durable"] and wire.get("cursor") is not None:
             now_mono = time.monotonic()
             pending = self._pending_acks.setdefault(ws_id, {})
             existing = pending.get(event_id)
             if existing is None:
+                if len(pending) >= _MAX_PENDING_ACKS_PER_SOCKET:
+                    oldest_key = next(iter(pending))
+                    pending.pop(oldest_key, None)
+                    logger.warning(
+                        "ws_pending_ack_cap_evicted dropped_event_id=%s", oldest_key
+                    )
                 pending[event_id] = _PendingAck(
                     event_id=event_id,
-                    cursor=int(wire.get("cursor") or 0),
+                    cursor=int(wire["cursor"]),
                     wire=wire,
                     site_id=wire.get("site_id"),
                     first_sent_mono=now_mono,
@@ -609,13 +815,17 @@ class ConnectionManager:
         alerts_only: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int, bool]:
         """
-        Loads one keyset-paginated slice from ``realtime_events`` ordered strictly by ``id ASC``.
-        Enforces site access scope and skips events already acknowledged by ``consumer_key``.
+        Loads one keyset-paginated slice from ``realtime_events`` ordered strictly by
+        gap-safe ``commit_seq ASC``. Promotes any newly committed unpromoted events first so
+        late-committing lower ``id`` transactions are never skipped.
         """
+        promote_committed_events_sync()
         db = None
         try:
             db = db_module.SessionLocal()
-            q = db.query(RealtimeEventRecord)
+            q = db.query(RealtimeEventRecord).filter(
+                RealtimeEventRecord.commit_seq.isnot(None)
+            )
             if alerts_only:
                 q = q.filter(RealtimeEventRecord.is_alert.is_(True))
             if site_scope != "ALL":
@@ -628,14 +838,18 @@ class ConnectionManager:
                 q = q.filter(RealtimeEventRecord.site_id.in_(tuple(allowed_site_ids)))
 
             if after_id > 0:
-                q = q.filter(RealtimeEventRecord.id > after_id)
+                q = q.filter(RealtimeEventRecord.commit_seq > after_id)
             elif since_ts > 0.0:
                 dt_since = datetime.fromtimestamp(since_ts, tz=timezone.utc).replace(
                     tzinfo=None
                 )
                 q = q.filter(RealtimeEventRecord.created_at >= dt_since)
 
-            rows = q.order_by(RealtimeEventRecord.id.asc()).limit(page_size + 1).all()
+            rows = (
+                q.order_by(RealtimeEventRecord.commit_seq.asc())
+                .limit(page_size + 1)
+                .all()
+            )
             has_more = len(rows) > page_size
             page_rows = rows[:page_size]
             if not page_rows:
@@ -654,7 +868,7 @@ class ConnectionManager:
                 )
                 acked_set = {str(r[0]) for r in acked_rows}
 
-            next_cursor = int(page_rows[-1].id)
+            next_cursor = int(page_rows[-1].commit_seq)
             items = [
                 _row_to_wire_payload(r, include_origin=False)
                 for r in page_rows
@@ -696,6 +910,30 @@ class ConnectionManager:
             cursor = next_cursor
         return all_items
 
+    def _load_recent_acked_ids_sync(
+        self, consumer_key: str, after_cursor: int
+    ) -> List[str]:
+        db = None
+        try:
+            db = db_module.SessionLocal()
+            rows = (
+                db.query(RealtimeEventAck.event_id)
+                .filter(
+                    RealtimeEventAck.consumer_key == consumer_key,
+                    RealtimeEventAck.event_cursor > after_cursor,
+                )
+                .order_by(RealtimeEventAck.event_cursor.desc())
+                .limit(_MAX_SOCKET_SEEN_IDS)
+                .all()
+            )
+            return [str(r[0]) for r in rows]
+        except Exception as exc:
+            logger.debug("ws_load_acked_ids_failed err=%s", type(exc).__name__)
+            return []
+        finally:
+            if db is not None:
+                db.close()
+
     async def connect(
         self,
         websocket: WebSocket,
@@ -708,20 +946,20 @@ class ConnectionManager:
         client_id: Optional[str] = None,
         user_id: Optional[str] = None,
         page_size: Optional[int] = None,
+        revalidator: Optional[Any] = None,
     ) -> None:
         clean_site = (site_id or "ALL").strip() or "ALL"
         await websocket.accept()
         ws_id = id(websocket)
         self._ws_refs[ws_id] = websocket
         self._ws_scopes[ws_id] = allowed_site_ids
+        self._ws_site_scopes[ws_id] = clean_site
         if consumer_key:
             self._ws_consumers[ws_id] = consumer_key
-        conns = self.active_connections.setdefault(clean_site, [])
-        if websocket not in conns:
-            conns.append(websocket)
-        metrics_registry.set_ws_connections(self.connection_count())
+        if revalidator is not None:
+            self._ws_revalidators[ws_id] = revalidator
 
-        # Send immediate realtime health status frame so UI knows live transport mode
+        # Send immediate realtime health status frame before catch-up
         try:
             await asyncio.wait_for(
                 websocket.send_json(self.get_status_snapshot()), timeout=2.0
@@ -729,7 +967,8 @@ class ConnectionManager:
         except Exception as exc:
             logger.debug("ws_initial_status_send_failed err=%s", type(exc).__name__)
 
-        # Cursor-based durable catch-up across unlimited pages
+        # Cursor-based durable catch-up BEFORE joining active live broadcast buckets
+        # so out-of-order live/polled deliveries cannot precede ordered catch-up pages.
         after_cursor, eff_ts, should_catchup = await asyncio.to_thread(
             self._resolve_resume_state_sync,
             consumer_key=consumer_key,
@@ -739,10 +978,18 @@ class ConnectionManager:
             since_ts=since_ts,
             since_id=since_id,
         )
+        if consumer_key:
+            acked_eids = await asyncio.to_thread(
+                self._load_recent_acked_ids_sync, consumer_key, after_cursor
+            )
+            for eid in acked_eids:
+                self._remember_socket_ack(ws_id, eid)
+
+        limit_n = _resolve_catchup_page_size(page_size)
+        cur = after_cursor
+        cur_ts = eff_ts if cur == 0 else 0.0
+        catchup_failed = False
         if should_catchup:
-            limit_n = _resolve_catchup_page_size(page_size)
-            cur = after_cursor
-            cur_ts = eff_ts if cur == 0 else 0.0
             while True:
                 items, next_cursor, has_more = await asyncio.to_thread(
                     self._load_catchup_page_sync,
@@ -758,19 +1005,47 @@ class ConnectionManager:
                         websocket, ev, is_catchup=True, attempt=1
                     )
                     if not ok:
+                        catchup_failed = True
                         has_more = False
                         break
                     metrics_registry.record_ws_event(catchup_sent=1, delivered=1)
                 if not has_more or next_cursor <= cur:
+                    cur = max(cur, next_cursor)
                     break
                 cur = next_cursor
                 cur_ts = 0.0
+
+        if catchup_failed:
+            self.disconnect(websocket, site_id=clean_site)
+            return
+
+        conns = self.active_connections.setdefault(clean_site, [])
+        if websocket not in conns:
+            conns.append(websocket)
+        metrics_registry.set_ws_connections(self.connection_count())
+
+        # Delta sweep after live enrollment catches any event committed during catch-up
+        if should_catchup and cur > 0:
+            items, _, _ = await asyncio.to_thread(
+                self._load_catchup_page_sync,
+                site_scope=clean_site,
+                after_id=cur,
+                since_ts=0.0,
+                allowed_site_ids=allowed_site_ids,
+                consumer_key=consumer_key,
+                page_size=limit_n,
+            )
+            for ev in items:
+                if await self._send_ws_frame(websocket, ev, is_catchup=True, attempt=1):
+                    metrics_registry.record_ws_event(catchup_sent=1, delivered=1)
 
     def disconnect(self, websocket: WebSocket, site_id: Optional[str] = None) -> None:
         ws_id = id(websocket)
         self._ws_refs.pop(ws_id, None)
         self._ws_scopes.pop(ws_id, None)
+        self._ws_site_scopes.pop(ws_id, None)
         self._ws_consumers.pop(ws_id, None)
+        self._ws_revalidators.pop(ws_id, None)
         self._socket_sent_ids.pop(ws_id, None)
         self._socket_acked_ids.pop(ws_id, None)
         self._pending_acks.pop(ws_id, None)
@@ -795,88 +1070,130 @@ class ConnectionManager:
         *,
         spool_on_error: bool = True,
     ) -> Tuple[Dict[str, Any], bool]:
-        """Persists ``clean`` synchronously under lock with DB-failure spool fallback."""
+        """Persists ``clean`` synchronously under lock and assigns gap-safe ``commit_seq``."""
         with self._persist_lock:
             db = None
+            persisted_ok = False
             try:
-                db = db_module.SessionLocal()
-                saved, inserted = persist_realtime_event_in_session(
-                    db,
-                    clean,
-                    worker_id=self.worker_id,
-                )
-                db.commit()
-                if inserted:
-                    metrics_registry.record_ws_event(persisted=1)
-                return saved, True
-            except IntegrityError:
-                if db is not None:
-                    db.rollback()
-                    existing = (
-                        db.query(RealtimeEventRecord)
-                        .filter(RealtimeEventRecord.event_id == clean["event_id"])
-                        .first()
+                try:
+                    db = db_module.SessionLocal()
+                    saved, inserted = persist_realtime_event_in_session(
+                        db,
+                        clean,
+                        worker_id=self.worker_id,
                     )
-                    if existing is not None:
-                        clean["cursor"] = int(existing.id)
-                return clean, True
-            except Exception as exc:
-                if db is not None:
-                    db.rollback()
-                metrics_registry.record_ws_event(persist_errors=1)
-                logger.error(
-                    "ws_persist_db_failed event_id=%s site_id=%s err=%s",
-                    clean.get("event_id"),
-                    clean.get("site_id"),
-                    type(exc).__name__,
-                )
-                if spool_on_error:
-                    metrics_registry.record_ws_event(spooled=1)
-                    self._pending_db_spool.append(dict(clean))
+                    db.commit()
+                    if inserted:
+                        metrics_registry.record_ws_event(persisted=1)
+                    persisted_ok = True
+                except IntegrityError:
+                    if db is not None:
+                        db.rollback()
+                    persisted_ok = True
+                    saved = dict(clean)
+                except Exception as exc:
+                    if db is not None:
+                        db.rollback()
+                    metrics_registry.record_ws_event(persist_errors=1)
+                    logger.error(
+                        "ws_persist_db_failed event_id=%s site_id=%s err=%s",
+                        clean.get("event_id"),
+                        clean.get("site_id"),
+                        type(exc).__name__,
+                    )
+                    volatile_copy = dict(clean)
+                    volatile_copy.pop("cursor", None)
+                    volatile_copy["durable"] = False
+                    if spool_on_error:
+                        with self._spool_lock:
+                            if len(self._pending_db_spool) >= self._max_db_spool_size:
+                                dropped = self._pending_db_spool.popleft()
+                                metrics_registry.record_ws_event(spool_dropped=1)
+                                logger.error(
+                                    "ws_db_spool_overflow dropped_event_id=%s site_id=%s capacity=%d",
+                                    dropped.get("event_id"),
+                                    dropped.get("site_id"),
+                                    self._max_db_spool_size,
+                                )
+                            metrics_registry.record_ws_event(spooled=1)
+                            self._pending_db_spool.append(dict(volatile_copy))
+                    return volatile_copy, False
+
+                if persisted_ok and db is not None:
+                    try:
+                        _, seq = promote_committed_events_sync(
+                            db=db, target_event_id=clean["event_id"]
+                        )
+                        db.commit()
+                        if seq is not None:
+                            saved["cursor"] = int(seq)
+                    except Exception as exc:
+                        db.rollback()
+                        logger.warning(
+                            "ws_post_persist_promote_failed event_id=%s err=%s",
+                            clean.get("event_id"),
+                            type(exc).__name__,
+                        )
+                    saved["durable"] = True
+                    return saved, True
                 return clean, False
             finally:
                 if db is not None:
                     db.close()
 
     def flush_pending_db_events_sync(self) -> int:
-        """Replays spooled events into ``realtime_events`` once DB connectivity recovers."""
-        if not self._pending_db_spool:
+        """Replays spooled volatile events into ``realtime_events`` once DB connectivity recovers."""
+        with self._spool_lock:
+            pending_count = len(self._pending_db_spool)
+        if pending_count == 0:
             return 0
         flushed = 0
-        pending_count = len(self._pending_db_spool)
         for _ in range(pending_count):
-            if not self._pending_db_spool:
-                break
-            item = self._pending_db_spool.popleft()
+            with self._spool_lock:
+                if not self._pending_db_spool:
+                    break
+                item = self._pending_db_spool.popleft()
             _, ok = self._persist_db_event_sync(item, spool_on_error=False)
             if ok:
                 flushed += 1
             else:
-                self._pending_db_spool.appendleft(item)
+                with self._spool_lock:
+                    if len(self._pending_db_spool) >= self._max_db_spool_size:
+                        dropped = self._pending_db_spool.pop()
+                        metrics_registry.record_ws_event(spool_dropped=1)
+                        logger.error(
+                            "ws_db_spool_overflow dropped_event_id=%s site_id=%s capacity=%d",
+                            dropped.get("event_id"),
+                            dropped.get("site_id"),
+                            self._max_db_spool_size,
+                        )
+                    self._pending_db_spool.appendleft(item)
                 break
         if flushed > 0:
-            logger.info(
-                "ws_db_spool_flushed count=%d remaining=%d",
-                flushed,
-                len(self._pending_db_spool),
-            )
+            with self._spool_lock:
+                rem = len(self._pending_db_spool)
+            logger.info("ws_db_spool_flushed count=%d remaining=%d", flushed, rem)
         return flushed
 
     def _poll_db_events_sync(self) -> List[Dict[str, Any]]:
         self.flush_pending_db_events_sync()
+        promote_committed_events_sync()
         db = None
         try:
             db = db_module.SessionLocal()
             rows = (
                 db.query(RealtimeEventRecord)
-                .filter(RealtimeEventRecord.id > self._db_cursor)
-                .order_by(RealtimeEventRecord.id.asc())
+                .filter(
+                    RealtimeEventRecord.commit_seq.isnot(None),
+                    RealtimeEventRecord.commit_seq > self._db_cursor,
+                )
+                .order_by(RealtimeEventRecord.commit_seq.asc())
                 .limit(200)
                 .all()
             )
             if not rows:
                 return []
-            self._db_cursor = max(self._db_cursor, int(rows[-1].id))
+            self._db_cursor = max(self._db_cursor, int(rows[-1].commit_seq))
             out: List[Dict[str, Any]] = []
             for r in rows:
                 if r.event_id in self._seen_events:
@@ -977,20 +1294,32 @@ class ConnectionManager:
         """
         Durable event broadcast pipeline:
           1. Persists EVERY guaranteed event (alerts & ordinary events) to ``realtime_events``
-             as the durable source of truth (or spools in memory on transient DB error).
+             and assigns monotonic committed ``commit_seq`` (or spools volatile copy on DB error).
           2. Delivers locally to authorized matching WebSocket subscribers.
           3. Emits low-latency notification over Redis Pub/Sub when Redis is healthy.
         """
         clean = sanitize_ws_event(payload, worker_id=self.worker_id)
         metrics_registry.record_ws_event(published=1)
 
-        if pre_persisted and clean.get("cursor"):
-            persisted = clean
+        if pre_persisted:
+            _, seq = await asyncio.to_thread(
+                promote_committed_events_sync,
+                None,
+                target_event_id=clean["event_id"],
+            )
+            if seq is not None:
+                persisted = {**clean, "cursor": int(seq), "durable": True}
+            else:
+                persisted, _ = await asyncio.to_thread(
+                    self._persist_db_event_sync, clean
+                )
         else:
             persisted, _ = await asyncio.to_thread(self._persist_db_event_sync, clean)
 
-        if isinstance(persisted.get("cursor"), int):
-            self._db_cursor = max(self._db_cursor, int(persisted["cursor"]))
+        c_seq = persisted.get("cursor")
+        if persisted.get("durable") and isinstance(c_seq, int):
+            if c_seq == self._db_cursor + 1:
+                self._db_cursor = c_seq
 
         await self.deliver_local(persisted, deduplicate=True)
 
@@ -1027,8 +1356,8 @@ class ConnectionManager:
         msg_cursor = msg.get("cursor")
         if isinstance(msg_cursor, int) and msg_cursor > (self._db_cursor + 1):
             await self.poll_db_once()
-        if isinstance(msg_cursor, int):
-            self._db_cursor = max(self._db_cursor, msg_cursor)
+        if isinstance(msg_cursor, int) and msg_cursor == (self._db_cursor + 1):
+            self._db_cursor = msg_cursor
 
         await self.deliver_local(msg, deduplicate=True)
         return True
@@ -1039,20 +1368,30 @@ class ConnectionManager:
         consumer_key: Optional[str],
         event_ids: List[str],
         cursor_hint: Optional[int] = None,
+        site_scope: str = "ALL",
         allowed_site_ids: Optional[FrozenSet[str]] = None,
         enforce_site_check: bool = False,
         user_id: Optional[str] = None,
         client_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Persists idempotent client ACKs and advances consumer cursor monotonically."""
-        clean_ids = [
-            str(eid).strip()[:64]
-            for eid in (event_ids or [])
-            if eid and str(eid).strip()
-        ]
+        """
+        Persists idempotent client ACKs and advances consumer cursor strictly contiguously.
+        Never advances a consumer checkpoint past unacknowledged events or forged cursors,
+        and ignores non-existent/unpersisted ``event_id``s.
+        """
+        del cursor_hint  # Untrusted client hints cannot advance consumer checkpoints
+        clean_ids = list(
+            dict.fromkeys(
+                str(eid).strip()[:64]
+                for eid in (event_ids or [])
+                if eid and str(eid).strip()
+            )
+        )
+        clean_scope = _normalize_site_scope(site_scope)
         acked: List[str] = []
         duplicates: List[str] = []
-        highest_cursor = int(cursor_hint or 0)
+        ignored: List[str] = []
+        promote_committed_events_sync()
 
         db = None
         try:
@@ -1063,33 +1402,40 @@ class ConnectionManager:
                 ev_rows = (
                     db.query(
                         RealtimeEventRecord.event_id,
+                        RealtimeEventRecord.commit_seq,
                         RealtimeEventRecord.id,
                         RealtimeEventRecord.site_id,
                     )
                     .filter(RealtimeEventRecord.event_id.in_(clean_ids))
                     .all()
                 )
-                for ev_id, ev_cursor, ev_site in ev_rows:
+                for ev_id, ev_seq, ev_id_pk, ev_site in ev_rows:
                     if enforce_site_check and allowed_site_ids is not None:
                         if not ev_site or ev_site not in allowed_site_ids:
                             raise HTTPException(
                                 status_code=403,
-                                detail=f"Forbidden ACK for unauthorized website '{ev_site}'.",
+                                detail="Forbidden ACK for unauthorized event or website.",
                             )
-                    ev_cursor_map[str(ev_id)] = int(ev_cursor)
-                    highest_cursor = max(highest_cursor, int(ev_cursor))
+                    if ev_seq is None:
+                        continue
+                    ev_cursor_map[str(ev_id)] = int(ev_seq)
 
             if consumer_key and clean_ids:
                 existing_rows = (
                     db.query(RealtimeEventAck.event_id)
                     .filter(
                         RealtimeEventAck.consumer_key == consumer_key,
-                        RealtimeEventAck.event_id.in_(clean_ids),
+                        RealtimeEventAck.event_id.in_(
+                            list(ev_cursor_map.keys()) or ["__none__"]
+                        ),
                     )
                     .all()
                 )
                 existing_set = {str(r[0]) for r in existing_rows}
                 for ev_id in clean_ids:
+                    if ev_id not in ev_cursor_map:
+                        ignored.append(ev_id)
+                        continue
                     if ev_id in existing_set:
                         duplicates.append(ev_id)
                         metrics_registry.record_ws_event(duplicate_acks=1)
@@ -1100,9 +1446,7 @@ class ConnectionManager:
                                 RealtimeEventAck(
                                     consumer_key=consumer_key,
                                     event_id=ev_id,
-                                    event_cursor=ev_cursor_map.get(
-                                        ev_id, int(cursor_hint or 0)
-                                    ),
+                                    event_cursor=ev_cursor_map[ev_id],
                                     acked_at=now,
                                 )
                             )
@@ -1111,45 +1455,108 @@ class ConnectionManager:
                     except IntegrityError:
                         duplicates.append(ev_id)
                         metrics_registry.record_ws_event(duplicate_acks=1)
+            elif clean_ids:
+                for ev_id in clean_ids:
+                    if ev_id not in ev_cursor_map:
+                        ignored.append(ev_id)
 
+            final_cursor = 0
             if consumer_key:
                 cur_row = (
                     db.query(RealtimeConsumerCursor)
                     .filter(RealtimeConsumerCursor.consumer_key == consumer_key)
                     .first()
                 )
-                last_ev_id = (
-                    acked[-1] if acked else (clean_ids[-1] if clean_ids else None)
-                )
                 if cur_row is None:
                     cur_row = RealtimeConsumerCursor(
                         consumer_key=consumer_key,
                         user_id=user_id,
                         client_id=client_id or consumer_key[-40:],
-                        site_scope="ALL",
-                        last_acked_cursor=highest_cursor,
-                        last_acked_event_id=last_ev_id,
+                        site_scope=clean_scope,
+                        last_acked_cursor=0,
+                        last_acked_event_id=None,
                         last_seen_at=now,
                         created_at=now,
                         updated_at=now,
                     )
                     db.add(cur_row)
-                else:
-                    if highest_cursor > int(cur_row.last_acked_cursor or 0):
-                        cur_row.last_acked_cursor = highest_cursor
-                        if last_ev_id:
-                            cur_row.last_acked_event_id = last_ev_id
-                    cur_row.last_seen_at = now
-                    cur_row.updated_at = now
-                highest_cursor = max(
-                    highest_cursor, int(cur_row.last_acked_cursor or 0)
+                    db.flush()
+
+                old_cur = int(cur_row.last_acked_cursor or 0)
+                max_verified = max(
+                    (
+                        ev_cursor_map[eid]
+                        for eid in (*acked, *duplicates)
+                        if eid in ev_cursor_map
+                    ),
+                    default=0,
                 )
+                new_contiguous = old_cur
+                last_contiguous_eid = cur_row.last_acked_event_id
+                if max_verified > old_cur:
+                    q_range = db.query(
+                        RealtimeEventRecord.commit_seq,
+                        RealtimeEventRecord.event_id,
+                    ).filter(
+                        RealtimeEventRecord.commit_seq.isnot(None),
+                        RealtimeEventRecord.commit_seq > old_cur,
+                    )
+                    if clean_scope != "ALL":
+                        q_range = q_range.filter(
+                            RealtimeEventRecord.site_id == clean_scope
+                        )
+                    elif allowed_site_ids is not None:
+                        if allowed_site_ids:
+                            q_range = q_range.filter(
+                                RealtimeEventRecord.site_id.in_(tuple(allowed_site_ids))
+                            )
+                        else:
+                            q_range = None
+
+                    if q_range is not None:
+                        scope_rows = (
+                            q_range.order_by(RealtimeEventRecord.commit_seq.asc())
+                            .limit(1000)
+                            .all()
+                        )
+                        if scope_rows:
+                            scope_eids = [str(r[1]) for r in scope_rows]
+                            all_acked_rows = (
+                                db.query(RealtimeEventAck.event_id)
+                                .filter(
+                                    RealtimeEventAck.consumer_key == consumer_key,
+                                    RealtimeEventAck.event_id.in_(scope_eids),
+                                )
+                                .all()
+                            )
+                            acked_lookup = (
+                                {str(r[0]) for r in all_acked_rows}
+                                | set(acked)
+                                | set(duplicates)
+                            )
+                            for r_seq, r_eid in scope_rows:
+                                if str(r_eid) in acked_lookup:
+                                    new_contiguous = int(r_seq)
+                                    last_contiguous_eid = str(r_eid)
+                                else:
+                                    # Stop strictly at first unacknowledged event in scope
+                                    break
+
+                if new_contiguous > old_cur:
+                    cur_row.last_acked_cursor = new_contiguous
+                    if last_contiguous_eid:
+                        cur_row.last_acked_event_id = last_contiguous_eid
+                cur_row.site_scope = clean_scope
+                cur_row.last_seen_at = now
+                cur_row.updated_at = now
+                final_cursor = int(cur_row.last_acked_cursor or 0)
 
             db.commit()
             return {
                 "acked": acked,
                 "duplicate": duplicates,
-                "cursor": highest_cursor,
+                "ignored": ignored,
+                "cursor": final_cursor,
             }
         except HTTPException:
             if db is not None:
@@ -1159,7 +1566,12 @@ class ConnectionManager:
             if db is not None:
                 db.rollback()
             logger.warning("ws_record_ack_failed err=%s", type(exc).__name__)
-            return {"acked": acked, "duplicate": duplicates, "cursor": highest_cursor}
+            return {
+                "acked": acked,
+                "duplicate": duplicates,
+                "ignored": ignored,
+                "cursor": 0,
+            }
         finally:
             if db is not None:
                 db.close()
@@ -1172,6 +1584,8 @@ class ConnectionManager:
         """Handles an inbound WebSocket ACK frame (single or batch) idempotently."""
         ws_id = id(websocket)
         consumer_key = self._ws_consumers.get(ws_id)
+        site_scope = self._ws_site_scopes.get(ws_id, "ALL")
+        allowed_scope = self._ws_scopes.get(ws_id)
         pending = self._pending_acks.get(ws_id, {})
 
         ids: List[str] = []
@@ -1180,11 +1594,6 @@ class ConnectionManager:
         if isinstance(ack_payload.get("event_ids"), list):
             ids.extend(str(x) for x in ack_payload["event_ids"] if x)
 
-        try:
-            ack_cursor = int(ack_payload.get("cursor") or 0)
-        except (TypeError, ValueError):
-            ack_cursor = 0
-
         now_mono = time.monotonic()
         newly_acked_mem: List[str] = []
         dup_mem: List[str] = []
@@ -1192,7 +1601,6 @@ class ConnectionManager:
         for eid in ids:
             entry = pending.pop(eid, None)
             if entry is not None:
-                ack_cursor = max(ack_cursor, int(entry.cursor or 0))
                 lag_ms = max(0.0, (now_mono - entry.first_sent_mono) * 1000.0)
                 metrics_registry.record_ws_event(delivery_lag_ms=lag_ms)
                 newly_acked_mem.append(eid)
@@ -1206,16 +1614,6 @@ class ConnectionManager:
                         metrics_registry.record_ws_event(duplicate_acks=1)
                         dup_mem.append(eid)
 
-        if ack_cursor > 0 and pending:
-            for eid in [
-                k for k, v in pending.items() if v.cursor and v.cursor <= ack_cursor
-            ]:
-                entry = pending.pop(eid)
-                lag_ms = max(0.0, (now_mono - entry.first_sent_mono) * 1000.0)
-                metrics_registry.record_ws_event(delivery_lag_ms=lag_ms)
-                newly_acked_mem.append(eid)
-                self._remember_socket_ack(ws_id, eid)
-
         self._sync_pending_ack_metric()
 
         if consumer_key:
@@ -1224,14 +1622,81 @@ class ConnectionManager:
                 self.record_consumer_acks_sync,
                 consumer_key=consumer_key,
                 event_ids=all_ids,
-                cursor_hint=ack_cursor,
+                site_scope=site_scope,
+                allowed_site_ids=allowed_scope,
+                enforce_site_check=allowed_scope is not None,
             )
             return res
 
         # Record single ACK count for stateless connections
         if newly_acked_mem:
             metrics_registry.record_ws_event(acks=len(newly_acked_mem))
-        return {"acked": newly_acked_mem, "duplicate": dup_mem, "cursor": ack_cursor}
+        return {
+            "acked": newly_acked_mem,
+            "duplicate": dup_mem,
+            "ignored": [],
+            "cursor": 0,
+        }
+
+    def _lookup_already_acked_sync(
+        self, pairs: List[Tuple[str, List[str]]]
+    ) -> Dict[str, set[str]]:
+        """Batch-checks DB ACK ledger so HTTP ACKs on sibling workers suppress redundant retries."""
+        out: Dict[str, set[str]] = {}
+        if not pairs:
+            return out
+        db = None
+        try:
+            db = db_module.SessionLocal()
+            keys = [k for k, _ in pairs]
+            all_ids = list({eid for _, eids in pairs for eid in eids})
+            if not keys or not all_ids:
+                return out
+            rows = (
+                db.query(RealtimeEventAck.consumer_key, RealtimeEventAck.event_id)
+                .filter(
+                    RealtimeEventAck.consumer_key.in_(keys),
+                    RealtimeEventAck.event_id.in_(all_ids),
+                )
+                .all()
+            )
+            for ck, eid in rows:
+                out.setdefault(str(ck), set()).add(str(eid))
+            return out
+        except Exception as exc:
+            logger.debug("ws_ack_reconcile_failed err=%s", type(exc).__name__)
+            return out
+        finally:
+            if db is not None:
+                db.close()
+
+    async def revalidate_connections(self) -> int:
+        """Re-validates active WS connections against live session/user/RBAC/site grants."""
+        items = list(self._ws_revalidators.items())
+        if not items:
+            return 0
+        revoked_count = 0
+        for ws_id, check_fn in items:
+            ws = self._ws_refs.get(ws_id)
+            if ws is None:
+                self._ws_revalidators.pop(ws_id, None)
+                continue
+            try:
+                ok, code, reason, updated_scope = await asyncio.to_thread(check_fn)
+            except Exception as exc:
+                logger.warning("ws_reauth_check_failed err=%s", type(exc).__name__)
+                continue
+            if not ok:
+                revoked_count += 1
+                logger.info("ws_connection_revoked code=%d reason=%s", code, reason)
+                try:
+                    await ws.close(code=code, reason=reason)
+                except Exception:
+                    pass
+                self.disconnect(ws)
+            else:
+                self._ws_scopes[ws_id] = updated_scope
+        return revoked_count
 
     async def process_ack_retries_once(
         self,
@@ -1246,12 +1711,38 @@ class ConnectionManager:
         retried = 0
         stale: List[WebSocket] = []
 
+        overdue_by_consumer: List[Tuple[str, List[str]]] = []
+        for ws_id, entries in list(self._pending_acks.items()):
+            ck = self._ws_consumers.get(ws_id)
+            if ck and entries:
+                overdue_ids = [
+                    eid
+                    for eid, entry in entries.items()
+                    if (now_mono - entry.last_sent_mono) >= timeout
+                ]
+                if overdue_ids:
+                    overdue_by_consumer.append((ck, overdue_ids))
+
+        acked_map = (
+            await asyncio.to_thread(
+                self._lookup_already_acked_sync, overdue_by_consumer
+            )
+            if overdue_by_consumer
+            else {}
+        )
+
         for ws_id, entries in list(self._pending_acks.items()):
             ws = self._ws_refs.get(ws_id)
             if ws is None:
                 self._pending_acks.pop(ws_id, None)
                 continue
+            ck = self._ws_consumers.get(ws_id)
+            already_acked = acked_map.get(ck, set()) if ck else set()
             for eid, entry in list(entries.items()):
+                if eid in already_acked:
+                    entries.pop(eid, None)
+                    self._remember_socket_ack(ws_id, eid)
+                    continue
                 if (now_mono - entry.last_sent_mono) < timeout:
                     continue
                 if entry.attempts >= max_att:
@@ -1320,6 +1811,11 @@ class ConnectionManager:
             ):
                 self._last_retry_check_mono = now_mono
                 await self.process_ack_retries_once()
+
+            if (now_mono - self._last_reauth_mono) >= 15.0:
+                self._last_reauth_mono = now_mono
+                if self._ws_revalidators:
+                    await self.revalidate_connections()
 
             # Path A: Test-injected synchronous pubsub double (unit failover tests)
             if (
@@ -1431,18 +1927,19 @@ def list_realtime_events(
     principal: AdminPrincipal = Depends(require_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
-    """Cursor-paginated durable event log scoped strictly to permitted websites."""
-    q = db.query(RealtimeEventRecord)
+    """Cursor-paginated durable event log ordered strictly by gap-safe ``commit_seq``."""
+    promote_committed_events_sync()
+    q = db.query(RealtimeEventRecord).filter(RealtimeEventRecord.commit_seq.isnot(None))
     if alerts_only:
         q = q.filter(RealtimeEventRecord.is_alert.is_(True))
     q = filter_site_scope(q, RealtimeEventRecord.site_id, principal, site_id)
     if cursor > 0:
-        q = q.filter(RealtimeEventRecord.id > cursor)
-    rows = q.order_by(RealtimeEventRecord.id.asc()).limit(limit + 1).all()
+        q = q.filter(RealtimeEventRecord.commit_seq > cursor)
+    rows = q.order_by(RealtimeEventRecord.commit_seq.asc()).limit(limit + 1).all()
     has_more = len(rows) > limit
     page = rows[:limit]
     items = [_row_to_wire_payload(r, include_origin=False) for r in page]
-    next_cursor = int(page[-1].id) if page else cursor
+    next_cursor = int(page[-1].commit_seq) if page else cursor
     return {
         "items": items,
         "cursor": cursor,
@@ -1458,8 +1955,13 @@ def acknowledge_realtime_events(
     principal: AdminPrincipal = Depends(require_permission("sessions.read")),
 ):
     """Idempotently acknowledges received realtime events for the caller's consumer checkpoint."""
+    clean_site = (payload.site_id or "ALL").strip() or "ALL"
+    if clean_site != "ALL" and not (
+        principal.all_sites_access or principal.is_super_admin
+    ):
+        assert_site_access(principal, clean_site)
     clean_cid = _normalize_client_id(payload.client_id) or "http_default"
-    consumer_key = build_consumer_key(principal, clean_cid)
+    consumer_key = build_consumer_key(principal, clean_cid, clean_site)
     allowed = (
         None
         if (principal.all_sites_access or principal.is_super_admin)
@@ -1469,11 +1971,39 @@ def acknowledge_realtime_events(
         consumer_key=consumer_key,
         event_ids=payload.event_ids,
         cursor_hint=payload.cursor,
+        site_scope=clean_site,
         allowed_site_ids=allowed,
         enforce_site_check=allowed is not None,
         user_id=principal.user_id,
         client_id=clean_cid,
     )
+
+
+def _revalidate_ws_principal(
+    websocket: WebSocket, clean_site: str
+) -> Tuple[bool, int, str, Optional[FrozenSet[str]]]:
+    """Re-validates active WS session against current DB user, MFA, RBAC, and site grants."""
+    principal = authenticate_connection(websocket, allow_mfa_pending=True)
+    if not principal:
+        return False, 4401, "Session expired or revoked", None
+    if principal.is_mfa_pending:
+        return False, 4403, "Multi-factor authentication verification required", None
+    if (
+        principal.mfa_setup_required
+        and _strict_super_admin_mfa()
+        and principal.auth_method == "cookie"
+    ):
+        return False, 4403, "Super Admin MFA enrollment required", None
+    if not principal.has_permission("sessions.read"):
+        return False, 4403, "Missing required permission: sessions.read", None
+    if not (principal.all_sites_access or principal.is_super_admin):
+        if clean_site != "ALL":
+            try:
+                assert_site_access(principal, clean_site)
+            except HTTPException:
+                return False, 4403, f"Forbidden website scope: {clean_site}", None
+        return True, 1000, "", frozenset(principal.allowed_site_ids)
+    return True, 1000, "", None
 
 
 @router.websocket("/ws/sessions")
@@ -1525,7 +2055,10 @@ async def websocket_sessions_endpoint(
         allowed_scope = frozenset(principal.allowed_site_ids)
 
     clean_cid = _normalize_client_id(client_id)
-    consumer_key = build_consumer_key(principal, clean_cid)
+    consumer_key = build_consumer_key(principal, clean_cid, clean_site)
+
+    def _recheck() -> Tuple[bool, int, str, Optional[FrozenSet[str]]]:
+        return _revalidate_ws_principal(websocket, clean_site)
 
     await ws_manager.connect(
         websocket,
@@ -1537,10 +2070,20 @@ async def websocket_sessions_endpoint(
         client_id=clean_cid,
         user_id=principal.user_id,
         page_size=page_size,
+        revalidator=_recheck,
     )
     try:
         while True:
-            raw = await websocket.receive_text()
+            try:
+                raw = await asyncio.wait_for(websocket.receive_text(), timeout=15.0)
+            except asyncio.TimeoutError:
+                ok, code, reason, new_scope = await asyncio.to_thread(_recheck)
+                if not ok:
+                    await websocket.close(code=code, reason=reason)
+                    ws_manager.disconnect(websocket, site_id=clean_site)
+                    return
+                ws_manager._ws_scopes[id(websocket)] = new_scope
+                continue
             if not raw:
                 continue
             stripped = raw.strip()
@@ -1552,6 +2095,12 @@ async def websocket_sessions_endpoint(
             except Exception:
                 continue
             if isinstance(frame, dict) and frame.get("type") == "ack":
+                ok, code, reason, new_scope = await asyncio.to_thread(_recheck)
+                if not ok:
+                    await websocket.close(code=code, reason=reason)
+                    ws_manager.disconnect(websocket, site_id=clean_site)
+                    return
+                ws_manager._ws_scopes[id(websocket)] = new_scope
                 ack_res = await ws_manager.handle_client_ack(websocket, frame)
                 await websocket.send_json({"type": "ack_ok", **ack_res})
     except WebSocketDisconnect:

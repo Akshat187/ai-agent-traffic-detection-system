@@ -2303,6 +2303,7 @@ function reconnectWebSocketForSiteChange() {
     } catch (_) {}
   }
   wsReconnectAttempt = 0;
+  lastWsCursor = 0;
   initWebSocket();
 }
 
@@ -2453,11 +2454,12 @@ function initWebSocket() {
         }
         if (!msg.session_id) return;
 
-        if (typeof msg.cursor === "number" && msg.cursor > lastWsCursor) {
+        const isDurableEvent = msg.durable !== false && typeof msg.cursor === "number";
+        if (isDurableEvent && msg.cursor > lastWsCursor) {
           lastWsCursor = msg.cursor;
         }
         if (msg.event_id) {
-          if (ws.readyState === WebSocket.OPEN) {
+          if (isDurableEvent && ws.readyState === WebSocket.OPEN) {
             try {
               ws.send(JSON.stringify({
                 type: "ack",
