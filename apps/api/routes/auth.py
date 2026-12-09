@@ -197,6 +197,12 @@ def admin_login(
             user_agent=user_agent,
             commit=True,
         )
+        try:
+            from apps.api.observability import metrics_registry
+
+            metrics_registry.record_auth_failure("login_invalid_credentials")
+        except Exception:
+            pass
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username, email, or password.",
@@ -358,6 +364,12 @@ def verify_mfa_login(
             user_agent=user_agent,
             commit=True,
         )
+        try:
+            from apps.api.observability import metrics_registry
+
+            metrics_registry.record_auth_failure("mfa_invalid_code")
+        except Exception:
+            pass
         raise HTTPException(
             status_code=401, detail="Invalid authenticator or recovery code."
         )

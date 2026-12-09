@@ -81,10 +81,26 @@ def _public_origin(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
-def _serialize_user(u: UserRecord) -> UserSummaryResponse:
+def _serialize_user(
+    u: UserRecord, *, viewer: Optional[AdminPrincipal] = None
+) -> UserSummaryResponse:
     role_obj = u.role
     role_name = role_obj.name if role_obj else "viewer"
     is_super = role_name == ROLE_SUPER_ADMIN
+    raw_sites = sorted(sa.site_id for sa in (u.site_access or []))
+    if (
+        viewer is not None
+        and not viewer.is_super_admin
+        and not viewer.all_sites_access
+        and u.id != viewer.user_id
+    ):
+        allowed = set(viewer.allowed_site_ids)
+        raw_sites = [sid for sid in raw_sites if sid in allowed]
+    visible_ip = (
+        u.last_login_ip
+        if (viewer is None or viewer.is_super_admin or u.id == viewer.user_id)
+        else None
+    )
     return UserSummaryResponse(
         id=u.id,
         email=u.email,
@@ -95,15 +111,48 @@ def _serialize_user(u: UserRecord) -> UserSummaryResponse:
         hierarchy_rank=int(role_obj.hierarchy_rank) if role_obj else 25,
         status=u.status or "active",
         all_sites_access=True if is_super else bool(u.all_sites_access),
-        site_ids=sorted(sa.site_id for sa in (u.site_access or [])),
+        site_ids=raw_sites,
         can_invite_users=True if is_super else bool(u.can_invite_users),
         is_system_owner=bool(u.is_system_owner),
         mfa_enabled=bool(u.mfa_enabled),
         mfa_required=True if is_super else bool(u.mfa_required),
         last_login_at=u.last_login_at.isoformat() if u.last_login_at else None,
-        last_login_ip=u.last_login_ip,
+        last_login_ip=visible_ip,
         created_at=u.created_at.isoformat() if u.created_at else "",
     )
+
+
+def _assert_user_mutation_allowed(
+    principal: AdminPrincipal, user: UserRecord
+) -> None:
+    """Enforces hierarchy rank and multi-tenant site isolation before user mutations."""
+    if principal.is_super_admin or user.id == principal.user_id:
+        return
+    target_role = user.role.name if user.role else "viewer"
+    target_rank = int(user.role.hierarchy_rank) if user.role else 25
+    if target_role == ROLE_SUPER_ADMIN or target_rank >= int(principal.hierarchy_rank):
+        raise HTTPException(
+            status_code=403,
+            detail="Cannot modify a user with equal or higher role.",
+        )
+    if not principal.all_sites_access:
+        if user.all_sites_access:
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot modify an all-sites user from a site-scoped account.",
+            )
+        target_sites = {sa.site_id for sa in (user.site_access or [])}
+        actor_sites = set(principal.allowed_site_ids)
+        if target_sites and not target_sites.issubset(actor_sites):
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot modify a user outside your website scope.",
+            )
+        if not target_sites and user.invited_by_user_id != principal.user_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied for this user record.",
+            )
 
 
 def _serialize_invitation(inv: UserInvitation) -> InvitationSummaryResponse:
@@ -191,7 +240,7 @@ def list_users(
             or needle in (u.full_name or "").lower()
         ]
 
-    return [_serialize_user(u) for u in rows]
+    return [_serialize_user(u, viewer=principal) for u in rows]
 
 
 @users_router.get("/invitations", response_model=List[InvitationSummaryResponse])
@@ -421,7 +470,7 @@ def get_user_detail(
             raise HTTPException(
                 status_code=403, detail="Access denied for this user record."
             )
-    return _serialize_user(user)
+    return _serialize_user(user, viewer=principal)
 
 
 @users_router.get("/{user_id}/activity")
@@ -473,7 +522,7 @@ def get_user_activity(
     )
 
     return {
-        "user": _serialize_user(user).model_dump(),
+        "user": _serialize_user(user, viewer=principal).model_dump(),
         "active_sessions": [
             {
                 "session_id": s.session_id,
@@ -521,6 +570,7 @@ def update_user(
 
     current_role = user.role.name if user.role else "viewer"
     is_self = principal.user_id == user.id
+    _assert_user_mutation_allowed(principal, user)
     changed: Dict[str, Any] = {}
     should_revoke_sessions = False
 
@@ -690,7 +740,7 @@ def update_user(
         .filter(UserRecord.id == user.id)
         .first()
     )
-    return _serialize_user(refreshed or user)
+    return _serialize_user(refreshed or user, viewer=principal)
 
 
 @users_router.post("/{user_id}/deactivate", response_model=UserSummaryResponse)
@@ -718,9 +768,15 @@ def revoke_user_sessions_endpoint(
     db: Session = Depends(get_db),
 ):
     """Immediately revokes every active session across all devices for ``user_id``."""
-    user = db.query(UserRecord).filter(UserRecord.id == user_id).first()
+    user = (
+        db.query(UserRecord)
+        .options(joinedload(UserRecord.role), joinedload(UserRecord.site_access))
+        .filter(UserRecord.id == user_id)
+        .first()
+    )
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
+    _assert_user_mutation_allowed(principal, user)
     count = revoke_all_user_sessions(db, user, reason="admin_revoked_sessions")
     record_audit_log(
         db,

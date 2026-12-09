@@ -143,13 +143,29 @@ def simulate_attack(
     session_dict["session_id"] = session_id
     task = session_dict.get("task", "shopping")
 
+    adv_scope = f"adversarial:{admin.user_id or 'admin'}"
+    if atk == "trajectory_replay":
+        orig_features = extract_all_features(original_human)
+        engine.evaluate_session(
+            session_id=original_human["session_id"],
+            task=task,
+            session_data=original_human,
+            features=orig_features,
+            register_replay=True,
+            replay_scope=adv_scope,
+            db=db,
+        )
+
     # ── Run through real detection engine ────────────────────────────────────
     features = extract_all_features(session_dict)
-    verdict  = engine.evaluate_session(
+    verdict = engine.evaluate_session(
         session_id=session_id,
         task=task,
         session_data=session_dict,
         features=features,
+        register_replay=False,
+        replay_scope=adv_scope,
+        db=db,
     )
 
     # ── Format layer-by-layer explanation ────────────────────────────────────

@@ -78,6 +78,7 @@ class ReplayDetector:
         straightness, endpoints = _trajectory_linearity_and_endpoints(mouse_events)
         entry = {
             "session_id": session_id,
+            "scope": scope,
             "resampled": normalize_and_resample_trajectory(mouse_events, num_points=40),
             "aspect_ratio": compute_bounding_box_aspect(mouse_events),
             "event_count": len(mouse_events),
@@ -92,7 +93,11 @@ class ReplayDetector:
             except Exception:
                 pass
 
-        self.session_cache = [s for s in self.session_cache if s["session_id"] != session_id]
+        self.session_cache = [
+            s
+            for s in self.session_cache
+            if not (s["session_id"] == session_id and s.get("scope", "global") == scope)
+        ]
         self.session_cache.append(entry)
         if len(self.session_cache) > self.max_history_size:
             self.session_cache.pop(0)
@@ -117,9 +122,13 @@ class ReplayDetector:
             try:
                 candidates = list(self._store.load_candidates(scope, self.max_compare_window, db=db))
             except Exception:
-                candidates = self.session_cache[-self.max_compare_window:]
+                candidates = [
+                    s for s in self.session_cache if s.get("scope", "global") == scope
+                ][-self.max_compare_window:]
         else:
-            candidates = self.session_cache[-self.max_compare_window:]
+            candidates = [
+                s for s in self.session_cache if s.get("scope", "global") == scope
+            ][-self.max_compare_window:]
 
         if not candidates:
             return 0.0, None, False
