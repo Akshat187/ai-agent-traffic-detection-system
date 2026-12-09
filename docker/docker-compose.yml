@@ -11,6 +11,7 @@ services:
     environment:
       - DATABASE_URL=sqlite:///./sentineltrace.db
       - DEBUG=False
+      - WS_DB_SPOOL_DIR=/app/data/ws_spool
     volumes:
       - sentineltrace_data:/app/data
     restart: unless-stopped

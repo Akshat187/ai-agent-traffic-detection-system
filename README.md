@@ -110,12 +110,44 @@ make format-check  # Verify Black formatting
 ### Database Migrations, Backup & Recovery
 
 ```bash
-alembic upgrade head                        # Apply versioned migrations up to head (0002_distributed_reliability)
-alembic downgrade 0001_initial_schema       # Roll back PR #2/PR #3 reliability tables safely
+alembic upgrade head                        # Apply versioned migrations up to head (0005_durable_ws_delivery)
+alembic downgrade 0001_initial_schema       # Roll back PR #2-#5 reliability tables safely
 python scripts/db_ops.py backup --output backups/sentinel.db   # WAL-safe snapshot + SHA-256 manifest
 python scripts/db_ops.py verify --backup backups/sentinel.db   # Checksum + PRAGMA integrity_check
 python scripts/db_ops.py restore --backup backups/sentinel.db --yes  # Verified restore with pre-restore rollback snapshot
 ```
+
+### Production Deployment (Railway) & Rollback
+
+#### Railway Deployment Requirements
+1. Attach managed **PostgreSQL** (`DATABASE_URL`) and **Redis** (`REDIS_URL`).
+2. Attach a persistent **Railway Volume** (for example mounted at `/data/ws_spool`) and set:
+   ```env
+   WS_DB_SPOOL_DIR=/data/ws_spool
+   WS_DB_SPOOL_MAX_SIZE=4096
+   APP_ENV=production
+   ENFORCE_SUPER_ADMIN_MFA=true
+   REALTIME_EVENT_RETENTION_HOURS=24
+   REALTIME_MIN_RECOVERY_HOURS=24
+   ADMIN_SESSION_SECRET=<strong-random-secret>
+   COOKIE_SECURE=true
+   TRUST_PROXY_HEADERS=true
+   ```
+   - `APP_ENV=production` / `RAILWAY_ENVIRONMENT=production` automatically enforces mandatory Super Admin MFA enrollment on interactive sessions.
+   - Mounting a Railway Volume at `WS_DB_SPOOL_DIR` preserves DB-outage WAL events across worker crashes and container restarts (including PID 1 container restarts).
+3. Run pre-deploy migrations before booting workers:
+   ```bash
+   alembic upgrade head
+   ```
+4. Configure health checks against `/readyz` (readiness) and `/healthz` (liveness).
+
+#### Rollback Steps
+1. Revert the Railway deployment to the previous working deployment revision in Railway Deployments (without modifying or truncating production PostgreSQL tables or the `WS_DB_SPOOL_DIR` volume).
+2. Keep existing database tables intact; if schema rollback were ever needed on a non-production database:
+   ```bash
+   alembic downgrade 0004_multi_user_rbac
+   ```
+3. Verify `/healthz` and `/readyz` return `200`, inspect `GET /metrics` (`sentineltrace_websocket_spool_durable`, `sentineltrace_websocket_pending_events`, `sentineltrace_websocket_oldest_unacked_age_seconds`), and confirm spooled WAL events replay automatically once database connectivity recovers.
 
 ---
 

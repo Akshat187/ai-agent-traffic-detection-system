@@ -3,7 +3,7 @@ SQLAlchemy Database Models for WebSense.
 Schema v1.1 — separates raw telemetry, derived features, predictions, ground truth, and experiment metadata.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import (
     BigInteger,
     Column,
@@ -25,6 +25,10 @@ from packages.database.db import Base
 from packages.version import MODEL_VERSION, FEATURE_SCHEMA_VERSION
 
 
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 class SiteRecord(Base):
     """
     Registered client site using the SentinelTrace embeddable SDK.
@@ -44,7 +48,7 @@ class SiteRecord(Base):
     enforcement_mode = Column(String(16), default="monitor")  # monitor | challenge | block
     is_active = Column(Boolean, default=True)
     created_by_user_id = Column(String(64), nullable=True, index=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
 
     sessions = relationship("SessionRecord", back_populates="site", cascade="all, delete-orphan")
     user_access = relationship("UserSiteAccess", back_populates="site", cascade="all, delete-orphan")
@@ -70,7 +74,7 @@ class AdminAuditLog(Base):
     details = Column(JSON, default=dict)
     client_ip = Column(String(64), nullable=True)
     user_agent = Column(String(256), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
 
 
 class SessionFeedback(Base):
@@ -90,7 +94,7 @@ class SessionFeedback(Base):
     reviewer = Column(String(128), nullable=True)
     label_confidence = Column(Float, default=0.9)
     notes = Column(Text, default="")
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
 
 
 class ConsentRecord(Base):
@@ -114,7 +118,7 @@ class ConsentRecord(Base):
     consent_granted = Column(Boolean, default=True, nullable=False)
     consent_form_version = Column(String(32), nullable=False, default="study_consent_v1.0")
     client_consent_timestamp = Column(String(64), nullable=True)
-    server_consented_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    server_consented_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
     verification_status = Column(String(24), nullable=False, default="VERIFIED", index=True)  # VERIFIED | DISPUTED
     rejection_reason = Column(Text, nullable=True)
     evidence_summary = Column(JSON, default=dict)
@@ -184,8 +188,8 @@ class SessionRecord(Base):
     # Ingest protocol state: highest accepted seq for this page visit
     last_seq = Column(Integer, nullable=False, default=0)
 
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    updated_at = Column(DateTime, default=_utcnow, index=True)
     # Data quality flag: 'standard' | 'low_signal' (e.g. near-empty sessions with insufficient events)
     data_quality = Column(String(32), default="standard", index=True)
 
@@ -252,7 +256,7 @@ class TelemetryChunk(Base):
     kind = Column(String(16), nullable=False, default="delta")
     is_final = Column(Boolean, default=False)
     event_count = Column(Integer, default=0)
-    received_at = Column(DateTime, default=datetime.utcnow)
+    received_at = Column(DateTime, default=_utcnow)
     payload = Column(JSON, nullable=True)
 
     __table_args__ = (PrimaryKeyConstraint("session_id", "seq", name="pk_telemetry_chunks"),)
@@ -277,7 +281,7 @@ class VerdictHistory(Base):
     event_count = Column(Integer, default=0)
     evidence = Column(JSON, nullable=True)  # {contributing: [...], counter: [...], l5_status}
     model_version = Column(String(64), default=MODEL_VERSION)
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
 
     __table_args__ = (PrimaryKeyConstraint("session_id", "seq", name="pk_verdict_history"),)
 
@@ -435,7 +439,7 @@ class ExperimentRecord(Base):
     train_size = Column(Integer, default=0)
     test_size = Column(Integer, default=0)
 
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
     notes = Column(Text, nullable=True)
 
 
@@ -467,8 +471,8 @@ class WebhookDelivery(Base):
     response_snippet = Column(Text, nullable=True)
     locked_by = Column(String(64), nullable=True)
     locked_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=_utcnow, nullable=False)
 
     __table_args__ = (
         Index("ix_wh_status_next_attempt", "status", "next_attempt_at"),
@@ -497,8 +501,8 @@ class WebhookDeliveryAttempt(Base):
     )
     attempt_number = Column(Integer, nullable=False)
     worker_id = Column(String(64), nullable=True)
-    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    finished_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    started_at = Column(DateTime, nullable=False, default=_utcnow)
+    finished_at = Column(DateTime, nullable=False, default=_utcnow)
     duration_ms = Column(Float, nullable=False, default=0.0)
     success = Column(Boolean, nullable=False, default=False)
     http_status = Column(Integer, nullable=True)
@@ -555,7 +559,7 @@ class RevokedSessionNonce(Base):
 
     nonce = Column(String(64), primary_key=True)
     expires_at_ts = Column(Integer, nullable=False, index=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
 
 
 class ReplayTrajectoryRecord(Base):
@@ -573,7 +577,7 @@ class ReplayTrajectoryRecord(Base):
     straightness = Column(Float, nullable=False, default=0.0)
     endpoints = Column(JSON, nullable=False, default=list)
     resampled = Column(JSON, nullable=False, default=list)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
 
     __table_args__ = (
         Index("ix_replay_scope_created", "scope", "created_at"),
@@ -588,7 +592,7 @@ class RuntimeConfigEntry(Base):
     key = Column(String(64), primary_key=True)
     value = Column(JSON, nullable=False, default=dict)
     version = Column(Integer, nullable=False, default=1)
-    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, nullable=False)
 
 
 class RealtimeEventRecord(Base):
@@ -613,7 +617,7 @@ class RealtimeEventRecord(Base):
     is_alert = Column(Boolean, nullable=False, default=False, index=True)
     origin_worker = Column(String(80), nullable=False)
     payload = Column(JSON, nullable=False, default=dict)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
     expires_at = Column(DateTime, nullable=True, index=True)
 
     __table_args__ = (
@@ -638,7 +642,7 @@ class RealtimeDeliverySequence(Base):
 
     id = Column(Integer, primary_key=True)
     last_commit_seq = Column(BigInteger, nullable=False, default=0)
-    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, nullable=False)
 
 
 class RealtimeConsumerCursor(Base):
@@ -653,9 +657,9 @@ class RealtimeConsumerCursor(Base):
     site_scope = Column(String(64), nullable=False, default="ALL")
     last_acked_cursor = Column(BigInteger, nullable=False, default=0)
     last_acked_event_id = Column(String(64), nullable=True)
-    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, nullable=False)
 
 
 class RealtimeEventAck(Base):
@@ -667,7 +671,7 @@ class RealtimeEventAck(Base):
     consumer_key = Column(String(160), nullable=False, index=True)
     event_id = Column(String(64), nullable=False, index=True)
     event_cursor = Column(BigInteger, nullable=False, default=0, index=True)
-    acked_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    acked_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
 
     __table_args__ = (
         UniqueConstraint("consumer_key", "event_id", name="uq_rt_ack_consumer_event"),
@@ -686,7 +690,7 @@ class RealtimeEventDelivery(Base):
     event_cursor = Column(BigInteger, nullable=False, default=0, index=True)
     site_id = Column(String(64), nullable=True, index=True)
     delivery_channel = Column(String(16), nullable=False, default="ws")
-    delivered_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    delivered_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
 
     __table_args__ = (
         UniqueConstraint("consumer_key", "event_id", name="uq_rt_deliv_consumer_event"),
@@ -701,7 +705,7 @@ class MetricAggregateRecord(Base):
 
     metric_key = Column(String(160), primary_key=True)
     value = Column(Float, nullable=False, default=0.0)
-    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, nullable=False)
 
 
 class WorkerHeartbeatRecord(Base):
@@ -715,8 +719,8 @@ class WorkerHeartbeatRecord(Base):
     status = Column(String(24), nullable=False, default="healthy")
     redis_status = Column(String(24), nullable=False, default="not_configured")
     ws_connections = Column(Integer, nullable=False, default=0)
-    started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    last_heartbeat_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    started_at = Column(DateTime, default=_utcnow, nullable=False)
+    last_heartbeat_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
 
 
 # ─── Multi-User Authentication & RBAC Models ─────────────────────────────────
@@ -733,7 +737,7 @@ class RoleRecord(Base):
     description = Column(Text, nullable=False, default="")
     hierarchy_rank = Column(Integer, nullable=False, default=25)
     is_system = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
 
     users = relationship("UserRecord", back_populates="role")
     role_permissions = relationship(
@@ -762,7 +766,7 @@ class RolePermissionRecord(Base):
     role_id = Column(String(32), ForeignKey("roles.id", ondelete="CASCADE"), nullable=False)
     permission_id = Column(String(64), ForeignKey("permissions.id", ondelete="CASCADE"), nullable=False)
     granted = Column(Boolean, nullable=False, default=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, nullable=False)
 
     __table_args__ = (
         PrimaryKeyConstraint("role_id", "permission_id", name="pk_role_permissions"),
@@ -798,8 +802,8 @@ class UserRecord(Base):
     last_login_ip = Column(String(64), nullable=True)
     password_changed_at = Column(DateTime, nullable=True)
     invited_by_user_id = Column(String(64), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, nullable=False)
 
     role = relationship("RoleRecord", back_populates="users")
     site_access = relationship(
@@ -823,7 +827,7 @@ class UserSiteAccess(Base):
     user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     site_id = Column(String(64), ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
     granted_by_user_id = Column(String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
 
     __table_args__ = (
         PrimaryKeyConstraint("user_id", "site_id", name="pk_user_site_access"),
@@ -851,7 +855,7 @@ class UserInvitation(Base):
     expires_at = Column(DateTime, nullable=False, index=True)
     accepted_at = Column(DateTime, nullable=True)
     accepted_user_id = Column(String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
 
     role = relationship("RoleRecord")
 
@@ -867,7 +871,7 @@ class PasswordResetToken(Base):
     expires_at = Column(DateTime, nullable=False, index=True)
     used_at = Column(DateTime, nullable=True)
     requested_ip = Column(String(64), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
 
     user = relationship("UserRecord")
 
@@ -886,8 +890,8 @@ class UserSession(Base):
     device_label = Column(String(128), nullable=False, default="Unknown Device")
     user_agent = Column(String(512), nullable=True)
     ip_address = Column(String(64), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=_utcnow, nullable=False)
     expires_at = Column(DateTime, nullable=False, index=True)
     revoked_at = Column(DateTime, nullable=True, index=True)
     revoked_reason = Column(String(64), nullable=True)

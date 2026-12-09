@@ -26,6 +26,13 @@ def _default_cors_origins() -> list[str]:
 class Settings(BaseModel):
     APP_NAME: str = "WebSense — Behavioral Intelligence for the Modern Web"
     APP_VERSION: str = APP_VERSION
+    APP_ENV: str = (
+        os.getenv("APP_ENV")
+        or os.getenv("ENVIRONMENT")
+        or os.getenv("RAILWAY_ENVIRONMENT")
+        or os.getenv("RAILWAY_ENVIRONMENT_NAME")
+        or "development"
+    ).strip().lower()
     DEBUG: bool = os.getenv("DEBUG", "False").lower() in ("true", "1")
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./sentineltrace.db")
     REDIS_URL: str = os.getenv("REDIS_URL", "").strip()
@@ -105,6 +112,12 @@ class Settings(BaseModel):
     # Durable Real-Time WebSocket Event Log, Cursor Catch-Up, ACKs & Retention
     REALTIME_EVENT_RETENTION_HOURS: int = int(
         os.getenv("REALTIME_EVENT_RETENTION_HOURS", "24")
+    )
+    REALTIME_MIN_RECOVERY_HOURS: int = int(
+        os.getenv("REALTIME_MIN_RECOVERY_HOURS", "24")
+    )
+    WS_ACTIVE_RECOVERY_WINDOW_HOURS: int = int(
+        os.getenv("WS_ACTIVE_RECOVERY_WINDOW_HOURS", "72")
     )
     REALTIME_PRUNE_INTERVAL_SECONDS: float = float(
         os.getenv("REALTIME_PRUNE_INTERVAL_SECONDS", "60.0")

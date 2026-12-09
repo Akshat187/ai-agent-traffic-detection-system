@@ -9,7 +9,7 @@ protocol and packages.database.repository.ingest_chunk for the rules.
 import hashlib
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
@@ -566,7 +566,7 @@ def submit_session_feedback(
         raise HTTPException(status_code=422, detail="analyst_label is required when is_correct is not True")
 
     is_correct = payload.is_correct if payload.is_correct is not None else (analyst_label == predicted)
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     notes_str = payload.notes or ""
 
     if payload.mark_disputed or analyst_label == "UNCERTAIN":
@@ -713,7 +713,7 @@ def record_human_study_consent(
         min_duration_ms=settings.STUDY_MIN_DURATION_MS,
     )
 
-    server_now = datetime.utcnow()
+    server_now = datetime.now(timezone.utc).replace(tzinfo=None)
     form_version = settings.CONSENT_FORM_VERSION
     client_ip = _client_ip(request)
     ip_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest() if client_ip and client_ip != "unknown" else None

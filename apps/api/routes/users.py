@@ -642,19 +642,22 @@ def update_user(
         new_sites = set(clean_sites)
         if old_sites - new_sites:
             should_revoke_sessions = True
-        db.query(UserSiteAccess).filter(UserSiteAccess.user_id == user.id).delete(
-            synchronize_session=False
-        )
+        existing_by_site = {sa.site_id: sa for sa in list(user.site_access or [])}
+        for sid, sa_obj in existing_by_site.items():
+            if sid not in new_sites:
+                user.site_access.remove(sa_obj)
+                db.delete(sa_obj)
         now = _utcnow()
         for sid in clean_sites:
-            db.add(
-                UserSiteAccess(
-                    user_id=user.id,
-                    site_id=sid,
-                    granted_by_user_id=principal.user_id,
-                    created_at=now,
+            if sid not in existing_by_site:
+                db.add(
+                    UserSiteAccess(
+                        user_id=user.id,
+                        site_id=sid,
+                        granted_by_user_id=principal.user_id,
+                        created_at=now,
+                    )
                 )
-            )
         changed["site_ids"] = clean_sites
 
     user.updated_at = _utcnow()

@@ -86,6 +86,7 @@ except ImportError:  # pragma: no cover
 
 router = APIRouter(tags=["WebSocket"])
 logger = logging.getLogger("sentineltrace.ws")
+_PROCESS_START_WALLTIME: float = time.time()
 
 _ALLOWED_WS_FIELDS = (
     "type",
@@ -621,7 +622,12 @@ class ConnectionManager:
         self._bus_task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
         self._last_reported_condition: Optional[str] = None
+        self._spool_durable: bool = True
+        self._spool_write_failures: int = 0
+        self._spool_last_error: Optional[str] = None
+        self._spool_dropped_count: int = 0
         with self._spool_lock:
+            self._probe_spool_directory_locked()
             self._load_disk_spool_locked(self._spool_path)
 
     def connection_count(self) -> int:
@@ -632,8 +638,23 @@ class ConnectionManager:
         with self._delivery_state_lock:
             return sum(len(entries) for entries in self._pending_acks.values())
 
+    def _oldest_pending_ack_age_seconds(self) -> float:
+        now_mono = time.monotonic()
+        with self._delivery_state_lock:
+            oldest: Optional[float] = None
+            for entries in self._pending_acks.values():
+                for entry in entries.values():
+                    if oldest is None or entry.first_sent_mono < oldest:
+                        oldest = entry.first_sent_mono
+            if oldest is None:
+                return 0.0
+            return round(max(0.0, now_mono - oldest), 4)
+
     def _sync_pending_ack_metric(self) -> None:
-        metrics_registry.set_ws_pending_acks(self.pending_ack_count())
+        metrics_registry.set_ws_pending_acks(
+            self.pending_ack_count(),
+            oldest_age_seconds=self._oldest_pending_ack_age_seconds(),
+        )
 
     def _remember_event_id(self, event_id: str) -> bool:
         """Records ``event_id`` in bounded worker LRU. Returns False if already seen."""
@@ -820,7 +841,56 @@ class ConnectionManager:
             logger.warning("ws_disk_spool_load_failed err=%s", type(exc).__name__)
         return loaded
 
-    def _append_spool_disk_locked(self, item: Dict[str, Any]) -> None:
+    def _probe_spool_directory_locked(self) -> bool:
+        """Verifies WAL spool directory exists and accepts writes; marks durability false if unwritable."""
+        if not self._spool_dir:
+            self._spool_durable = False
+            self._spool_last_error = "SpoolDirUnconfigured"
+            return False
+        probe_path = os.path.join(
+            self._spool_dir, f".st_spool_probe_{os.getpid()}_{id(self)}"
+        )
+        try:
+            os.makedirs(self._spool_dir, exist_ok=True)
+            with open(probe_path, "w", encoding="utf-8") as fh:
+                fh.write("")
+                fh.flush()
+            if os.path.exists(probe_path):
+                os.unlink(probe_path)
+            self._spool_durable = True
+            self._spool_last_error = None
+            return True
+        except Exception as exc:
+            try:
+                if os.path.exists(probe_path):
+                    os.unlink(probe_path)
+            except Exception:
+                pass
+            self._spool_durable = False
+            self._spool_last_error = type(exc).__name__
+            self._spool_write_failures += 1
+            metrics_registry.record_ws_event(spool_write_failures=1)
+            logger.error(
+                "ws_disk_spool_write_failed op=probe dir=%s err=%s errno=%s durable=false",
+                self._spool_dir,
+                type(exc).__name__,
+                getattr(exc, "errno", None),
+            )
+            return False
+
+    def _record_spool_write_failure_locked(self, op: str, exc: Exception) -> None:
+        self._spool_durable = False
+        self._spool_last_error = type(exc).__name__
+        self._spool_write_failures += 1
+        metrics_registry.record_ws_event(spool_write_failures=1)
+        logger.error(
+            "ws_disk_spool_write_failed op=%s err=%s errno=%s durable=false",
+            op,
+            type(exc).__name__,
+            getattr(exc, "errno", None),
+        )
+
+    def _append_spool_disk_locked(self, item: Dict[str, Any]) -> bool:
         try:
             if self._spool_dir:
                 os.makedirs(self._spool_dir, exist_ok=True)
@@ -829,31 +899,47 @@ class ConnectionManager:
                 fh.write(line)
                 fh.flush()
                 os.fsync(fh.fileno())
+            self._spool_durable = True
+            self._spool_last_error = None
+            return True
         except Exception as exc:
-            logger.warning("ws_disk_spool_append_failed err=%s", type(exc).__name__)
+            self._record_spool_write_failure_locked("append", exc)
+            return False
 
-    def _rewrite_spool_disk_locked(self) -> None:
+    def _rewrite_spool_disk_locked(self) -> bool:
+        tmp_path = f"{self._spool_path}.tmp_{os.getpid()}"
         try:
             if not self._pending_db_spool:
                 if os.path.exists(self._spool_path):
                     os.unlink(self._spool_path)
-                return
+                self._spool_durable = True
+                self._spool_last_error = None
+                return True
             if self._spool_dir:
                 os.makedirs(self._spool_dir, exist_ok=True)
-            tmp_path = f"{self._spool_path}.tmp_{os.getpid()}"
             with open(tmp_path, "w", encoding="utf-8") as fh:
                 for entry in self._pending_db_spool:
                     fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_path, self._spool_path)
+            self._spool_durable = True
+            self._spool_last_error = None
+            return True
         except Exception as exc:
-            logger.warning("ws_disk_spool_rewrite_failed err=%s", type(exc).__name__)
+            try:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+            except Exception:
+                pass
+            self._record_spool_write_failure_locked("rewrite", exc)
+            return False
 
     def recover_orphaned_spools_sync(self) -> int:
         """
-        Adopts leftover disk spool WAL files from dead worker PIDs in ``self._spool_dir``
-        without touching spools owned by live worker PIDs.
+        Adopts leftover disk spool WAL files from dead worker PIDs or prior container
+        restarts (including same-PID container restarts such as PID 1) without touching
+        live sibling worker files.
         """
         if (
             self._explicit_spool_path
@@ -876,8 +962,18 @@ class ConnectionManager:
             if os.path.abspath(cand_path) == os.path.abspath(self._spool_path):
                 continue
             owner_pid = int(m.group(1))
-            if owner_pid == my_pid or _is_pid_alive(owner_pid):
-                continue
+            if owner_pid != my_pid:
+                if _is_pid_alive(owner_pid):
+                    continue
+            else:
+                try:
+                    # Inside the same PID (e.g. PID 1 across container restarts), skip files
+                    # created after this process booted (in-process live files), while adopting
+                    # orphaned WAL files left behind before this process started.
+                    if os.path.getmtime(cand_path) >= _PROCESS_START_WALLTIME:
+                        continue
+                except OSError:
+                    continue
             claim_path = f"{cand_path}.claiming_{my_pid}"
             try:
                 os.replace(cand_path, claim_path)
@@ -910,6 +1006,7 @@ class ConnectionManager:
             if len(self._pending_db_spool) >= self._max_db_spool_size:
                 dropped = self._pending_db_spool.popleft()
                 overflowed = True
+                self._spool_dropped_count += 1
                 metrics_registry.record_ws_event(spool_dropped=1)
                 logger.error(
                     "ws_db_spool_overflow dropped_event_id=%s site_id=%s capacity=%d",
@@ -938,8 +1035,22 @@ class ConnectionManager:
             condition = "healthy"
             backend = "database"
 
+        now_ts = time.time()
         with self._spool_lock:
             spooled_len = len(self._pending_db_spool)
+            spool_durable = bool(self._spool_durable)
+            write_failures = int(self._spool_write_failures)
+            last_spool_err = self._spool_last_error
+            dropped_cnt = int(self._spool_dropped_count)
+            oldest_spool_age = 0.0
+            if self._pending_db_spool:
+                head_ts = self._pending_db_spool[0].get("timestamp")
+                if isinstance(head_ts, (int, float)) and head_ts > 0:
+                    oldest_spool_age = round(max(0.0, now_ts - float(head_ts)), 4)
+
+        if not spool_durable:
+            condition = "degraded"
+        cap = max(1, int(self._max_db_spool_size))
         return {
             "type": "ws_status",
             "status": condition,
@@ -949,13 +1060,22 @@ class ConnectionManager:
             "pubsub_status": self._pubsub_status,
             "active_connections": self.connection_count(),
             "pending_acks": self.pending_ack_count(),
+            "oldest_pending_ack_age_seconds": self._oldest_pending_ack_age_seconds(),
             "spooled_events": spooled_len,
-            "spool_capacity": self._max_db_spool_size,
-            "spool_durable": True,
+            "spool_capacity": cap,
+            "spool_utilization_pct": round(min(100.0, (spooled_len / cap) * 100.0), 2),
+            "spool_durable": spool_durable,
+            "spool_write_failures": write_failures,
+            "spool_last_error": last_spool_err,
+            "spool_dropped_count": dropped_cnt,
+            "oldest_spool_age_seconds": oldest_spool_age,
+            "spool_dir_configured": bool(
+                (os.getenv("WS_DB_SPOOL_DIR", "").strip() or settings.WS_DB_SPOOL_DIR)
+            ),
             "spool_backend": "disk_wal",
             "db_cursor": self._db_cursor,
             "worker_id": self.worker_id,
-            "timestamp": time.time(),
+            "timestamp": now_ts,
         }
 
     def _init_db_cursor_sync(self) -> int:
@@ -1578,6 +1698,7 @@ class ConnectionManager:
                 with self._spool_lock:
                     if len(self._pending_db_spool) >= self._max_db_spool_size:
                         dropped = self._pending_db_spool.pop()
+                        self._spool_dropped_count += 1
                         metrics_registry.record_ws_event(spool_dropped=1)
                         logger.error(
                             "ws_db_spool_overflow dropped_event_id=%s site_id=%s capacity=%d",
@@ -1586,6 +1707,7 @@ class ConnectionManager:
                             self._max_db_spool_size,
                         )
                     self._pending_db_spool.appendleft(item)
+                metrics_registry.record_ws_event(failed_retries=1)
                 break
         with self._spool_lock:
             if flushed > 0:
@@ -2326,6 +2448,7 @@ class ConnectionManager:
                         entry.site_id,
                         entry.attempts,
                     )
+                    metrics_registry.record_ws_event(failed_retries=1)
                     with self._delivery_state_lock:
                         cur_map = self._pending_acks.get(ws_id)
                         if cur_map is not None:
@@ -2342,6 +2465,7 @@ class ConnectionManager:
                         "ws_event_retried event_id=%s attempt=%d", eid, next_att
                     )
                 else:
+                    metrics_registry.record_ws_event(failed_retries=1)
                     stale.append(ws)
                     break
 

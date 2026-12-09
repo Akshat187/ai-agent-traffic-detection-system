@@ -366,7 +366,20 @@ def _env_login_max_attempts() -> int:
         return 10
 
 
+def _is_production_environment() -> bool:
+    raw_env = (
+        os.getenv("APP_ENV")
+        or os.getenv("ENVIRONMENT")
+        or os.getenv("RAILWAY_ENVIRONMENT")
+        or os.getenv("RAILWAY_ENVIRONMENT_NAME")
+        or ""
+    ).strip().lower()
+    return raw_env in {"production", "prod"}
+
+
 def _strict_super_admin_mfa() -> bool:
+    if _is_production_environment():
+        return True
     return os.getenv("ENFORCE_SUPER_ADMIN_MFA", "false").strip().lower() in (
         "true",
         "1",
