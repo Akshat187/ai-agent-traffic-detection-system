@@ -43,6 +43,8 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 from sqlalchemy import func, text
+from sqlalchemy.dialects import postgresql as pg_dialect
+from sqlalchemy.dialects import sqlite as sqlite_dialect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -71,6 +73,7 @@ from packages.database.models import (
     RealtimeConsumerCursor,
     RealtimeDeliverySequence,
     RealtimeEventAck,
+    RealtimeEventDelivery,
     RealtimeEventRecord,
 )
 
@@ -344,6 +347,7 @@ def promote_committed_events_sync(
                     text("SELECT pg_advisory_xact_lock(:k)"),
                     {"k": _PG_PROMOTE_ADVISORY_KEY},
                 )
+                session.expire_all()
                 session.execute(
                     text(
                         "INSERT INTO realtime_delivery_seq (id, last_commit_seq, updated_at) "
@@ -370,6 +374,7 @@ def promote_committed_events_sync(
                             "UPDATE realtime_delivery_seq SET updated_at = CURRENT_TIMESTAMP WHERE id = 1"
                         )
                     )
+                    session.expire_all()
                 seq_row = (
                     session.query(RealtimeDeliverySequence)
                     .filter(RealtimeDeliverySequence.id == 1)
@@ -546,6 +551,7 @@ class ConnectionManager:
         self._pending_db_spool: Deque[Dict[str, Any]] = deque()
         self._spool_lock = threading.Lock()
         self._persist_lock = threading.Lock()
+        self._delivery_state_lock = threading.RLock()
         self._pubsub_status: str = "disabled"  # connected | reconnecting | disabled
         self._db_cursor: int = 0
         self._last_db_poll_mono: float = 0.0
@@ -556,10 +562,12 @@ class ConnectionManager:
         self._last_reported_condition: Optional[str] = None
 
     def connection_count(self) -> int:
-        return len(self._ws_refs)
+        with self._delivery_state_lock:
+            return len(self._ws_refs)
 
     def pending_ack_count(self) -> int:
-        return sum(len(entries) for entries in self._pending_acks.values())
+        with self._delivery_state_lock:
+            return sum(len(entries) for entries in self._pending_acks.values())
 
     def _sync_pending_ack_metric(self) -> None:
         metrics_registry.set_ws_pending_acks(self.pending_ack_count())
@@ -579,24 +587,133 @@ class ConnectionManager:
     def _remember_socket_event(self, ws_id: int, event_id: str) -> bool:
         if not event_id:
             return True
-        ring = self._socket_sent_ids.setdefault(ws_id, OrderedDict())
-        if event_id in ring:
-            ring.move_to_end(event_id)
-            return False
-        ring[event_id] = time.monotonic()
-        while len(ring) > _MAX_SOCKET_SEEN_IDS:
-            ring.popitem(last=False)
-        return True
+        with self._delivery_state_lock:
+            ring = self._socket_sent_ids.setdefault(ws_id, OrderedDict())
+            if event_id in ring:
+                ring.move_to_end(event_id)
+                return False
+            ring[event_id] = time.monotonic()
+            while len(ring) > _MAX_SOCKET_SEEN_IDS:
+                ring.popitem(last=False)
+            return True
 
     def _remember_socket_ack(self, ws_id: int, event_id: str) -> bool:
-        ring = self._socket_acked_ids.setdefault(ws_id, OrderedDict())
-        if event_id in ring:
-            ring.move_to_end(event_id)
-            return False
-        ring[event_id] = time.monotonic()
-        while len(ring) > _MAX_SOCKET_SEEN_IDS:
-            ring.popitem(last=False)
-        return True
+        with self._delivery_state_lock:
+            ring = self._socket_acked_ids.setdefault(ws_id, OrderedDict())
+            if event_id in ring:
+                ring.move_to_end(event_id)
+                return False
+            ring[event_id] = time.monotonic()
+            while len(ring) > _MAX_SOCKET_SEEN_IDS:
+                ring.popitem(last=False)
+            return True
+
+    def _has_delivered_in_memory(
+        self, consumer_key: Optional[str], candidate_ids: List[str]
+    ) -> set[str]:
+        """Checks live in-flight socket delivery records for a matching consumer_key."""
+        if not consumer_key or not candidate_ids:
+            return set()
+        wanted = set(candidate_ids)
+        found: set[str] = set()
+        with self._delivery_state_lock:
+            for ws_id, ck in self._ws_consumers.items():
+                if ck != consumer_key:
+                    continue
+                pending = self._pending_acks.get(ws_id)
+                if pending:
+                    found.update(wanted.intersection(pending.keys()))
+                sent_ring = self._socket_sent_ids.get(ws_id)
+                if sent_ring:
+                    found.update(wanted.intersection(sent_ring.keys()))
+        return found
+
+    def _record_deliveries_sync(
+        self,
+        entries: List[Tuple[str, str, int, Optional[str]]],
+        *,
+        channel: str = "ws",
+        db: Optional[Session] = None,
+    ) -> int:
+        """Idempotently records server-side event deliveries per authenticated consumer_key."""
+        if not entries:
+            return 0
+        dedup: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        now = _utcnow()
+        clean_chan = (channel or "ws")[:16]
+        for ck, ev_id, ev_cursor, site_id in entries:
+            if not ck or not ev_id or ev_cursor is None or int(ev_cursor) <= 0:
+                continue
+            key = (str(ck)[:160], str(ev_id)[:64])
+            if key not in dedup:
+                dedup[key] = {
+                    "consumer_key": key[0],
+                    "event_id": key[1],
+                    "event_cursor": int(ev_cursor),
+                    "site_id": str(site_id)[:64] if site_id else None,
+                    "delivery_channel": clean_chan,
+                    "delivered_at": now,
+                }
+        if not dedup:
+            return 0
+
+        payloads = list(dedup.values())
+        owns = db is None
+        session = db
+        try:
+            if owns:
+                session = db_module.SessionLocal()
+            bind = session.get_bind()
+            dialect = bind.dialect.name if bind is not None else "sqlite"
+            inserted_count = 0
+
+            # Keep chunks <=100 rows so older SQLite parameter caps are never exceeded
+            for start in range(0, len(payloads), 100):
+                chunk = payloads[start : start + 100]
+                if dialect == "sqlite":
+                    stmt = (
+                        sqlite_dialect.insert(RealtimeEventDelivery)
+                        .values(chunk)
+                        .on_conflict_do_nothing(
+                            index_elements=["consumer_key", "event_id"]
+                        )
+                    )
+                    res = session.execute(stmt)
+                    inserted_count += int(res.rowcount or 0)
+                elif dialect == "postgresql":
+                    stmt = (
+                        pg_dialect.insert(RealtimeEventDelivery)
+                        .values(chunk)
+                        .on_conflict_do_nothing(
+                            index_elements=["consumer_key", "event_id"]
+                        )
+                    )
+                    res = session.execute(stmt)
+                    inserted_count += int(res.rowcount or 0)
+                else:
+                    for item in chunk:
+                        try:
+                            with session.begin_nested():
+                                session.add(RealtimeEventDelivery(**item))
+                            inserted_count += 1
+                        except IntegrityError:
+                            pass
+
+            if owns:
+                session.commit()
+            return inserted_count
+        except Exception as exc:
+            if owns and session is not None:
+                session.rollback()
+            logger.warning(
+                "ws_record_deliveries_failed channel=%s err=%s",
+                clean_chan,
+                type(exc).__name__,
+            )
+            return 0
+        finally:
+            if owns and session is not None:
+                session.close()
 
     def get_status_snapshot(self) -> Dict[str, Any]:
         redis_health = probe_redis_health()
@@ -676,16 +793,24 @@ class ConnectionManager:
     ) -> bool:
         ws_id = id(ws)
         event_id = str(clean_payload.get("event_id") or "")
-        if (
-            attempt == 1
-            and event_id
-            and event_id in self._socket_acked_ids.get(ws_id, ())
-        ):
-            metrics_registry.record_ws_event(deduped=1)
-            return True
-        if attempt == 1 and not self._remember_socket_event(ws_id, event_id):
-            metrics_registry.record_ws_event(deduped=1)
-            return True
+        with self._delivery_state_lock:
+            if (
+                attempt == 1
+                and event_id
+                and event_id in self._socket_acked_ids.get(ws_id, ())
+            ):
+                metrics_registry.record_ws_event(deduped=1)
+                return True
+            sent_ring = self._socket_sent_ids.get(ws_id)
+            if (
+                attempt == 1
+                and event_id
+                and sent_ring is not None
+                and event_id in sent_ring
+            ):
+                sent_ring.move_to_end(event_id)
+                metrics_registry.record_ws_event(deduped=1)
+                return True
 
         wire = {k: v for k, v in clean_payload.items() if k != "origin_worker"}
         wire["delivery_attempt"] = attempt
@@ -706,29 +831,34 @@ class ConnectionManager:
             metrics_registry.record_ws_event(errors=1)
             return False
 
-        if event_id and wire["durable"] and wire.get("cursor") is not None:
-            now_mono = time.monotonic()
-            pending = self._pending_acks.setdefault(ws_id, {})
-            existing = pending.get(event_id)
-            if existing is None:
-                if len(pending) >= _MAX_PENDING_ACKS_PER_SOCKET:
-                    oldest_key = next(iter(pending))
-                    pending.pop(oldest_key, None)
-                    logger.warning(
-                        "ws_pending_ack_cap_evicted dropped_event_id=%s", oldest_key
+        now_mono = time.monotonic()
+        with self._delivery_state_lock:
+            if event_id:
+                self._remember_socket_event(ws_id, event_id)
+            if event_id and wire["durable"] and wire.get("cursor") is not None:
+                pending = self._pending_acks.setdefault(ws_id, {})
+                existing = pending.get(event_id)
+                if existing is None:
+                    if len(pending) >= _MAX_PENDING_ACKS_PER_SOCKET:
+                        oldest_key = next(iter(pending))
+                        pending.pop(oldest_key, None)
+                        logger.warning(
+                            "ws_pending_ack_cap_evicted dropped_event_id=%s",
+                            oldest_key,
+                        )
+                    pending[event_id] = _PendingAck(
+                        event_id=event_id,
+                        cursor=int(wire["cursor"]),
+                        wire=wire,
+                        site_id=wire.get("site_id"),
+                        first_sent_mono=now_mono,
+                        last_sent_mono=now_mono,
+                        attempts=attempt,
                     )
-                pending[event_id] = _PendingAck(
-                    event_id=event_id,
-                    cursor=int(wire["cursor"]),
-                    wire=wire,
-                    site_id=wire.get("site_id"),
-                    first_sent_mono=now_mono,
-                    last_sent_mono=now_mono,
-                    attempts=attempt,
-                )
-            else:
-                existing.last_sent_mono = now_mono
-                existing.attempts = attempt
+                else:
+                    existing.last_sent_mono = now_mono
+                    existing.attempts = attempt
+        if event_id and wire["durable"] and wire.get("cursor") is not None:
             self._sync_pending_ack_metric()
         return True
 
@@ -951,13 +1081,14 @@ class ConnectionManager:
         clean_site = (site_id or "ALL").strip() or "ALL"
         await websocket.accept()
         ws_id = id(websocket)
-        self._ws_refs[ws_id] = websocket
-        self._ws_scopes[ws_id] = allowed_site_ids
-        self._ws_site_scopes[ws_id] = clean_site
-        if consumer_key:
-            self._ws_consumers[ws_id] = consumer_key
-        if revalidator is not None:
-            self._ws_revalidators[ws_id] = revalidator
+        with self._delivery_state_lock:
+            self._ws_refs[ws_id] = websocket
+            self._ws_scopes[ws_id] = allowed_site_ids
+            self._ws_site_scopes[ws_id] = clean_site
+            if consumer_key:
+                self._ws_consumers[ws_id] = consumer_key
+            if revalidator is not None:
+                self._ws_revalidators[ws_id] = revalidator
 
         # Send immediate realtime health status frame before catch-up
         try:
@@ -1000,6 +1131,7 @@ class ConnectionManager:
                     consumer_key=consumer_key,
                     page_size=limit_n,
                 )
+                page_deliveries: List[Tuple[str, str, int, Optional[str]]] = []
                 for ev in items:
                     ok = await self._send_ws_frame(
                         websocket, ev, is_catchup=True, attempt=1
@@ -1008,7 +1140,25 @@ class ConnectionManager:
                         catchup_failed = True
                         has_more = False
                         break
+                    if (
+                        consumer_key
+                        and ev.get("event_id")
+                        and ev.get("durable") is not False
+                        and isinstance(ev.get("cursor"), int)
+                    ):
+                        page_deliveries.append(
+                            (
+                                consumer_key,
+                                str(ev["event_id"]),
+                                int(ev["cursor"]),
+                                ev.get("site_id"),
+                            )
+                        )
                     metrics_registry.record_ws_event(catchup_sent=1, delivered=1)
+                if page_deliveries:
+                    await asyncio.to_thread(
+                        self._record_deliveries_sync, page_deliveries, channel="ws"
+                    )
                 if not has_more or next_cursor <= cur:
                     cur = max(cur, next_cursor)
                     break
@@ -1019,9 +1169,10 @@ class ConnectionManager:
             self.disconnect(websocket, site_id=clean_site)
             return
 
-        conns = self.active_connections.setdefault(clean_site, [])
-        if websocket not in conns:
-            conns.append(websocket)
+        with self._delivery_state_lock:
+            conns = self.active_connections.setdefault(clean_site, [])
+            if websocket not in conns:
+                conns.append(websocket)
         metrics_registry.set_ws_connections(self.connection_count())
 
         # Delta sweep after live enrollment catches any event committed during catch-up
@@ -1035,32 +1186,52 @@ class ConnectionManager:
                 consumer_key=consumer_key,
                 page_size=limit_n,
             )
+            delta_deliveries: List[Tuple[str, str, int, Optional[str]]] = []
             for ev in items:
                 if await self._send_ws_frame(websocket, ev, is_catchup=True, attempt=1):
+                    if (
+                        consumer_key
+                        and ev.get("event_id")
+                        and ev.get("durable") is not False
+                        and isinstance(ev.get("cursor"), int)
+                    ):
+                        delta_deliveries.append(
+                            (
+                                consumer_key,
+                                str(ev["event_id"]),
+                                int(ev["cursor"]),
+                                ev.get("site_id"),
+                            )
+                        )
                     metrics_registry.record_ws_event(catchup_sent=1, delivered=1)
+            if delta_deliveries:
+                await asyncio.to_thread(
+                    self._record_deliveries_sync, delta_deliveries, channel="ws"
+                )
 
     def disconnect(self, websocket: WebSocket, site_id: Optional[str] = None) -> None:
         ws_id = id(websocket)
-        self._ws_refs.pop(ws_id, None)
-        self._ws_scopes.pop(ws_id, None)
-        self._ws_site_scopes.pop(ws_id, None)
-        self._ws_consumers.pop(ws_id, None)
-        self._ws_revalidators.pop(ws_id, None)
-        self._socket_sent_ids.pop(ws_id, None)
-        self._socket_acked_ids.pop(ws_id, None)
-        self._pending_acks.pop(ws_id, None)
-        if site_id is not None:
-            conns = self.active_connections.get(site_id, [])
-            if websocket in conns:
-                conns.remove(websocket)
-            if not conns and site_id in self.active_connections:
-                del self.active_connections[site_id]
-        else:
-            for sid, conns in list(self.active_connections.items()):
+        with self._delivery_state_lock:
+            self._ws_refs.pop(ws_id, None)
+            self._ws_scopes.pop(ws_id, None)
+            self._ws_site_scopes.pop(ws_id, None)
+            self._ws_consumers.pop(ws_id, None)
+            self._ws_revalidators.pop(ws_id, None)
+            self._socket_sent_ids.pop(ws_id, None)
+            self._socket_acked_ids.pop(ws_id, None)
+            self._pending_acks.pop(ws_id, None)
+            if site_id is not None:
+                conns = self.active_connections.get(site_id, [])
                 if websocket in conns:
                     conns.remove(websocket)
-                if not conns:
-                    del self.active_connections[sid]
+                if not conns and site_id in self.active_connections:
+                    del self.active_connections[site_id]
+            else:
+                for sid, conns in list(self.active_connections.items()):
+                    if websocket in conns:
+                        conns.remove(websocket)
+                    if not conns:
+                        del self.active_connections[sid]
         metrics_registry.set_ws_connections(self.connection_count())
         self._sync_pending_ack_metric()
 
@@ -1228,29 +1399,45 @@ class ConnectionManager:
         target_site = clean.get("site_id")
         candidates: List[WebSocket] = []
         seen_sock_ids = set()
-        for bucket_key in ("ALL", target_site):
-            if not bucket_key:
-                continue
-            for ws in list(self.active_connections.get(bucket_key, [])):
-                ws_id = id(ws)
-                if ws_id not in seen_sock_ids:
-                    allowed_scope = self._ws_scopes.get(ws_id)
-                    if allowed_scope is not None:
-                        if not target_site or target_site not in allowed_scope:
-                            continue
-                    seen_sock_ids.add(ws_id)
-                    candidates.append(ws)
+        with self._delivery_state_lock:
+            for bucket_key in ("ALL", target_site):
+                if not bucket_key:
+                    continue
+                for ws in list(self.active_connections.get(bucket_key, [])):
+                    ws_id = id(ws)
+                    if ws_id not in seen_sock_ids:
+                        allowed_scope = self._ws_scopes.get(ws_id)
+                        if allowed_scope is not None:
+                            if not target_site or target_site not in allowed_scope:
+                                continue
+                        seen_sock_ids.add(ws_id)
+                        candidates.append(ws)
 
         if not candidates:
             return 0
 
         stale: List[WebSocket] = []
         sent = 0
+        ws_deliveries: List[Tuple[str, str, int, Optional[str]]] = []
+        cursor_val = clean.get("cursor")
+        is_durable = bool(clean.get("durable", True) and isinstance(cursor_val, int))
         for ws in candidates:
             if await self._send_ws_frame(ws, clean, is_catchup=False, attempt=1):
                 sent += 1
+                if is_durable:
+                    with self._delivery_state_lock:
+                        ck = self._ws_consumers.get(id(ws))
+                    if ck:
+                        ws_deliveries.append(
+                            (ck, event_id, int(cursor_val), target_site)
+                        )
             else:
                 stale.append(ws)
+
+        if ws_deliveries:
+            await asyncio.to_thread(
+                self._record_deliveries_sync, ws_deliveries, channel="ws"
+            )
 
         for ws in stale:
             self.disconnect(ws)
@@ -1371,13 +1558,18 @@ class ConnectionManager:
         site_scope: str = "ALL",
         allowed_site_ids: Optional[FrozenSet[str]] = None,
         enforce_site_check: bool = False,
+        enforce_delivery_check: bool = True,
+        delivered_in_session: Optional[FrozenSet[str]] = None,
+        reject_cross_site_with_http_error: bool = True,
         user_id: Optional[str] = None,
         client_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Persists idempotent client ACKs and advances consumer cursor strictly contiguously.
-        Never advances a consumer checkpoint past unacknowledged events or forged cursors,
-        and ignores non-existent/unpersisted ``event_id``s.
+        Verifies via server-side delivery records (``realtime_event_deliveries`` / live WS
+        session deliveries) that the event was genuinely delivered to ``consumer_key``,
+        enforces site-scope and tenant authorization, never advances checkpoints past
+        unacknowledged events or forged cursors, and rejects undelivered/forged IDs.
         """
         del cursor_hint  # Untrusted client hints cannot advance consumer checkpoints
         clean_ids = list(
@@ -1391,6 +1583,19 @@ class ConnectionManager:
         acked: List[str] = []
         duplicates: List[str] = []
         ignored: List[str] = []
+        rejected: List[str] = []
+        if not consumer_key:
+            for ev_id in clean_ids:
+                ignored.append(ev_id)
+                rejected.append(ev_id)
+            return {
+                "acked": acked,
+                "duplicate": duplicates,
+                "ignored": ignored,
+                "rejected": rejected,
+                "cursor": 0,
+            }
+
         promote_committed_events_sync()
 
         db = None
@@ -1398,6 +1603,7 @@ class ConnectionManager:
             db = db_module.SessionLocal()
             now = _utcnow()
             ev_cursor_map: Dict[str, int] = {}
+            cross_site_rejected: set[str] = set()
             if clean_ids:
                 ev_rows = (
                     db.query(
@@ -1409,36 +1615,76 @@ class ConnectionManager:
                     .filter(RealtimeEventRecord.event_id.in_(clean_ids))
                     .all()
                 )
-                for ev_id, ev_seq, ev_id_pk, ev_site in ev_rows:
+                for ev_id, ev_seq, _ev_id_pk, ev_site in ev_rows:
                     if enforce_site_check and allowed_site_ids is not None:
                         if not ev_site or ev_site not in allowed_site_ids:
+                            if reject_cross_site_with_http_error:
+                                raise HTTPException(
+                                    status_code=403,
+                                    detail="Forbidden ACK for unauthorized event or website.",
+                                )
+                            cross_site_rejected.add(str(ev_id))
+                            continue
+                    if clean_scope != "ALL" and ev_site != clean_scope:
+                        if reject_cross_site_with_http_error:
                             raise HTTPException(
                                 status_code=403,
                                 detail="Forbidden ACK for unauthorized event or website.",
                             )
+                        cross_site_rejected.add(str(ev_id))
+                        continue
                     if ev_seq is None:
                         continue
                     ev_cursor_map[str(ev_id)] = int(ev_seq)
 
-            if consumer_key and clean_ids:
+            if clean_ids and ev_cursor_map:
+                candidate_eids = list(ev_cursor_map.keys())
                 existing_rows = (
                     db.query(RealtimeEventAck.event_id)
                     .filter(
                         RealtimeEventAck.consumer_key == consumer_key,
-                        RealtimeEventAck.event_id.in_(
-                            list(ev_cursor_map.keys()) or ["__none__"]
-                        ),
+                        RealtimeEventAck.event_id.in_(candidate_eids),
                     )
                     .all()
                 )
                 existing_set = {str(r[0]) for r in existing_rows}
+
+                delivered_set: set[str] = set()
+                if enforce_delivery_check:
+                    deliv_rows = (
+                        db.query(RealtimeEventDelivery.event_id)
+                        .filter(
+                            RealtimeEventDelivery.consumer_key == consumer_key,
+                            RealtimeEventDelivery.event_id.in_(candidate_eids),
+                        )
+                        .all()
+                    )
+                    delivered_set.update(str(r[0]) for r in deliv_rows)
+                    if delivered_in_session:
+                        delivered_set.update(
+                            eid for eid in delivered_in_session if eid in ev_cursor_map
+                        )
+                    delivered_set.update(
+                        self._has_delivered_in_memory(consumer_key, candidate_eids)
+                    )
+
                 for ev_id in clean_ids:
-                    if ev_id not in ev_cursor_map:
+                    if ev_id in cross_site_rejected or ev_id not in ev_cursor_map:
                         ignored.append(ev_id)
+                        rejected.append(ev_id)
                         continue
                     if ev_id in existing_set:
                         duplicates.append(ev_id)
                         metrics_registry.record_ws_event(duplicate_acks=1)
+                        continue
+                    if enforce_delivery_check and ev_id not in delivered_set:
+                        logger.warning(
+                            "ws_rest_ack_rejected_undelivered consumer=%s event_id=%s",
+                            consumer_key,
+                            ev_id,
+                        )
+                        ignored.append(ev_id)
+                        rejected.append(ev_id)
                         continue
                     try:
                         with db.begin_nested():
@@ -1457,105 +1703,103 @@ class ConnectionManager:
                         metrics_registry.record_ws_event(duplicate_acks=1)
             elif clean_ids:
                 for ev_id in clean_ids:
-                    if ev_id not in ev_cursor_map:
-                        ignored.append(ev_id)
+                    ignored.append(ev_id)
+                    rejected.append(ev_id)
 
             final_cursor = 0
-            if consumer_key:
-                cur_row = (
-                    db.query(RealtimeConsumerCursor)
-                    .filter(RealtimeConsumerCursor.consumer_key == consumer_key)
-                    .first()
+            cur_row = (
+                db.query(RealtimeConsumerCursor)
+                .filter(RealtimeConsumerCursor.consumer_key == consumer_key)
+                .first()
+            )
+            if cur_row is None:
+                cur_row = RealtimeConsumerCursor(
+                    consumer_key=consumer_key,
+                    user_id=user_id,
+                    client_id=client_id or consumer_key[-40:],
+                    site_scope=clean_scope,
+                    last_acked_cursor=0,
+                    last_acked_event_id=None,
+                    last_seen_at=now,
+                    created_at=now,
+                    updated_at=now,
                 )
-                if cur_row is None:
-                    cur_row = RealtimeConsumerCursor(
-                        consumer_key=consumer_key,
-                        user_id=user_id,
-                        client_id=client_id or consumer_key[-40:],
-                        site_scope=clean_scope,
-                        last_acked_cursor=0,
-                        last_acked_event_id=None,
-                        last_seen_at=now,
-                        created_at=now,
-                        updated_at=now,
-                    )
-                    db.add(cur_row)
-                    db.flush()
+                db.add(cur_row)
+                db.flush()
 
-                old_cur = int(cur_row.last_acked_cursor or 0)
-                max_verified = max(
-                    (
-                        ev_cursor_map[eid]
-                        for eid in (*acked, *duplicates)
-                        if eid in ev_cursor_map
-                    ),
-                    default=0,
+            old_cur = int(cur_row.last_acked_cursor or 0)
+            max_verified = max(
+                (
+                    ev_cursor_map[eid]
+                    for eid in (*acked, *duplicates)
+                    if eid in ev_cursor_map
+                ),
+                default=0,
+            )
+            new_contiguous = old_cur
+            last_contiguous_eid = cur_row.last_acked_event_id
+            if max_verified > old_cur:
+                q_range = db.query(
+                    RealtimeEventRecord.commit_seq,
+                    RealtimeEventRecord.event_id,
+                ).filter(
+                    RealtimeEventRecord.commit_seq.isnot(None),
+                    RealtimeEventRecord.commit_seq > old_cur,
                 )
-                new_contiguous = old_cur
-                last_contiguous_eid = cur_row.last_acked_event_id
-                if max_verified > old_cur:
-                    q_range = db.query(
-                        RealtimeEventRecord.commit_seq,
-                        RealtimeEventRecord.event_id,
-                    ).filter(
-                        RealtimeEventRecord.commit_seq.isnot(None),
-                        RealtimeEventRecord.commit_seq > old_cur,
-                    )
-                    if clean_scope != "ALL":
+                if clean_scope != "ALL":
+                    q_range = q_range.filter(RealtimeEventRecord.site_id == clean_scope)
+                elif allowed_site_ids is not None:
+                    if allowed_site_ids:
                         q_range = q_range.filter(
-                            RealtimeEventRecord.site_id == clean_scope
+                            RealtimeEventRecord.site_id.in_(tuple(allowed_site_ids))
                         )
-                    elif allowed_site_ids is not None:
-                        if allowed_site_ids:
-                            q_range = q_range.filter(
-                                RealtimeEventRecord.site_id.in_(tuple(allowed_site_ids))
-                            )
-                        else:
-                            q_range = None
+                    else:
+                        q_range = None
 
-                    if q_range is not None:
-                        scope_rows = (
-                            q_range.order_by(RealtimeEventRecord.commit_seq.asc())
-                            .limit(1000)
+                if q_range is not None:
+                    scope_rows = (
+                        q_range.order_by(RealtimeEventRecord.commit_seq.asc())
+                        .limit(1000)
+                        .all()
+                    )
+                    if scope_rows:
+                        scope_eids = [str(r[1]) for r in scope_rows]
+                        all_acked_rows = (
+                            db.query(RealtimeEventAck.event_id)
+                            .filter(
+                                RealtimeEventAck.consumer_key == consumer_key,
+                                RealtimeEventAck.event_id.in_(scope_eids),
+                            )
                             .all()
                         )
-                        if scope_rows:
-                            scope_eids = [str(r[1]) for r in scope_rows]
-                            all_acked_rows = (
-                                db.query(RealtimeEventAck.event_id)
-                                .filter(
-                                    RealtimeEventAck.consumer_key == consumer_key,
-                                    RealtimeEventAck.event_id.in_(scope_eids),
-                                )
-                                .all()
-                            )
-                            acked_lookup = (
-                                {str(r[0]) for r in all_acked_rows}
-                                | set(acked)
-                                | set(duplicates)
-                            )
-                            for r_seq, r_eid in scope_rows:
-                                if str(r_eid) in acked_lookup:
-                                    new_contiguous = int(r_seq)
-                                    last_contiguous_eid = str(r_eid)
-                                else:
-                                    # Stop strictly at first unacknowledged event in scope
-                                    break
+                        acked_lookup = (
+                            {str(r[0]) for r in all_acked_rows}
+                            | set(acked)
+                            | set(duplicates)
+                        )
+                        for r_seq, r_eid in scope_rows:
+                            if str(r_eid) in acked_lookup:
+                                new_contiguous = int(r_seq)
+                                last_contiguous_eid = str(r_eid)
+                            else:
+                                # Stop strictly at first unacknowledged event in scope
+                                break
 
-                if new_contiguous > old_cur:
-                    cur_row.last_acked_cursor = new_contiguous
-                    if last_contiguous_eid:
-                        cur_row.last_acked_event_id = last_contiguous_eid
-                cur_row.site_scope = clean_scope
-                cur_row.last_seen_at = now
-                cur_row.updated_at = now
-                final_cursor = int(cur_row.last_acked_cursor or 0)
+            if new_contiguous > old_cur:
+                cur_row.last_acked_cursor = new_contiguous
+                if last_contiguous_eid:
+                    cur_row.last_acked_event_id = last_contiguous_eid
+            cur_row.site_scope = clean_scope
+            cur_row.last_seen_at = now
+            cur_row.updated_at = now
+            final_cursor = int(cur_row.last_acked_cursor or 0)
 
             db.commit()
             return {
                 "acked": acked,
                 "duplicate": duplicates,
                 "ignored": ignored,
+                "rejected": rejected,
                 "cursor": final_cursor,
             }
         except HTTPException:
@@ -1570,6 +1814,7 @@ class ConnectionManager:
                 "acked": acked,
                 "duplicate": duplicates,
                 "ignored": ignored,
+                "rejected": rejected,
                 "cursor": 0,
             }
         finally:
@@ -1581,60 +1826,114 @@ class ConnectionManager:
         websocket: WebSocket,
         ack_payload: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Handles an inbound WebSocket ACK frame (single or batch) idempotently."""
+        """
+        Handles an inbound WebSocket ACK frame (single or batch) idempotently.
+        Accepts ONLY event IDs that were genuinely transmitted to THIS particular WebSocket
+        connection (matching pending deliveries, or duplicate ACKs of already-sent/acked
+        events on this socket) and permitted within the connection's current site scope.
+        """
         ws_id = id(websocket)
-        consumer_key = self._ws_consumers.get(ws_id)
-        site_scope = self._ws_site_scopes.get(ws_id, "ALL")
-        allowed_scope = self._ws_scopes.get(ws_id)
-        pending = self._pending_acks.get(ws_id, {})
-
-        ids: List[str] = []
+        raw_ids: List[str] = []
         if ack_payload.get("event_id"):
-            ids.append(str(ack_payload["event_id"]))
+            raw_ids.append(str(ack_payload["event_id"]))
         if isinstance(ack_payload.get("event_ids"), list):
-            ids.extend(str(x) for x in ack_payload["event_ids"] if x)
+            raw_ids.extend(str(x) for x in ack_payload["event_ids"] if x)
+
+        ids = list(
+            dict.fromkeys(
+                str(eid).strip()[:64] for eid in raw_ids if eid and str(eid).strip()
+            )
+        )
 
         now_mono = time.monotonic()
-        newly_acked_mem: List[str] = []
-        dup_mem: List[str] = []
+        fresh_verified_ids: List[str] = []
+        dup_verified_ids: List[str] = []
+        rejected_ids: List[str] = []
+        lag_samples: List[float] = []
 
-        for eid in ids:
-            entry = pending.pop(eid, None)
-            if entry is not None:
-                lag_ms = max(0.0, (now_mono - entry.first_sent_mono) * 1000.0)
-                metrics_registry.record_ws_event(delivery_lag_ms=lag_ms)
-                newly_acked_mem.append(eid)
-                self._remember_socket_ack(ws_id, eid)
-            else:
-                # Track stateless duplicate ACKs when consumer_key is absent
-                if not consumer_key:
-                    if self._remember_socket_ack(ws_id, eid):
-                        newly_acked_mem.append(eid)
-                    else:
-                        metrics_registry.record_ws_event(duplicate_acks=1)
-                        dup_mem.append(eid)
+        with self._delivery_state_lock:
+            consumer_key = self._ws_consumers.get(ws_id)
+            site_scope = _normalize_site_scope(self._ws_site_scopes.get(ws_id, "ALL"))
+            allowed_scope = self._ws_scopes.get(ws_id)
+            pending = self._pending_acks.get(ws_id, {})
+            sent_ids = self._socket_sent_ids.get(ws_id, ())
+            acked_ids = self._socket_acked_ids.get(ws_id, ())
 
+            for eid in ids:
+                entry = pending.get(eid)
+                if entry is not None:
+                    ev_site = entry.site_id
+                    if allowed_scope is not None and (
+                        not ev_site or ev_site not in allowed_scope
+                    ):
+                        rejected_ids.append(eid)
+                        logger.warning(
+                            "ws_ack_rejected_unauthorized_site event_id=%s", eid
+                        )
+                        continue
+                    if site_scope != "ALL" and ev_site != site_scope:
+                        rejected_ids.append(eid)
+                        logger.warning(
+                            "ws_ack_rejected_scope_mismatch event_id=%s site_scope=%s",
+                            eid,
+                            site_scope,
+                        )
+                        continue
+
+                    pending.pop(eid, None)
+                    lag_samples.append(
+                        max(0.0, (now_mono - entry.first_sent_mono) * 1000.0)
+                    )
+                    self._remember_socket_ack(ws_id, eid)
+                    fresh_verified_ids.append(eid)
+                elif eid in sent_ids and eid in acked_ids:
+                    dup_verified_ids.append(eid)
+                else:
+                    rejected_ids.append(eid)
+                    logger.warning(
+                        "ws_ack_rejected_not_delivered event_id=%s site_scope=%s has_consumer=%s",
+                        eid,
+                        site_scope,
+                        bool(consumer_key),
+                    )
+
+        for lag_ms in lag_samples:
+            metrics_registry.record_ws_event(delivery_lag_ms=lag_ms)
         self._sync_pending_ack_metric()
 
         if consumer_key:
-            all_ids = list(dict.fromkeys([*ids, *newly_acked_mem]))
+            eligible_ids = list(dict.fromkeys([*fresh_verified_ids, *dup_verified_ids]))
             res = await asyncio.to_thread(
                 self.record_consumer_acks_sync,
                 consumer_key=consumer_key,
-                event_ids=all_ids,
+                event_ids=eligible_ids,
                 site_scope=site_scope,
                 allowed_site_ids=allowed_scope,
                 enforce_site_check=allowed_scope is not None,
+                enforce_delivery_check=True,
+                delivered_in_session=frozenset(eligible_ids),
+                reject_cross_site_with_http_error=False,
             )
+            if rejected_ids:
+                res["ignored"] = list(
+                    dict.fromkeys([*res.get("ignored", []), *rejected_ids])
+                )
+                res["rejected"] = list(
+                    dict.fromkeys([*res.get("rejected", []), *rejected_ids])
+                )
+            else:
+                res.setdefault("rejected", list(res.get("ignored", [])))
             return res
 
-        # Record single ACK count for stateless connections
-        if newly_acked_mem:
-            metrics_registry.record_ws_event(acks=len(newly_acked_mem))
+        if fresh_verified_ids:
+            metrics_registry.record_ws_event(acks=len(fresh_verified_ids))
+        if dup_verified_ids:
+            metrics_registry.record_ws_event(duplicate_acks=len(dup_verified_ids))
         return {
-            "acked": newly_acked_mem,
-            "duplicate": dup_mem,
-            "ignored": [],
+            "acked": fresh_verified_ids,
+            "duplicate": dup_verified_ids,
+            "ignored": rejected_ids,
+            "rejected": rejected_ids,
             "cursor": 0,
         }
 
@@ -1711,17 +2010,19 @@ class ConnectionManager:
         retried = 0
         stale: List[WebSocket] = []
 
-        overdue_by_consumer: List[Tuple[str, List[str]]] = []
-        for ws_id, entries in list(self._pending_acks.items()):
-            ck = self._ws_consumers.get(ws_id)
-            if ck and entries:
-                overdue_ids = [
-                    eid
-                    for eid, entry in entries.items()
-                    if (now_mono - entry.last_sent_mono) >= timeout
-                ]
-                if overdue_ids:
-                    overdue_by_consumer.append((ck, overdue_ids))
+        with self._delivery_state_lock:
+            pending_snapshot = list(self._pending_acks.items())
+            overdue_by_consumer: List[Tuple[str, List[str]]] = []
+            for ws_id, entries in pending_snapshot:
+                ck = self._ws_consumers.get(ws_id)
+                if ck and entries:
+                    overdue_ids = [
+                        eid
+                        for eid, entry in entries.items()
+                        if (now_mono - entry.last_sent_mono) >= timeout
+                    ]
+                    if overdue_ids:
+                        overdue_by_consumer.append((ck, overdue_ids))
 
         acked_map = (
             await asyncio.to_thread(
@@ -1731,17 +2032,30 @@ class ConnectionManager:
             else {}
         )
 
-        for ws_id, entries in list(self._pending_acks.items()):
-            ws = self._ws_refs.get(ws_id)
+        with self._delivery_state_lock:
+            ws_entries_list = [
+                (
+                    ws_id,
+                    self._ws_refs.get(ws_id),
+                    self._ws_consumers.get(ws_id),
+                    list(entries.items()),
+                )
+                for ws_id, entries in self._pending_acks.items()
+            ]
+
+        for ws_id, ws, ck, items in ws_entries_list:
             if ws is None:
-                self._pending_acks.pop(ws_id, None)
+                with self._delivery_state_lock:
+                    self._pending_acks.pop(ws_id, None)
                 continue
-            ck = self._ws_consumers.get(ws_id)
             already_acked = acked_map.get(ck, set()) if ck else set()
-            for eid, entry in list(entries.items()):
+            for eid, entry in items:
                 if eid in already_acked:
-                    entries.pop(eid, None)
-                    self._remember_socket_ack(ws_id, eid)
+                    with self._delivery_state_lock:
+                        cur_map = self._pending_acks.get(ws_id)
+                        if cur_map is not None:
+                            cur_map.pop(eid, None)
+                        self._remember_socket_ack(ws_id, eid)
                     continue
                 if (now_mono - entry.last_sent_mono) < timeout:
                     continue
@@ -1752,7 +2066,10 @@ class ConnectionManager:
                         entry.site_id,
                         entry.attempts,
                     )
-                    entries.pop(eid, None)
+                    with self._delivery_state_lock:
+                        cur_map = self._pending_acks.get(ws_id)
+                        if cur_map is not None:
+                            cur_map.pop(eid, None)
                     continue
                 next_att = entry.attempts + 1
                 ok = await self._send_ws_frame(
@@ -1924,6 +2241,7 @@ def list_realtime_events(
     cursor: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     alerts_only: bool = Query(False),
+    client_id: Optional[str] = Query(None),
     principal: AdminPrincipal = Depends(require_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
@@ -1938,6 +2256,24 @@ def list_realtime_events(
     rows = q.order_by(RealtimeEventRecord.commit_seq.asc()).limit(limit + 1).all()
     has_more = len(rows) > limit
     page = rows[:limit]
+    if page:
+        clean_site = (site_id or "ALL").strip() or "ALL"
+        clean_cid = _normalize_client_id(client_id) or "http_default"
+        consumer_key = build_consumer_key(principal, clean_cid, clean_site)
+        if consumer_key:
+            deliveries = [
+                (
+                    consumer_key,
+                    str(r.event_id),
+                    int(r.commit_seq),
+                    r.site_id,
+                )
+                for r in page
+                if r.commit_seq is not None
+            ]
+            if deliveries:
+                ws_manager._record_deliveries_sync(deliveries, channel="rest", db=db)
+                db.commit()
     items = [_row_to_wire_payload(r, include_origin=False) for r in page]
     next_cursor = int(page[-1].commit_seq) if page else cursor
     return {
@@ -1974,6 +2310,8 @@ def acknowledge_realtime_events(
         site_scope=clean_site,
         allowed_site_ids=allowed,
         enforce_site_check=allowed is not None,
+        enforce_delivery_check=True,
+        reject_cross_site_with_http_error=True,
         user_id=principal.user_id,
         client_id=clean_cid,
     )
@@ -2100,7 +2438,8 @@ async def websocket_sessions_endpoint(
                     await websocket.close(code=code, reason=reason)
                     ws_manager.disconnect(websocket, site_id=clean_site)
                     return
-                ws_manager._ws_scopes[id(websocket)] = new_scope
+                with ws_manager._delivery_state_lock:
+                    ws_manager._ws_scopes[id(websocket)] = new_scope
                 ack_res = await ws_manager.handle_client_ack(websocket, frame)
                 await websocket.send_json({"type": "ack_ok", **ack_res})
     except WebSocketDisconnect:

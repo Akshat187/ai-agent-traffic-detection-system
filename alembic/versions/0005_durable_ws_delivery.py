@@ -202,10 +202,64 @@ def upgrade() -> None:
             ["consumer_key", "event_cursor"],
         )
 
+    if "realtime_event_deliveries" not in existing:
+        op.create_table(
+            "realtime_event_deliveries",
+            sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+            sa.Column("consumer_key", sa.String(length=160), nullable=False),
+            sa.Column("event_id", sa.String(length=64), nullable=False),
+            sa.Column(
+                "event_cursor", sa.BigInteger(), nullable=False, server_default="0"
+            ),
+            sa.Column("site_id", sa.String(length=64), nullable=True),
+            sa.Column(
+                "delivery_channel",
+                sa.String(length=16),
+                nullable=False,
+                server_default="ws",
+            ),
+            sa.Column("delivered_at", sa.DateTime(), nullable=False),
+            sa.PrimaryKeyConstraint("id"),
+            sa.UniqueConstraint(
+                "consumer_key", "event_id", name="uq_rt_deliv_consumer_event"
+            ),
+        )
+        op.create_index(
+            "ix_realtime_event_deliveries_consumer_key",
+            "realtime_event_deliveries",
+            ["consumer_key"],
+        )
+        op.create_index(
+            "ix_realtime_event_deliveries_event_id",
+            "realtime_event_deliveries",
+            ["event_id"],
+        )
+        op.create_index(
+            "ix_realtime_event_deliveries_event_cursor",
+            "realtime_event_deliveries",
+            ["event_cursor"],
+        )
+        op.create_index(
+            "ix_realtime_event_deliveries_site_id",
+            "realtime_event_deliveries",
+            ["site_id"],
+        )
+        op.create_index(
+            "ix_realtime_event_deliveries_delivered_at",
+            "realtime_event_deliveries",
+            ["delivered_at"],
+        )
+        op.create_index(
+            "ix_rt_deliv_consumer_cursor",
+            "realtime_event_deliveries",
+            ["consumer_key", "event_cursor"],
+        )
+
 
 def downgrade() -> None:
     if context.is_offline_mode():
         for table_name in (
+            "realtime_event_deliveries",
             "realtime_event_acks",
             "realtime_consumer_cursors",
             "realtime_delivery_seq",
@@ -229,6 +283,7 @@ def downgrade() -> None:
     existing = set(insp.get_table_names())
 
     for table_name in (
+        "realtime_event_deliveries",
         "realtime_event_acks",
         "realtime_consumer_cursors",
         "realtime_delivery_seq",

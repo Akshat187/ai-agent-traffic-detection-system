@@ -64,6 +64,7 @@ from apps.api.routes.ws import (
 from packages.database.models import (
     RealtimeConsumerCursor,
     RealtimeEventAck,
+    RealtimeEventDelivery,
     RealtimeEventRecord,
     UserRecord,
     WorkerHeartbeatRecord,
@@ -1047,6 +1048,16 @@ def test_configurable_retention_prune_and_observability_loop_logging(
                     acked_at=old_ts,
                 )
             )
+            s.add(
+                RealtimeEventDelivery(
+                    consumer_key="user:stale:tab",
+                    event_id=eid,
+                    event_cursor=i + 1,
+                    site_id="site_prune",
+                    delivery_channel="ws",
+                    delivered_at=old_ts,
+                )
+            )
         s.add(
             RealtimeEventRecord(
                 event_id=fresh_eid,
@@ -1059,6 +1070,16 @@ def test_configurable_retention_prune_and_observability_loop_logging(
                 payload={"event_id": fresh_eid, "type": "session_event"},
                 created_at=fresh_ts,
                 expires_at=now + timedelta(hours=2),
+            )
+        )
+        s.add(
+            RealtimeEventDelivery(
+                consumer_key="user:active_cur:tab",
+                event_id=fresh_eid,
+                event_cursor=99,
+                site_id="site_prune",
+                delivery_channel="rest",
+                delivered_at=fresh_ts,
             )
         )
         s.add(
@@ -1104,6 +1125,16 @@ def test_configurable_retention_prune_and_observability_loop_logging(
         .filter(RealtimeEventAck.event_id.in_(old_eids))
         .count()
         == 0
+    )
+    assert (
+        db_session.query(RealtimeEventDelivery)
+        .filter(RealtimeEventDelivery.event_id.in_(old_eids))
+        .count()
+        == 0
+    )
+    assert (
+        db_session.query(RealtimeEventDelivery).filter_by(event_id=fresh_eid).count()
+        == 1
     )
     assert (
         db_session.query(RealtimeConsumerCursor)
@@ -1413,7 +1444,24 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
                 got_live = ws2.session_events()
                 assert [g["event_id"] for g in got_live] == eids
 
-                # ACK first 15 events then reconnect a new socket resuming from cursor #15 (>50 catchup!)
+                # Verify forged & cross-client ACKs are rejected on real PostgreSQL + Redis too
+                forged_ws_res = await w2.handle_client_ack(
+                    ws2,
+                    {"type": "ack", "event_id": "ev_pg_forged_999"},
+                )
+                assert forged_ws_res["acked"] == []
+                assert "ev_pg_forged_999" in forged_ws_res["rejected"]
+
+                other_pg_ck = f"pg_other_{secrets.token_hex(4)}:{site_id}:tab_other"
+                x_client_pg = w2.record_consumer_acks_sync(
+                    consumer_key=other_pg_ck,
+                    event_ids=[eids[0]],
+                    site_scope=site_id,
+                )
+                assert x_client_pg["acked"] == []
+                assert eids[0] in x_client_pg["rejected"]
+
+                # ACK first 15 delivered events then reconnect a new socket resuming from cursor #15 (>50 catchup!)
                 ack_res = await w2.handle_client_ack(
                     ws2,
                     {
@@ -1505,7 +1553,7 @@ def test_out_of_order_commit_lower_id_not_skipped(client, db_session):
         )
         s.commit()
 
-    # Step 3: Live worker polls, REST client paginates, and consumer ACKs `ev_fast`
+    # Step 3: Live worker polls, REST client fetches for `ooo_tab`, and consumer ACKs `ev_fast`
     mgr._db_cursor = int(anchor_row.commit_seq)
     ws_live = _FakeWebSocket()
     asyncio.run(mgr.connect(ws_live, site_id=sid))
@@ -1514,8 +1562,13 @@ def test_out_of_order_commit_lower_id_not_skipped(client, db_session):
     assert [e["event_id"] for e in ws_live.session_events()] == [eid_fast]
     fast_cursor = int(ws_live.session_events()[0]["cursor"])
 
+    anchor_fetch = super_client.get(
+        f"/api/v1/realtime/events?site_id={sid}&cursor=0&limit=1&client_id=ooo_tab"
+    ).json()
+    assert [e["event_id"] for e in anchor_fetch["items"]] == [eid_anchor]
+
     rest_page = super_client.get(
-        f"/api/v1/realtime/events?site_id={sid}&cursor={anchor_row.commit_seq}&limit=10"
+        f"/api/v1/realtime/events?site_id={sid}&cursor={anchor_row.commit_seq}&limit=10&client_id=ooo_tab"
     ).json()
     assert [e["event_id"] for e in rest_page["items"]] == [eid_fast]
     assert rest_page["next_cursor"] == fast_cursor
@@ -1612,6 +1665,21 @@ def test_out_of_order_ack_and_forged_cursor_cannot_skip_unacked_events(
     )
     cursors = [int(r.commit_seq) for r in rows]
 
+    # Forged ACK BEFORE delivery to `contig_tab` is strictly rejected
+    pre_delivery = super_client.post(
+        "/api/v1/realtime/ack",
+        json={"site_id": sid, "client_id": "contig_tab", "event_ids": [eids[0]]},
+    ).json()
+    assert pre_delivery["acked"] == []
+    assert eids[0] in pre_delivery["ignored"]
+    assert pre_delivery["cursor"] == 0
+
+    # Deliver all 4 events to `contig_tab` via REST pagination first
+    fetched = super_client.get(
+        f"/api/v1/realtime/events?site_id={sid}&cursor=0&limit=10&client_id=contig_tab"
+    ).json()
+    assert [e["event_id"] for e in fetched["items"]] == eids
+
     # ACK e0 cleanly -> checkpoint == c0
     r0 = super_client.post(
         "/api/v1/realtime/ack",
@@ -1707,7 +1775,11 @@ def test_site_scope_switch_isolates_consumer_checkpoints(client):
         )
     )
 
-    # Analyst views & ACKs site_a (higher commit_seq) on tab_shared
+    # Analyst fetches & ACKs site_a (higher commit_seq) on tab_shared
+    fetched_a = analyst.get(
+        f"/api/v1/realtime/events?site_id={site_a['site_id']}&cursor=0&limit=10&client_id=tab_shared"
+    ).json()
+    assert [e["event_id"] for e in fetched_a["items"]] == [ev_a1]
     ack_a = analyst.post(
         "/api/v1/realtime/ack",
         json={
@@ -1719,6 +1791,10 @@ def test_site_scope_switch_isolates_consumer_checkpoints(client):
     assert ev_a1 in ack_a["acked"]
 
     # Switching same `tab_shared` to site_b starts from `ev_b1` checkpoint cleanly without skipping `site_b`!
+    fetched_b1 = analyst.get(
+        f"/api/v1/realtime/events?site_id={site_b['site_id']}&cursor=0&limit=1&client_id=tab_shared"
+    ).json()
+    assert [e["event_id"] for e in fetched_b1["items"]] == [ev_b1]
     res_b1 = analyst.post(
         "/api/v1/realtime/ack",
         json={
@@ -1924,6 +2000,7 @@ def test_alembic_postgres_offline_ddl_generation():
     assert "CREATE TABLE realtime_delivery_seq" in up_sql
     assert "CREATE TABLE realtime_consumer_cursors" in up_sql
     assert "CREATE TABLE realtime_event_acks" in up_sql
+    assert "CREATE TABLE realtime_event_deliveries" in up_sql
 
     down_buf = io.StringIO()
     cfg.output_buffer = down_buf
@@ -1931,7 +2008,513 @@ def test_alembic_postgres_offline_ddl_generation():
         cfg, "0005_durable_ws_delivery:0004_multi_user_rbac", sql=True
     )
     down_sql = down_buf.getvalue()
+    assert "DROP TABLE realtime_event_deliveries" in down_sql
     assert "DROP TABLE realtime_event_acks" in down_sql
     assert "DROP TABLE realtime_consumer_cursors" in down_sql
     assert "DROP TABLE realtime_delivery_seq" in down_sql
     assert "DROP COLUMN commit_seq" in down_sql
+
+
+def test_ws_ack_rejects_forged_undelivered_cross_client_and_cross_site(
+    client, db_session
+):
+    """
+    WebSocket ACKs strictly accept only events actually sent to THAT particular connection:
+      - Rejects events existing in DB (same site) never sent to that socket.
+      - Rejects fabricated unknown event IDs (both stateful & stateless WS).
+      - Rejects events delivered only to another client / connection.
+      - Rejects events belonging to another website even for multi-site users.
+      - Preserves idempotent duplicate ACK detection on the receiving socket and never skips missed events.
+    """
+    super_client = _login_super_admin_cookie()
+    site_a = _create_site(
+        super_client, name="WS ACK Site A", origin="https://wsa.example"
+    )
+    site_b = _create_site(
+        super_client, name="WS ACK Site B", origin="https://wsb.example"
+    )
+
+    analyst_1, _p1, uid_1 = _invite_and_activate(
+        super_client,
+        email=f"wsack1_{secrets.token_hex(4)}@example.com",
+        full_name="WS Analyst One",
+        role="analyst",
+        site_ids=[site_a["site_id"]],
+    )
+    analyst_2, _p2, uid_2 = _invite_and_activate(
+        super_client,
+        email=f"wsack2_{secrets.token_hex(4)}@example.com",
+        full_name="WS Analyst Two",
+        role="analyst",
+        site_ids=[site_a["site_id"]],
+    )
+
+    ev_a_sent = f"ev_ws_sent_{secrets.token_hex(4)}"
+    ev_a_never = f"ev_ws_never_{secrets.token_hex(4)}"
+    ev_b_other = f"ev_ws_siteb_{secrets.token_hex(4)}"
+    ev_a_later = f"ev_ws_later_{secrets.token_hex(4)}"
+
+    with db_module.SessionLocal() as s:
+        persist_realtime_event_in_session(
+            s,
+            _make_event_payload(
+                event_id=ev_a_never,
+                site_id=site_a["site_id"],
+                session_id="ws_s_never",
+                seq=1,
+            ),
+            worker_id="w_test",
+        )
+        persist_realtime_event_in_session(
+            s,
+            _make_event_payload(
+                event_id=ev_a_sent, site_id=site_a["site_id"], session_id="ws_s1", seq=2
+            ),
+            worker_id="w_test",
+        )
+        persist_realtime_event_in_session(
+            s,
+            _make_event_payload(
+                event_id=ev_b_other,
+                site_id=site_b["site_id"],
+                session_id="ws_sb1",
+                seq=1,
+            ),
+            worker_id="w_test",
+        )
+        s.commit()
+    _, c_never = promote_committed_events_sync(target_event_id=ev_a_never)
+    _, c_sent = promote_committed_events_sync(target_event_id=ev_a_sent)
+    promote_committed_events_sync(target_event_id=ev_b_other)
+    assert c_never is not None and c_sent is not None and c_never < c_sent
+
+    # Ensure background DB poller won't push earlier ev_a_never while ws1 is open
+    with ws_route.ws_manager._delivery_state_lock:
+        ws_route.ws_manager._db_cursor = max(ws_route.ws_manager._db_cursor, c_sent)
+
+    with analyst_1.websocket_connect(
+        f"/ws/sessions?site_id={site_a['site_id']}&since_id={c_never}&client_id=tab_one"
+    ) as ws1:
+        assert ws1.receive_json()["type"] == "ws_status"
+        received = ws1.receive_json()
+        assert received["event_id"] == ev_a_sent
+
+        # 1) Forged ACK for existing undelivered same-site event + nonexistent + cross-site event
+        ws1.send_json(
+            {
+                "type": "ack",
+                "event_ids": [ev_a_never, "ev_forged_bogus_001", ev_b_other],
+                "cursor": 999999,
+            }
+        )
+        bad_res = ws1.receive_json()
+        assert bad_res["type"] == "ack_ok"
+        assert bad_res["acked"] == []
+        assert bad_res["cursor"] == c_never
+        for eid in (ev_a_never, "ev_forged_bogus_001", ev_b_other):
+            assert eid in bad_res["ignored"]
+            assert eid in bad_res["rejected"]
+
+        # 2) Valid WS ACK for the event genuinely sent to ws1 + duplicate ACK idempotency
+        ws1.send_json({"type": "ack", "event_id": ev_a_sent})
+        ok_res = ws1.receive_json()
+        assert ok_res["type"] == "ack_ok"
+        assert ok_res["acked"] == [ev_a_sent]
+        assert ok_res["cursor"] == c_sent
+
+        ws1.send_json({"type": "ack", "event_id": ev_a_sent})
+        dup_res = ws1.receive_json()
+        assert dup_res["type"] == "ack_ok"
+        assert dup_res["acked"] == []
+        assert dup_res["duplicate"] == [ev_a_sent]
+        assert dup_res["cursor"] == c_sent
+
+    # 3) Cross-client WS ACK: different client tab & different user that never received ev_a_sent
+    with analyst_1.websocket_connect(
+        f"/ws/sessions?site_id={site_a['site_id']}&client_id=tab_two"
+    ) as ws_tab2:
+        assert ws_tab2.receive_json()["type"] == "ws_status"
+        ws_tab2.send_json({"type": "ack", "event_id": ev_a_sent})
+        res_tab2 = ws_tab2.receive_json()
+        assert res_tab2["acked"] == []
+        assert ev_a_sent in res_tab2["rejected"]
+
+    with analyst_2.websocket_connect(
+        f"/ws/sessions?site_id={site_a['site_id']}&client_id=tab_one"
+    ) as ws_other_user:
+        assert ws_other_user.receive_json()["type"] == "ws_status"
+        ws_other_user.send_json({"type": "ack", "event_id": ev_a_sent})
+        res_u2 = ws_other_user.receive_json()
+        assert res_u2["acked"] == []
+        assert ev_a_sent in res_u2["rejected"]
+
+    # 4) Stateless WS (no client_id) also rejects forged / undelivered event IDs
+    with analyst_2.websocket_connect(
+        f"/ws/sessions?site_id={site_a['site_id']}"
+    ) as ws_sl:
+        assert ws_sl.receive_json()["type"] == "ws_status"
+        ws_sl.send_json({"type": "ack", "event_id": ev_a_never})
+        sl_res = ws_sl.receive_json()
+        assert sl_res["acked"] == []
+        assert ev_a_never in sl_res["rejected"]
+        assert sl_res["cursor"] == 0
+
+    # 5) Super Admin scoped to site_a cannot ACK site_b event over that WS
+    with super_client.websocket_connect(
+        f"/ws/sessions?site_id={site_a['site_id']}&client_id=sa_site_a"
+    ) as ws_sa:
+        assert ws_sa.receive_json()["type"] == "ws_status"
+        ws_sa.send_json({"type": "ack", "event_id": ev_b_other})
+        sa_res = ws_sa.receive_json()
+        assert sa_res["acked"] == []
+        assert ev_b_other in sa_res["rejected"]
+
+    # 6) Forged ACK attempts followed by reconnect recovery for a fresh client tab
+    with analyst_1.websocket_connect(
+        f"/ws/sessions?site_id={site_a['site_id']}&since_id={c_sent}&client_id=tab_forged_reconn"
+    ) as ws_pre:
+        assert ws_pre.receive_json()["type"] == "ws_status"
+        ws_pre.send_json({"type": "ack", "event_id": ev_a_never, "cursor": 999999})
+        forged_reconn_ack = ws_pre.receive_json()
+        assert forged_reconn_ack["acked"] == []
+        assert ev_a_never in forged_reconn_ack["rejected"]
+        assert forged_reconn_ack["cursor"] == c_sent
+
+    with db_module.SessionLocal() as s:
+        persist_realtime_event_in_session(
+            s,
+            _make_event_payload(
+                event_id=ev_a_later,
+                site_id=site_a["site_id"],
+                session_id="ws_s_later",
+                seq=3,
+            ),
+            worker_id="w_test",
+        )
+        s.commit()
+    _, c_later = promote_committed_events_sync(target_event_id=ev_a_later)
+
+    db_session.expire_all()
+    forged_key = f"{uid_1}:{site_a['site_id']}:tab_forged_reconn"
+    assert (
+        db_session.query(RealtimeEventAck)
+        .filter_by(consumer_key=forged_key, event_id=ev_a_never)
+        .count()
+        == 0
+    )
+    assert (
+        db_session.query(RealtimeEventAck)
+        .filter_by(consumer_key=f"{uid_2}:{site_a['site_id']}:tab_one")
+        .count()
+        == 0
+    )
+
+    with analyst_1.websocket_connect(
+        f"/ws/sessions?site_id={site_a['site_id']}&since_id={max(0, c_never - 1)}&client_id=tab_forged_reconn"
+    ) as ws_reconn:
+        assert ws_reconn.receive_json()["type"] == "ws_status"
+        caught_reconn = [
+            ws_reconn.receive_json(),
+            ws_reconn.receive_json(),
+            ws_reconn.receive_json(),
+        ]
+        assert [c["event_id"] for c in caught_reconn] == [
+            ev_a_never,
+            ev_a_sent,
+            ev_a_later,
+        ]
+        ws_reconn.send_json(
+            {"type": "ack", "event_ids": [ev_a_never, ev_a_sent, ev_a_later]}
+        )
+        final_ack = ws_reconn.receive_json()
+        assert final_ack["acked"] == [ev_a_never, ev_a_sent, ev_a_later]
+        assert final_ack["cursor"] == c_later
+
+
+def test_rest_ack_rejects_undelivered_cross_client_cross_site_and_preserves_replay(
+    client, db_session
+):
+    """
+    REST POST /api/v1/realtime/ack uses server-side delivery records:
+      - Rejects events never delivered to that consumer_key.
+      - Rejects events delivered only to another client_id or user.
+      - Rejects cross-website ACKs with 403 without leaking foreign site_id.
+      - Preserves duplicate idempotency, mixed-batch filtering, contiguous cursors, and replay.
+    """
+    super_client = _login_super_admin_cookie()
+    site_a = _create_site(
+        super_client, name="REST ACK Site A", origin="https://ra.example"
+    )
+    site_b = _create_site(
+        super_client, name="REST ACK Site B", origin="https://rb.example"
+    )
+
+    analyst_1, _p1, uid_1 = _invite_and_activate(
+        super_client,
+        email=f"rest1_{secrets.token_hex(4)}@example.com",
+        full_name="REST Analyst 1",
+        role="analyst",
+        site_ids=[site_a["site_id"]],
+    )
+    analyst_2, _p2, uid_2 = _invite_and_activate(
+        super_client,
+        email=f"rest2_{secrets.token_hex(4)}@example.com",
+        full_name="REST Analyst 2",
+        role="analyst",
+        site_ids=[site_a["site_id"]],
+    )
+    analyst_multi, _pm, _uid_m = _invite_and_activate(
+        super_client,
+        email=f"restmulti_{secrets.token_hex(4)}@example.com",
+        full_name="REST Multi",
+        role="analyst",
+        site_ids=[site_a["site_id"], site_b["site_id"]],
+    )
+
+    ev1 = f"ev_r1_{secrets.token_hex(4)}"
+    ev2 = f"ev_r2_{secrets.token_hex(4)}"
+    ev3 = f"ev_r3_{secrets.token_hex(4)}"
+    ev_b1 = f"ev_rb1_{secrets.token_hex(4)}"
+    mgr = ConnectionManager(worker_id="w_rest_ack")
+    for eid, sid_val, seq in (
+        (ev1, site_a["site_id"], 1),
+        (ev2, site_a["site_id"], 2),
+        (ev3, site_a["site_id"], 3),
+        (ev_b1, site_b["site_id"], 1),
+    ):
+        asyncio.run(
+            mgr.broadcast(
+                _make_event_payload(
+                    event_id=eid, site_id=sid_val, session_id=f"s_{eid}", seq=seq
+                )
+            )
+        )
+
+    cursors = {
+        r.event_id: int(r.commit_seq)
+        for r in db_session.query(RealtimeEventRecord)
+        .filter(RealtimeEventRecord.event_id.in_([ev1, ev2, ev3, ev_b1]))
+        .all()
+    }
+
+    # Fetch ONLY page 1 (ev1) for rest_c1 -> ev2 and ev3 are NOT yet delivered to rest_c1
+    page1 = analyst_1.get(
+        f"/api/v1/realtime/events?site_id={site_a['site_id']}&cursor=0&limit=1&client_id=rest_c1"
+    )
+    assert page1.status_code == 200
+    assert [it["event_id"] for it in page1.json()["items"]] == [ev1]
+
+    # 1) Never-delivered event + forged event rejected cleanly
+    forged = analyst_1.post(
+        "/api/v1/realtime/ack",
+        json={
+            "site_id": site_a["site_id"],
+            "client_id": "rest_c1",
+            "event_ids": [ev2, "ev_forged_rest_xyz"],
+            "cursor": 9999999,
+        },
+    )
+    assert forged.status_code == 200
+    f_body = forged.json()
+    assert f_body["acked"] == []
+    assert set(f_body["ignored"]) == {ev2, "ev_forged_rest_xyz"}
+    assert set(f_body["rejected"]) == {ev2, "ev_forged_rest_xyz"}
+    assert f_body["cursor"] == 0
+
+    # 2) Cross-client REST ACK (same user different client_id AND another user same site)
+    x_tab = analyst_1.post(
+        "/api/v1/realtime/ack",
+        json={
+            "site_id": site_a["site_id"],
+            "client_id": "rest_c2",
+            "event_ids": [ev1],
+        },
+    ).json()
+    assert x_tab["acked"] == []
+    assert ev1 in x_tab["rejected"]
+    assert x_tab["cursor"] == 0
+
+    x_user = analyst_2.post(
+        "/api/v1/realtime/ack",
+        json={
+            "site_id": site_a["site_id"],
+            "client_id": "rest_c1",
+            "event_ids": [ev1],
+        },
+    ).json()
+    assert x_user["acked"] == []
+    assert ev1 in x_user["rejected"]
+
+    # 3) Cross-website REST ACKs blocked with 403 (unauthorized user & site-scoped multi-site user)
+    x_site_unauth = analyst_1.post(
+        "/api/v1/realtime/ack",
+        json={
+            "site_id": site_a["site_id"],
+            "client_id": "rest_c1",
+            "event_ids": [ev_b1],
+        },
+    )
+    assert x_site_unauth.status_code == 403
+    assert site_b["site_id"] not in x_site_unauth.text
+
+    x_site_scope = analyst_multi.post(
+        "/api/v1/realtime/ack",
+        json={
+            "site_id": site_a["site_id"],
+            "client_id": "multi_tab",
+            "event_ids": [ev_b1],
+        },
+    )
+    assert x_site_scope.status_code == 403
+    assert site_b["site_id"] not in x_site_scope.text
+
+    # 4) Mixed batch ACK (delivered ev1 + undelivered ev2) & duplicate ACK idempotency
+    mixed = analyst_1.post(
+        "/api/v1/realtime/ack",
+        json={
+            "site_id": site_a["site_id"],
+            "client_id": "rest_c1",
+            "event_ids": [ev1, ev2],
+        },
+    ).json()
+    assert mixed["acked"] == [ev1]
+    assert mixed["rejected"] == [ev2]
+    assert mixed["cursor"] == cursors[ev1]
+
+    dup = analyst_1.post(
+        "/api/v1/realtime/ack",
+        json={
+            "site_id": site_a["site_id"],
+            "client_id": "rest_c1",
+            "event_ids": [ev1],
+        },
+    ).json()
+    assert dup["acked"] == []
+    assert dup["duplicate"] == [ev1]
+    assert dup["cursor"] == cursors[ev1]
+
+    # 5) Reconnect recovery proves forged ACKs never suppressed ev2 or ev3
+    db_session.expire_all()
+    c1_key = f"{uid_1}:{site_a['site_id']}:rest_c1"
+    c2_key = f"{uid_2}:{site_a['site_id']}:rest_c1"
+    assert (
+        db_session.query(RealtimeEventAck).filter_by(consumer_key=c2_key).count() == 0
+    )
+    assert (
+        db_session.query(RealtimeEventAck)
+        .filter_by(consumer_key=c1_key, event_id=ev2)
+        .count()
+        == 0
+    )
+
+    with analyst_1.websocket_connect(
+        f"/ws/sessions?site_id={site_a['site_id']}&client_id=rest_c1"
+    ) as ws:
+        assert ws.receive_json()["type"] == "ws_status"
+        m2 = ws.receive_json()
+        m3 = ws.receive_json()
+        assert [m2["event_id"], m3["event_id"]] == [ev2, ev3]
+
+        # Contiguous check: ACKing ev3 before ev2 leaves cursor at ev1 until ev2 is ACKed
+        ws.send_json({"type": "ack", "event_id": ev3})
+        out_of_order = ws.receive_json()
+        assert out_of_order["acked"] == [ev3]
+        assert out_of_order["cursor"] == cursors[ev1]
+
+        ws.send_json({"type": "ack", "event_id": ev2})
+        contig_done = ws.receive_json()
+        assert contig_done["acked"] == [ev2]
+        assert contig_done["cursor"] == cursors[ev3]
+
+
+def test_ws_midstream_site_revocation_blocks_pending_ack_gracefully(client, db_session):
+    """Revoking a user's site grant mid-stream prevents ACKing pending events from the revoked site."""
+    super_client = _login_super_admin_cookie()
+    site_a = _create_site(
+        super_client, name="Revoke Grant A", origin="https://rga.example"
+    )
+    site_b = _create_site(
+        super_client, name="Revoke Grant B", origin="https://rgb.example"
+    )
+
+    multi, _pw, uid_m = _invite_and_activate(
+        super_client,
+        email=f"revgrant_{secrets.token_hex(4)}@example.com",
+        full_name="Revoke Grant Analyst",
+        role="analyst",
+        site_ids=[site_a["site_id"], site_b["site_id"]],
+    )
+
+    ev_b = f"ev_revg_b_{secrets.token_hex(4)}"
+    with db_module.SessionLocal() as s:
+        persist_realtime_event_in_session(
+            s,
+            _make_event_payload(
+                event_id=ev_b, site_id=site_b["site_id"], session_id="s_revg", seq=1
+            ),
+            worker_id="w_revg",
+        )
+        s.commit()
+    _, c_b = promote_committed_events_sync(target_event_id=ev_b)
+    assert c_b is not None
+
+    # Part A: Unit check when WS scope narrows without session revocation: pending event from removed site is cleanly rejected
+    mgr = ConnectionManager(worker_id="w_revg_scope")
+    ws_mem = _FakeWebSocket()
+    ck = f"{uid_m}:ALL:revg_mem"
+
+    async def _mem_revocation_check():
+        await mgr.connect(
+            ws_mem,
+            site_id="ALL",
+            since_id=max(0, c_b - 1),
+            allowed_site_ids=frozenset({site_a["site_id"], site_b["site_id"]}),
+            consumer_key=ck,
+            client_id="revg_mem",
+            user_id=uid_m,
+        )
+        assert [e["event_id"] for e in ws_mem.session_events()] == [ev_b]
+        # Shrink site grant on live socket to only site_a before ACK arrives
+        with mgr._delivery_state_lock:
+            mgr._ws_scopes[id(ws_mem)] = frozenset({site_a["site_id"]})
+        res_mem = await mgr.handle_client_ack(ws_mem, {"type": "ack", "event_id": ev_b})
+        assert res_mem["acked"] == []
+        assert ev_b in res_mem["rejected"]
+
+    asyncio.run(_mem_revocation_check())
+
+    # Part B: Full HTTP site revocation also revokes the user's sessions and closes open WS (4401) without ACKing
+    from starlette.websockets import WebSocketDisconnect
+
+    with multi.websocket_connect(
+        f"/ws/sessions?site_id=ALL&since_id={max(0, c_b - 1)}&client_id=revg_tab"
+    ) as ws:
+        assert ws.receive_json()["type"] == "ws_status"
+        frame = ws.receive_json()
+        assert frame["event_id"] == ev_b
+
+        # Revoke access to site_b -> update_user revokes sessions cleanly
+        upd = super_client.patch(
+            f"/api/v1/users/{uid_m}",
+            json={"site_ids": [site_a["site_id"]]},
+        )
+        assert upd.status_code == 200, upd.text
+
+        ws.send_json({"type": "ack", "event_id": ev_b})
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            ws.receive_json()
+        assert exc_info.value.code in (4401, 4403)
+
+    db_session.expire_all()
+    assert (
+        db_session.query(RealtimeEventAck)
+        .filter_by(consumer_key=ck, event_id=ev_b)
+        .count()
+        == 0
+    )
+    assert (
+        db_session.query(RealtimeEventAck)
+        .filter_by(consumer_key=f"{uid_m}:ALL:revg_tab", event_id=ev_b)
+        .count()
+        == 0
+    )

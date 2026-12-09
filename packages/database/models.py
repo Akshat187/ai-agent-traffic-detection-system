@@ -675,6 +675,25 @@ class RealtimeEventAck(Base):
     )
 
 
+class RealtimeEventDelivery(Base):
+    """Server-side ledger verifying which events were actually delivered to each consumer."""
+
+    __tablename__ = "realtime_event_deliveries"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    consumer_key = Column(String(160), nullable=False, index=True)
+    event_id = Column(String(64), nullable=False, index=True)
+    event_cursor = Column(BigInteger, nullable=False, default=0, index=True)
+    site_id = Column(String(64), nullable=True, index=True)
+    delivery_channel = Column(String(16), nullable=False, default="ws")
+    delivered_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        UniqueConstraint("consumer_key", "event_id", name="uq_rt_deliv_consumer_event"),
+        Index("ix_rt_deliv_consumer_cursor", "consumer_key", "event_cursor"),
+    )
+
+
 class MetricAggregateRecord(Base):
     """Cluster-wide shared operational counter store synced across workers and restarts."""
 

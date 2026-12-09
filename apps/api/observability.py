@@ -39,6 +39,7 @@ from packages.database.models import (
     MetricAggregateRecord,
     RealtimeConsumerCursor,
     RealtimeEventAck,
+    RealtimeEventDelivery,
     RealtimeEventRecord,
     WebhookDelivery,
     WorkerHeartbeatRecord,
@@ -1054,7 +1055,7 @@ def prune_old_realtime_events(
             if len(expired_ids) < limit_n:
                 break
 
-        # Clean old ACK rows and stale consumer checkpoints cleanly in batches
+        # Clean old ACK, delivery, and stale consumer checkpoint rows cleanly in batches
         ack_ids = [
             r[0]
             for r in db.query(RealtimeEventAck.id)
@@ -1064,6 +1065,19 @@ def prune_old_realtime_events(
         ]
         if ack_ids:
             db.query(RealtimeEventAck).filter(RealtimeEventAck.id.in_(ack_ids)).delete(synchronize_session=False)
+            db.commit()
+
+        deliv_ids = [
+            r[0]
+            for r in db.query(RealtimeEventDelivery.id)
+            .filter(RealtimeEventDelivery.delivered_at < cutoff)
+            .limit(limit_n)
+            .all()
+        ]
+        if deliv_ids:
+            db.query(RealtimeEventDelivery).filter(
+                RealtimeEventDelivery.id.in_(deliv_ids)
+            ).delete(synchronize_session=False)
             db.commit()
 
         cursor_ids = [
@@ -1079,11 +1093,12 @@ def prune_old_realtime_events(
             )
             db.commit()
 
-        if deleted_events > 0 or ack_ids or cursor_ids:
+        if deleted_events > 0 or ack_ids or deliv_ids or cursor_ids:
             obs_logger.info(
-                "realtime_events_pruned events=%d acks=%d cursors=%d retention_hours=%d",
+                "realtime_events_pruned events=%d acks=%d deliveries=%d cursors=%d retention_hours=%d",
                 deleted_events,
                 len(ack_ids),
+                len(deliv_ids),
                 len(cursor_ids),
                 retention_hours,
             )

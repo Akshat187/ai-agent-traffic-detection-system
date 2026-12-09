@@ -2449,15 +2449,18 @@ function initWebSocket() {
           updateWsStatusUI(msg);
           return;
         }
-        if (msg.type === "pong" || msg.type === "ack_ok") {
+        if (msg.type === "pong") {
+          return;
+        }
+        if (msg.type === "ack_ok") {
+          if (typeof msg.cursor === "number" && msg.cursor > lastWsCursor) {
+            lastWsCursor = msg.cursor;
+          }
           return;
         }
         if (!msg.session_id) return;
 
         const isDurableEvent = msg.durable !== false && typeof msg.cursor === "number";
-        if (isDurableEvent && msg.cursor > lastWsCursor) {
-          lastWsCursor = msg.cursor;
-        }
         if (msg.event_id) {
           if (isDurableEvent && ws.readyState === WebSocket.OPEN) {
             try {
