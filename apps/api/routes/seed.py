@@ -72,11 +72,12 @@ def _seed_demo_sessions(
                 continue
 
             features = extract_all_features(session_dict)
-            verdict  = engine.evaluate_session(
+            verdict = engine.evaluate_session(
                 session_id=session_id,
                 task=task,
                 session_data=session_dict,
                 features=features,
+                replay_scope="synthetic_demo",
                 db=db,
             )
 

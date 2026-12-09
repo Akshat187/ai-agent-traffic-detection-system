@@ -2312,12 +2312,37 @@ function reconnectWebSocketForSiteChange() {
   initWebSocket();
 }
 
+function _applyHealthBadge(el, level, prefix = "") {
+  if (!el) return;
+  const norm = String(level || "unknown").toLowerCase();
+  const styles = {
+    healthy: { label: "Healthy", cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" },
+    warning: { label: "Warning", cls: "bg-amber-500/15 text-amber-400 border-amber-500/30" },
+    critical: { label: "Critical", cls: "bg-rose-500/15 text-rose-400 border-rose-500/30" },
+    unknown: { label: "Unknown", cls: "bg-slate-700/40 text-slate-300 border-slate-600/40" },
+  };
+  const cfg = styles[norm] || styles.unknown;
+  el.textContent = prefix ? `${prefix}${cfg.label}` : cfg.label;
+  el.className = `px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${cfg.cls}`;
+}
+
+async function acknowledgeOperationalAlert(alertId) {
+  if (!alertId) return;
+  try {
+    const res = await apiFetch(`/api/v1/observability/alerts/${encodeURIComponent(alertId)}/acknowledge`, {
+      method: "POST",
+    });
+    if (res.ok) await fetchSystemHealth();
+  } catch (_) {}
+}
+
 async function fetchSystemHealth() {
   try {
     const res = await apiFetch("/api/v1/observability/summary");
     if (!res.ok) return;
     const d = await res.json();
     const comps = d.components || {};
+    const indicators = d.health_indicators || {};
     const dbInfo = comps.database || {};
     const rInfo = comps.redis || {};
     const rtInfo = comps.realtime || {};
@@ -2328,35 +2353,50 @@ async function fetchSystemHealth() {
     const repInfo = d.replay_cache || {};
 
     const overallBadge = document.getElementById("health-overall-badge");
-    const cond = d.condition || "healthy";
+    const cond = d.condition || "unknown";
     if (overallBadge) {
       if (cond === "healthy") {
         overallBadge.textContent = "Healthy";
         overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
       } else if (cond === "degraded") {
-        overallBadge.textContent = "Degraded (Fallback)";
+        overallBadge.textContent = "Warning (Degraded)";
         overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30";
-      } else {
-        overallBadge.textContent = "Unavailable";
+      } else if (cond === "unavailable") {
+        overallBadge.textContent = "Critical";
         overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30";
+      } else {
+        overallBadge.textContent = "Unknown";
+        overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40";
       }
     }
 
-    const wCount = Number(d.workers_active ?? 1);
+    _applyHealthBadge(document.getElementById("health-badge-api"), indicators.api || "unknown");
+    _applyHealthBadge(document.getElementById("health-badge-database"), indicators.database || "unknown");
+    _applyHealthBadge(document.getElementById("health-badge-redis"), indicators.redis || "unknown");
+    _applyHealthBadge(document.getElementById("health-badge-workers"), indicators.workers || "unknown");
+    _applyHealthBadge(document.getElementById("health-badge-spool"), indicators.spool || "unknown", "Spool: ");
+
+    const wCount = Number(d.workers_active ?? 0);
+    const wStale = Number(d.workers_stale ?? 0);
+    const wFailures = Number(d.worker_processing_failures_total ?? 0);
     const workersTitle = document.getElementById("health-workers-title");
     if (workersTitle) workersTitle.textContent = `${wCount} Active Worker${wCount === 1 ? "" : "s"}`;
     const apiStatus = document.getElementById("health-api-status");
+    const apiLevel = String(indicators.api || "healthy");
     if (apiStatus) {
-      apiStatus.innerHTML = `<span class="w-2 h-2 rounded-full ${cond === "unavailable" ? "bg-rose-400" : "bg-emerald-400"}"></span>${cond === "unavailable" ? "Unavailable" : "Healthy (FastAPI)"}`;
-      apiStatus.className = `text-[11px] font-mono flex items-center gap-1.5 ${cond === "unavailable" ? "text-rose-400" : "text-emerald-400"}`;
+      const apiDot = apiLevel === "critical" ? "bg-rose-400" : (apiLevel === "warning" ? "bg-amber-400" : "bg-emerald-400");
+      const apiTxtCls = apiLevel === "critical" ? "text-rose-400" : (apiLevel === "warning" ? "text-amber-400" : "text-emerald-400");
+      const apiLabel = apiLevel === "critical" ? "Critical" : (apiLevel === "warning" ? "Warning" : "Healthy (FastAPI)");
+      apiStatus.innerHTML = `<span class="w-2 h-2 rounded-full ${apiDot}"></span>${apiLabel}`;
+      apiStatus.className = `text-[11px] font-mono flex items-center gap-1.5 ${apiTxtCls}`;
     }
 
     const dbTitle = document.getElementById("health-db-status");
     const dbMeta = document.getElementById("health-db-meta");
-    if (dbTitle) dbTitle.textContent = dbInfo.backend || "SQLite";
+    if (dbTitle) dbTitle.textContent = dbInfo.backend || "Unknown";
     if (dbMeta) {
       const dbOk = dbInfo.status === "healthy";
-      dbMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${dbOk ? "bg-emerald-400" : "bg-rose-400"}"></span>${dbOk ? `Connected · ${dbInfo.latency_ms ?? 0}ms · ${dbInfo.schema_version || "-"}` : "Unavailable"}`;
+      dbMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${dbOk ? "bg-emerald-400" : "bg-rose-400"}"></span>${dbOk ? `Healthy · ${dbInfo.latency_ms ?? 0}ms · ${escapeHTML(String(dbInfo.schema_version || "-"))}` : "Critical · Unavailable"}`;
       dbMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${dbOk ? "text-emerald-400" : "text-rose-400"}`;
     }
 
@@ -2371,13 +2411,13 @@ async function fetchSystemHealth() {
     }
     if (rMeta) {
       if (!rInfo.configured) {
-        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span>Not Configured (DB Sync)`;
+        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span>Unknown / Not Configured`;
         rMeta.className = "text-[11px] font-mono text-slate-400 flex items-center gap-1.5";
       } else if (rInfo.status === "healthy") {
-        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy · ${rInfo.latency_ms ?? 0}ms · ${rtInfo.pubsub_status || "connected"}`;
+        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy · ${rInfo.latency_ms ?? 0}ms · ${escapeHTML(String(rtInfo.pubsub_status || "connected"))}`;
         rMeta.className = "text-[11px] font-mono text-emerald-400 flex items-center gap-1.5";
       } else {
-        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span>Unavailable · DB Fallback`;
+        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span>Warning · DB Fallback`;
         rMeta.className = "text-[11px] font-mono text-amber-400 flex items-center gap-1.5";
       }
     }
@@ -2387,7 +2427,7 @@ async function fetchSystemHealth() {
     if (mlTitle) mlTitle.textContent = `${mlInfo.model_name || "ExtraTrees"} ${mlInfo.model_version || ""}`.trim();
     if (mlMeta) {
       const mlOk = Boolean(mlInfo.model_trained);
-      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Loaded & Calibrated" : (mlInfo.init_status || "Fallback")}`;
+      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Healthy · Loaded & Calibrated" : escapeHTML(String(mlInfo.init_status || "Fallback"))}`;
       mlMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${mlOk ? "text-emerald-400" : "text-amber-400"}`;
     }
 
@@ -2399,9 +2439,9 @@ async function fetchSystemHealth() {
 
     const errEl = document.getElementById("health-metric-error-rate");
     if (errEl) {
-      const rate = Number(httpInfo.error_rate_pct ?? 0);
-      errEl.textContent = `${httpInfo.requests_total ?? 0} req · ${httpInfo.errors_total ?? 0} err (${rate.toFixed(2)}%)`;
-      errEl.className = `font-semibold ${rate > 5 ? "text-amber-400" : "text-emerald-400"}`;
+      const rate = Number(httpInfo.recent_5xx_rate_pct ?? httpInfo.error_rate_pct ?? 0);
+      errEl.textContent = `${httpInfo.requests_total ?? 0} req · ${httpInfo.errors_total ?? 0} err (${rate.toFixed(2)}% 5xx)`;
+      errEl.className = `font-semibold ${rate >= 15 ? "text-rose-400" : (rate >= 5 ? "text-amber-400" : "text-emerald-400")}`;
     }
 
     const detEl = document.getElementById("health-metric-detection");
@@ -2413,10 +2453,93 @@ async function fetchSystemHealth() {
     const wsMetEl = document.getElementById("health-metric-ws");
     if (wsMetEl) wsMetEl.textContent = `${rtInfo.cluster_connections ?? 0} active · ${rtInfo.events_published ?? 0} pub · ${rtInfo.events_deduped ?? 0} dedup`;
 
+    const wsQueueEl = document.getElementById("health-metric-ws-queue");
+    if (wsQueueEl) {
+      const qDepth = Number(rtInfo.queue_depth ?? 0);
+      const recEvents = Number(rtInfo.recovery_events_total ?? rtInfo.catchup_sent ?? 0);
+      const failCnt = Number(rtInfo.delivery_failures_total ?? 0);
+      wsQueueEl.textContent = `${qDepth} pending · ${recEvents} recovered · ${failCnt} fail`;
+      wsQueueEl.className = `font-semibold ${failCnt > 0 || qDepth > 100 ? "text-amber-400" : "text-slate-200"}`;
+    }
+
+    const wsLagEl = document.getElementById("health-metric-ws-lag");
+    if (wsLagEl) {
+      const lagSec = Number(rtInfo.delivery_lag_seconds ?? 0);
+      const pAcks = Number(rtInfo.pending_acks ?? 0);
+      const ackDelay = Number(rtInfo.ack_processing_delay_seconds ?? 0);
+      wsLagEl.textContent = `${lagSec.toFixed(2)}s lag · ${pAcks} pending ACKs · ${ackDelay.toFixed(2)}s ack`;
+      wsLagEl.className = `font-semibold ${lagSec >= 15 ? "text-rose-400" : (lagSec >= 5 ? "text-amber-400" : "text-slate-200")}`;
+    }
+
+    const spoolEl = document.getElementById("health-metric-spool");
+    if (spoolEl) {
+      const sDepth = Number(rtInfo.spooled_queue_depth ?? 0);
+      const sCap = Number(rtInfo.spool_capacity ?? 2048);
+      const sPct = Number(rtInfo.spool_utilization_pct ?? 0);
+      const sDrop = Number(rtInfo.spool_dropped ?? 0);
+      spoolEl.textContent = `${sPct.toFixed(1)}% (${sDepth}/${sCap}) · dropped: ${sDrop}`;
+      spoolEl.className = `font-semibold ${sDrop > 0 || sPct >= 90 ? "text-rose-400" : (sPct >= 70 ? "text-amber-400" : "text-slate-200")}`;
+    }
+
+    const wDetEl = document.getElementById("health-metric-workers-detail");
+    if (wDetEl) {
+      const wRestarts = Number(d.worker_restarts_total ?? 0);
+      wDetEl.textContent = `${wCount} active · ${wStale} stale · ${wFailures} failures · ${wRestarts} restarts`;
+      wDetEl.className = `font-semibold ${wStale > 0 ? "text-rose-400" : (wFailures > 0 ? "text-amber-400" : "text-emerald-400")}`;
+    }
+
     const whMetEl = document.getElementById("health-metric-webhooks");
     if (whMetEl) {
       const q = whInfo.queue || {};
       whMetEl.textContent = `${q.pending ?? 0} / ${q.retrying ?? 0} / ${q.delivered ?? 0} / ${q.failed ?? 0} (retries: ${whInfo.retries_total ?? 0})`;
+    }
+
+    const alertSummary = d.alerts_summary || {};
+    const activeAlertsCount = Number(alertSummary.active_total ?? 0);
+    const alertsBadge = document.getElementById("health-alerts-badge");
+    if (alertsBadge) {
+      const critCount = Number((alertSummary.active_by_severity || {}).critical ?? 0);
+      alertsBadge.textContent = `${activeAlertsCount} Active`;
+      if (critCount > 0) {
+        alertsBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30";
+      } else if (activeAlertsCount > 0) {
+        alertsBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30";
+      } else {
+        alertsBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
+      }
+    }
+
+    const alertsListEl = document.getElementById("health-alerts-list");
+    if (alertsListEl) {
+      const items = Array.isArray(d.recent_alerts) ? d.recent_alerts : [];
+      if (items.length === 0) {
+        alertsListEl.innerHTML = `<div class="text-slate-400 font-mono py-2">No operational alerts recorded. System healthy.</div>`;
+      } else {
+        alertsListEl.innerHTML = items.slice(0, 15).map((al) => {
+          const sev = String(al.severity || "warning").toLowerCase();
+          const st = String(al.status || "active").toLowerCase();
+          const sevCls = sev === "critical"
+            ? "bg-rose-500/15 text-rose-400 border-rose-500/30"
+            : (sev === "warning" ? "bg-amber-500/15 text-amber-400 border-amber-500/30" : "bg-sky-500/15 text-sky-400 border-sky-500/30");
+          const ackBtn = st === "active"
+            ? `<button type="button" onclick="acknowledgeOperationalAlert('${escapeHTML(String(al.id || ""))}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[10px] font-mono text-slate-200">Acknowledge</button>`
+            : `<span class="text-[10px] font-mono text-slate-500">${escapeHTML(st)}</span>`;
+          return `
+            <div class="flex items-start justify-between gap-3 p-3 rounded-lg bg-[#111a2b] border border-slate-700/50">
+              <div class="space-y-1 min-w-0">
+                <div class="flex items-center flex-wrap gap-2">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${sevCls}">${escapeHTML(sev.toUpperCase())}</span>
+                  <span class="text-[11px] font-mono text-slate-300">${escapeHTML(String(al.component || "system"))} · ${escapeHTML(String(al.event_type || "alert"))}</span>
+                  <span class="text-[10px] font-mono text-slate-500">x${Number(al.occurrence_count ?? 1)}</span>
+                  <span class="text-[10px] font-mono text-slate-500">${escapeHTML(String(al.last_seen_at || ""))}</span>
+                </div>
+                <div class="text-xs text-slate-200 break-words">${escapeHTML(String(al.message || ""))}</div>
+              </div>
+              <div class="shrink-0">${ackBtn}</div>
+            </div>
+          `;
+        }).join("");
+      }
     }
   } catch (_) {}
 }

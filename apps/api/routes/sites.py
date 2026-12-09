@@ -201,10 +201,16 @@ def list_sites(
     """
     site_query = filter_site_scope(db.query(SiteRecord), SiteRecord.site_id, admin)
     sites = site_query.order_by(SiteRecord.created_at.desc()).all()
-    counts = dict(
-        db.query(SessionRecord.site_id, func.count(SessionRecord.session_id))
-        .group_by(SessionRecord.site_id)
-        .all()
+    scoped_ids = [s.site_id for s in sites]
+    counts = (
+        dict(
+            db.query(SessionRecord.site_id, func.count(SessionRecord.session_id))
+            .filter(SessionRecord.site_id.in_(scoped_ids))
+            .group_by(SessionRecord.site_id)
+            .all()
+        )
+        if scoped_ids
+        else {}
     )
     origin = _resolve_public_origin(request)
     show_admin_meta = admin.has_permission("sites.update") or admin.has_permission("sites.keys.rotate") or admin.has_permission("webhooks.manage")
