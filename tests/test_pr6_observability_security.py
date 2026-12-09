@@ -1,0 +1,1137 @@
+"""
+PR #6 Production Observability, Alerting & Operational Security Regression Tests.
+
+Validates:
+  - Secured /metrics & sanitized /protected /readyz + separated /healthz liveness
+  - DB unavailable & Redis unavailable dependency reporting + outage alert resilience
+  - Durable WebSocket queue depth, delivery lag, pending ACKs & catch-up recovery metrics
+  - Disk WAL spool utilization, overflow drops, write failures & recovery tracking
+  - Worker heartbeat delay/staleness, restart counting & readiness failure gating
+  - Strict multi-tenant isolation across REST, WebSocket, experiments, user admin & L4 replay
+  - Alert deduplication, secret redaction, repeated auth & API 5xx alerting & failure-safe webhook delivery
+  - Dashboard System Health API & UI RBAC + tenant filtering
+  - Alembic upgrade/downgrade/re-upgrade for 0006_observability_alerts & Postgres DDL + live Postgres/Redis
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import shutil
+import tempfile
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect
+
+import apps.api.routes.ws as ws_route
+import packages.database.db as db_module
+from apps.api.auth import (
+    _login_account_limiter,
+    _login_failure_limiter,
+    hash_password,
+    hash_site_api_key,
+)
+from apps.api.config import settings
+from apps.api.distributed import set_redis_client_for_tests
+from apps.api.main import app
+from apps.api.observability import alert_manager, metrics_registry
+from apps.api.routes.ws import ConnectionManager, persist_realtime_event_in_session
+from apps.api.security import WebhookAttemptResult
+from packages.database.models import (
+    OperationalAlertRecord,
+    RealtimeConsumerCursor,
+    RealtimeEventRecord,
+    RolePermissionRecord,
+    RoleRecord,
+    SessionRecord,
+    SiteRecord,
+    UserRecord,
+    UserSession,
+    UserSiteAccess,
+    WorkerHeartbeatRecord,
+)
+from packages.database.rbac_seed import ensure_default_rbac_seeded
+from packages.detection.replay import ReplayDetector
+from packages.generators.seed_data import generate_synthetic_session
+from tests.conftest import TEST_ADMIN_HEADERS
+
+client = TestClient(app)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _create_site_in_db(db, site_id: str, name: str) -> str:
+    raw_key = f"st_live_pr6_{uuid.uuid4().hex[:16]}"
+    row = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
+    if row is None:
+        db.add(
+            SiteRecord(
+                site_id=site_id,
+                name=name,
+                api_key_hash=hash_site_api_key(raw_key),
+                allowed_origins="*",
+                risk_threshold=80,
+                enforcement_mode="monitor",
+                is_active=True,
+            )
+        )
+        db.commit()
+    return raw_key
+
+
+def _create_user_and_cookie(
+    db,
+    *,
+    role_name: str,
+    site_ids: list[str],
+    all_sites_access: bool = False,
+    can_invite_users: bool = False,
+) -> tuple[UserRecord, dict[str, str]]:
+    ensure_default_rbac_seeded(db)
+    role = db.query(RoleRecord).filter(RoleRecord.name == role_name).first()
+    assert role is not None
+    uid = f"usr_pr6_{uuid.uuid4().hex[:10]}"
+    username = f"pr6_{role_name}_{uuid.uuid4().hex[:8]}"
+    pw = "StrongPr6Pass!2026"
+    pw_hash = hash_password(pw)
+    user = UserRecord(
+        id=uid,
+        email=f"{username}@example.com",
+        username=username,
+        full_name=f"PR6 {role_name}",
+        password_hash=pw_hash,
+        role_id=role.id,
+        status="active",
+        all_sites_access=all_sites_access,
+        can_invite_users=can_invite_users,
+    )
+    db.add(user)
+    db.flush()
+    for sid in site_ids:
+        db.add(UserSiteAccess(user_id=user.id, site_id=sid))
+    db.commit()
+
+    _login_failure_limiter.clear("testclient")
+    _login_account_limiter.clear(username)
+    c = TestClient(app)
+    resp = c.post(
+        "/api/v1/auth/login",
+        json={"username": username, "password": pw},
+    )
+    assert resp.status_code == 200, resp.text
+    tok = resp.cookies.get("st_admin_session")
+    assert tok
+    return user, {"st_admin_session": tok}
+
+
+def _cleanup_user(db, user_id: str) -> None:
+    db.query(UserSession).filter(UserSession.user_id == user_id).delete(
+        synchronize_session=False
+    )
+    db.query(UserSiteAccess).filter(UserSiteAccess.user_id == user_id).delete(
+        synchronize_session=False
+    )
+    db.query(UserRecord).filter(UserRecord.id == user_id).delete(
+        synchronize_session=False
+    )
+    db.commit()
+
+
+def test_metrics_authentication_and_privacy_labels(monkeypatch):
+    """Unauthenticated/unauthorized /metrics requests fail; valid token or admin succeeds without PII labels."""
+    metrics_registry.reset_shared()
+    monkeypatch.setenv("METRICS_AUTH_TOKEN", "prom-scrape-token-pr6-2026")
+
+    db = db_module.SessionLocal()
+    viewer = None
+    try:
+        # 1. Unauthenticated rejected
+        r_unauth = client.get("/metrics")
+        assert r_unauth.status_code == 401
+
+        # 2. Invalid token rejected
+        r_bad = client.get(
+            "/metrics", headers={"Authorization": "Bearer wrong-token-value"}
+        )
+        assert r_bad.status_code == 401
+
+        # 3. Authenticated Viewer without system.health.read rejected 403
+        viewer, viewer_cookies = _create_user_and_cookie(
+            db, role_name="viewer", site_ids=[settings.DEFAULT_SITE_ID]
+        )
+        c_viewer = TestClient(app, cookies=viewer_cookies)
+        r_viewer = c_viewer.get("/metrics")
+        assert r_viewer.status_code == 403
+
+        # 4. Valid bearer token succeeds
+        r_bearer = client.get(
+            "/metrics",
+            headers={"Authorization": "Bearer prom-scrape-token-pr6-2026"},
+        )
+        assert r_bearer.status_code == 200
+        body = r_bearer.text
+        for expected_metric in (
+            "sentineltrace_ws_queue_depth",
+            "sentineltrace_ws_delivery_lag_seconds",
+            "sentineltrace_ws_pending_acks",
+            "sentineltrace_ws_delivery_failures_total",
+            "sentineltrace_ws_recovery_events_total",
+            "sentineltrace_ws_spool_depth",
+            "sentineltrace_ws_spool_capacity",
+            "sentineltrace_ws_spool_utilization_ratio",
+            "sentineltrace_ws_spool_overflow_total",
+            "sentineltrace_workers_stale",
+            "sentineltrace_alerts_active",
+        ):
+            assert expected_metric in body
+
+        # Must not leak sensitive / high-cardinality labels or connection URIs
+        assert "site_id=" not in body
+        assert "session_id=" not in body
+        assert "user_id=" not in body
+        assert "consumer_key=" not in body
+        assert "postgres://" not in body
+        assert "postgresql://" not in body
+        assert "redis://" not in body
+
+        # 5. Valid X-Metrics-Token and Admin API key succeed
+        r_hdr = client.get(
+            "/metrics", headers={"X-Metrics-Token": "prom-scrape-token-pr6-2026"}
+        )
+        assert r_hdr.status_code == 200
+        r_adm = client.get("/metrics", headers=TEST_ADMIN_HEADERS)
+        assert r_adm.status_code == 200
+    finally:
+        if viewer is not None:
+            _cleanup_user(db, viewer.id)
+        db.close()
+        metrics_registry.reset_shared()
+
+
+def test_readyz_security_sanitization_and_db_redis_outage_states(monkeypatch):
+    """
+    Public /readyz hides internal DB/Redis/config metadata, respects PROTECT_READYZ,
+    separates /healthz liveness from DB readiness, and alerts on DB/Redis outages safely.
+    """
+    metrics_registry.reset_shared()
+    set_redis_client_for_tests(None)
+    db_clean = db_module.SessionLocal()
+    try:
+        db_clean.query(WorkerHeartbeatRecord).delete(synchronize_session=False)
+        db_clean.query(RealtimeConsumerCursor).delete(synchronize_session=False)
+        db_clean.query(RealtimeEventRecord).delete(synchronize_session=False)
+        db_clean.commit()
+    finally:
+        db_clean.close()
+    with ws_route.ws_manager._delivery_state_lock:
+        ws_route.ws_manager._pending_acks.clear()
+    with ws_route.ws_manager._spool_lock:
+        ws_route.ws_manager._pending_db_spool.clear()
+        ws_route.ws_manager._spool_dropped_count = 0
+        ws_route.ws_manager._spool_overflow_count = 0
+    metrics_registry.reset_shared()
+
+    try:
+        # Public /readyz does not expose internal backend, schema, worker ID, or config
+        r_pub = client.get("/readyz")
+        assert r_pub.status_code == 200
+        pub = r_pub.json()
+        assert pub["status"] == "ready"
+        assert set(pub.keys()) == {"status", "condition", "checks"}
+        for secret_field in (
+            "database_backend",
+            "schema_version",
+            "worker_id",
+            "components",
+            "model_version",
+            "webhook_queue",
+        ):
+            assert secret_field not in pub
+
+        # PROTECT_READYZ=true denies unauthenticated /readyz but allows admin/token
+        monkeypatch.setenv("PROTECT_READYZ", "true")
+        r_prot_deny = client.get("/readyz")
+        assert r_prot_deny.status_code == 401
+        r_prot_ok = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
+        assert r_prot_ok.status_code == 200
+        assert "database_backend" in r_prot_ok.json()
+        monkeypatch.delenv("PROTECT_READYZ", raising=False)
+
+        # Redis failure degrades readiness cleanly without crashing ingestion or leaking errors
+        class _FailingRedis:
+            def ping(self):
+                raise ConnectionError("redis://secretpass@redis-internal:6379 refused")
+
+        set_redis_client_for_tests(_FailingRedis())
+        r_rdeg = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
+        assert r_rdeg.status_code == 200
+        d_rdeg = r_rdeg.json()
+        assert d_rdeg["status"] == "degraded"
+        assert d_rdeg["checks"]["redis"] == "degraded"
+        assert "secretpass" not in r_rdeg.text
+        assert "redis-internal" not in r_rdeg.text
+        set_redis_client_for_tests(None)
+
+        # Simulate Database unavailability without modifying real SessionLocal permanently
+        class _BrokenSession:
+            def execute(self, *_args, **_kwargs):
+                raise RuntimeError(
+                    "FATAL postgres://admin:TopSecret99@db.internal:5432/prod refused"
+                )
+
+            def query(self, *_args, **_kwargs):
+                raise RuntimeError("db down")
+
+            def rollback(self):
+                pass
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(db_module, "SessionLocal", lambda: _BrokenSession())
+
+        # /healthz remains healthy liveness even when DB is down
+        r_live = client.get("/healthz")
+        assert r_live.status_code == 200
+        assert r_live.json()["status"] == "healthy"
+
+        # /readyz returns 503 unavailable without leaking raw exception or credentials
+        r_db_down = client.get("/readyz")
+        assert r_db_down.status_code == 503
+        assert r_db_down.json()["status"] == "unavailable"
+        assert r_db_down.json()["checks"]["database"] == "unavailable"
+        assert "TopSecret99" not in r_db_down.text
+        assert "db.internal" not in r_db_down.text
+        assert "FATAL" not in r_db_down.text
+
+        # Evaluate conditions during DB outage: alert is stored in memory fallback safely
+        metrics_registry.evaluate_operational_conditions()
+        active_alerts = alert_manager.list_alerts(status="active")
+        assert any(
+            a["component"] == "database" and a["severity"] == "critical"
+            for a in active_alerts
+        )
+        assert "TopSecret99" not in str(active_alerts)
+    finally:
+        set_redis_client_for_tests(None)
+        metrics_registry.reset_shared()
+
+
+def test_ws_queue_depth_delivery_lag_recovery_and_spool_monitoring(monkeypatch):
+    """
+    Verifies real WS queue depth, pending ACKs, delayed ACK lag metrics,
+    catch-up/failure counters, disk WAL spool thresholds, overflow accounting, and recovery.
+    """
+    metrics_registry.reset_shared()
+    spool_dir = tempfile.mkdtemp(prefix="st_pr6_spool_")
+    db = db_module.SessionLocal()
+    site_id = f"site_pr6_ws_{uuid.uuid4().hex[:8]}"
+    created_eids: list[str] = []
+    consumer_key = f"ck_pr6_{uuid.uuid4().hex[:8]}"
+
+    try:
+        _create_site_in_db(db, site_id, "PR6 WS Test Site")
+
+        # 1. Insert durable consumer cursor at 0 and 2 committed realtime events -> queue_depth >= 2
+        db.add(
+            RealtimeConsumerCursor(
+                consumer_key=consumer_key,
+                user_id="usr_pr6_test",
+                client_id="dash_1",
+                site_scope=site_id,
+                last_acked_cursor=0,
+                last_seen_at=_utcnow(),
+            )
+        )
+        for idx in (1, 2):
+            ev_id = f"ev_pr6_q_{uuid.uuid4().hex[:10]}_{idx}"
+            persist_realtime_event_in_session(
+                db,
+                {
+                    "event_id": ev_id,
+                    "session_id": f"sess_q_{idx}",
+                    "site_id": site_id,
+                    "predicted_label": "HUMAN",
+                    "risk_score": 10.0,
+                    "confidence": 90.0,
+                    "action": "ALLOW",
+                    "seq": idx,
+                    "timestamp": time.time() - 8.0,
+                },
+                worker_id="w_pr6",
+            )
+            created_eids.append(ev_id)
+        db.commit()
+
+        ws_route.promote_committed_events_sync()
+
+        snap_q = metrics_registry.build_operational_snapshot(
+            db=db,
+            ws_status={"spooled_events": 0, "pending_acks": 0, "spool_capacity": 10},
+        )
+        rt = snap_q["components"]["realtime"]
+        assert rt["queue_depth"] >= 2
+        assert rt["cursor_lag_events"] >= 2
+
+        # 2. Simulate delayed pending ACK increasing pending_acks + oldest age + delivery lag
+        mgr = ConnectionManager(
+            worker_id="w_pr6_spool",
+            max_db_spool_size=4,
+            spool_dir=spool_dir,
+        )
+
+        class _FakeWs:
+            def __init__(self):
+                self.frames = []
+
+            async def send_json(self, data):
+                self.frames.append(data)
+
+        fake_ws = _FakeWs()
+        import asyncio
+
+        mgr._ws_refs[id(fake_ws)] = fake_ws
+        mgr._ws_site_scopes[id(fake_ws)] = site_id
+        ok_send = asyncio.run(
+            mgr._send_ws_frame(
+                fake_ws,
+                {
+                    "event_id": "ev_lag_test_1",
+                    "cursor": 999,
+                    "site_id": site_id,
+                    "durable": True,
+                },
+                attempt=1,
+            )
+        )
+        assert ok_send is True
+        # Age the pending ACK entry intentionally and record late ACK
+        with mgr._delivery_state_lock:
+            mgr._pending_acks[id(fake_ws)]["ev_lag_test_1"].first_sent_mono -= 6.5
+        mgr._sync_pending_ack_metric()
+        snap_lag = metrics_registry.build_operational_snapshot(
+            db=db, ws_status=mgr.get_status_snapshot()
+        )
+        assert snap_lag["components"]["realtime"]["pending_acks"] == 1
+        assert snap_lag["components"]["realtime"]["delivery_lag_seconds"] >= 6.0
+
+        # Complete delayed ACK and verify lag metric recorded
+        asyncio.run(mgr.handle_client_ack(fake_ws, {"event_id": "ev_lag_test_1"}))
+        snap_acked = metrics_registry.build_operational_snapshot(
+            db=db, ws_status=mgr.get_status_snapshot()
+        )
+        assert snap_acked["components"]["realtime"]["events_acked"] >= 1
+        assert snap_acked["components"]["realtime"]["delivery_lag_seconds"] >= 6.0
+
+        # 3. Spool capacity thresholds (70% -> 90% -> overflow drop) + failed replay -> alert
+        monkeypatch.setattr(settings, "SPOOL_WARN_PCT", 50.0)
+        monkeypatch.setattr(settings, "SPOOL_CRITICAL_PCT", 75.0)
+        for i in range(5):
+            mgr._enqueue_db_spool(
+                {
+                    "event_id": f"ev_sp_{i}",
+                    "session_id": f"sess_sp_{i}",
+                    "site_id": site_id,
+                    "predicted_label": "BOT",
+                    "risk_score": 88.0,
+                    "confidence": 92.0,
+                    "action": "CHALLENGE",
+                    "seq": 1,
+                    "timestamp": time.time(),
+                }
+            )
+        sp_snap = mgr.get_status_snapshot()
+        assert sp_snap["spooled_events"] == 4
+        assert sp_snap["spool_utilization_pct"] == 100.0
+        assert sp_snap["spool_overflow_count"] == 1
+        assert sp_snap["spool_dropped_count"] == 1
+
+        cap_alerts = alert_manager.list_alerts()
+        assert any(
+            a["alert_key"] == "spool:capacity" and a["severity"] == "critical"
+            for a in cap_alerts
+        )
+        assert any(
+            a["alert_key"] == "spool:overflow" and a["severity"] == "critical"
+            for a in cap_alerts
+        )
+
+        # Failed replay must trigger db_recovery_failure alert and keep recovery_failure visible
+        monkeypatch.setattr(
+            mgr,
+            "_persist_db_event_sync",
+            lambda _item, **_kw: (0, False),
+        )
+        flushed_fail = mgr.flush_pending_db_events_sync(adopt_orphans=False)
+        assert flushed_fail == 0
+        assert mgr.get_status_snapshot()["spool_replay_failures"] >= 1
+        assert any(
+            a["event_type"] == "db_recovery_failure"
+            for a in alert_manager.list_alerts(status="active")
+        )
+
+        # Successful replay on non-overflowed manager resolves recovery failure
+        mgr_clean = ConnectionManager(
+            worker_id="w_pr6_clean",
+            max_db_spool_size=10,
+            spool_dir=spool_dir,
+        )
+        ev_sp_id = f"ev_ok_{uuid.uuid4().hex[:8]}"
+        created_eids.append(ev_sp_id)
+        mgr_clean._enqueue_db_spool(
+            {
+                "event_id": ev_sp_id,
+                "session_id": f"sess_ok_{uuid.uuid4().hex[:6]}",
+                "site_id": site_id,
+                "predicted_label": "HUMAN",
+                "risk_score": 5.0,
+                "confidence": 95.0,
+                "action": "ALLOW",
+                "seq": 1,
+                "timestamp": time.time(),
+            }
+        )
+        flushed_ok = mgr_clean.flush_pending_db_events_sync(adopt_orphans=False)
+        assert flushed_ok == 1
+        assert mgr_clean.get_status_snapshot()["spool_replay_success"] == 1
+        assert (
+            alert_manager.list_alerts(status="active", severity="critical")
+            # Overflow alert on earlier dropped batch remains active and never cleared
+            and any(
+                a["alert_key"] == "spool:overflow"
+                for a in alert_manager.list_alerts(status="active")
+            )
+        )
+
+        # Check Prometheus output reflects new queue/spool counters & gauges
+        monkeypatch.setenv("METRICS_AUTH_TOKEN", "pr6-prom-tok")
+        prom_res = client.get("/metrics", headers={"X-Metrics-Token": "pr6-prom-tok"})
+        assert prom_res.status_code == 200
+        assert "sentineltrace_ws_spool_overflow_total 1" in prom_res.text
+        assert "sentineltrace_ws_spool_dropped_total 1" in prom_res.text
+        assert "sentineltrace_ws_spool_replay_failures_total 1" in prom_res.text
+    finally:
+        for eid in created_eids:
+            db.query(RealtimeEventRecord).filter(
+                RealtimeEventRecord.event_id == eid
+            ).delete(synchronize_session=False)
+        db.query(RealtimeConsumerCursor).filter(
+            RealtimeConsumerCursor.consumer_key == consumer_key
+        ).delete(synchronize_session=False)
+        db.query(SiteRecord).filter(SiteRecord.site_id == site_id).delete(
+            synchronize_session=False
+        )
+        db.commit()
+        db.close()
+        shutil.rmtree(spool_dir, ignore_errors=True)
+        metrics_registry.reset_shared()
+
+
+def test_stale_worker_detection_restarts_and_readiness_gate(monkeypatch):
+    """Detects delayed/stale worker heartbeats, worker restarts, and enforces /readyz worker gate."""
+    metrics_registry.reset_shared()
+    set_redis_client_for_tests(None)
+    db_clean = db_module.SessionLocal()
+    try:
+        db_clean.query(WorkerHeartbeatRecord).delete(synchronize_session=False)
+        db_clean.query(RealtimeConsumerCursor).delete(synchronize_session=False)
+        db_clean.query(RealtimeEventRecord).delete(synchronize_session=False)
+        db_clean.commit()
+    finally:
+        db_clean.close()
+    with ws_route.ws_manager._delivery_state_lock:
+        ws_route.ws_manager._pending_acks.clear()
+    with ws_route.ws_manager._spool_lock:
+        ws_route.ws_manager._pending_db_spool.clear()
+        ws_route.ws_manager._spool_dropped_count = 0
+        ws_route.ws_manager._spool_overflow_count = 0
+    metrics_registry.reset_shared()
+    db = db_module.SessionLocal()
+    stale_wid = f"w_stale_{uuid.uuid4().hex[:8]}"
+
+    try:
+        db.query(WorkerHeartbeatRecord).delete(synchronize_session=False)
+        db.commit()
+        monkeypatch.setattr(settings, "WORKER_HEARTBEAT_WARNING_SECONDS", 10.0)
+        monkeypatch.setattr(settings, "WORKER_HEARTBEAT_CRITICAL_SECONDS", 20.0)
+
+        db.add(
+            WorkerHeartbeatRecord(
+                worker_id=stale_wid,
+                pid=99999,
+                hostname="worker-node-dead",
+                worker_group="api",
+                status="healthy",
+                redis_status="not_configured",
+                ws_connections=0,
+                restart_count=2,
+                processing_failures=3,
+                started_at=_utcnow() - timedelta(minutes=10),
+                last_heartbeat_at=_utcnow() - timedelta(seconds=60),
+            )
+        )
+        db.commit()
+
+        summary = metrics_registry.summarize_workers(db=db)
+        assert summary["stale_count"] >= 1
+        assert summary["active_count"] == 0
+        assert summary["restart_count_total"] >= 2
+        assert summary["processing_failures_total"] >= 3
+
+        metrics_registry.evaluate_operational_conditions()
+        active = alert_manager.list_alerts(status="active")
+        assert any(
+            a["alert_key"] == "worker:stale" and a["severity"] == "critical"
+            for a in active
+        )
+
+        # Readiness fails 503 when registered workers exist and all are stale
+        r_down = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
+        assert r_down.status_code == 503
+        assert r_down.json()["status"] == "unavailable"
+        assert r_down.json()["checks"]["workers"] == "unavailable"
+
+        # Metrics include stale worker and failures
+        r_m = client.get("/metrics", headers=TEST_ADMIN_HEADERS)
+        assert r_m.status_code == 200
+        assert "sentineltrace_workers_stale 1" in r_m.text
+        assert "sentineltrace_worker_restarts_total 2" in r_m.text
+        assert "sentineltrace_worker_processing_failures_total 3" in r_m.text
+
+        # Recovery when fresh heartbeat arrives (including REQUIRE_ACTIVE_WORKER=true)
+        monkeypatch.setenv("REQUIRE_ACTIVE_WORKER", "true")
+        row = (
+            db.query(WorkerHeartbeatRecord)
+            .filter(WorkerHeartbeatRecord.worker_id == stale_wid)
+            .first()
+        )
+        row.last_heartbeat_at = _utcnow()
+        db.commit()
+        r_up = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
+        assert r_up.status_code == 200
+        assert r_up.json()["checks"]["workers"] == "healthy"
+    finally:
+        db.query(WorkerHeartbeatRecord).filter(
+            WorkerHeartbeatRecord.worker_id == stale_wid
+        ).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+        metrics_registry.reset_shared()
+
+
+def test_multi_tenant_isolation_comprehensive():
+    """
+    Negative cross-tenant regression suite: verifies one website's admin/analyst cannot
+    access another website's sites, sessions, analytics, webhooks, experiments, WebSocket
+    subscriptions, replay cache, operational alerts, or user accounts.
+    """
+    metrics_registry.reset_shared()
+    db = db_module.SessionLocal()
+    site_a = f"site_a_{uuid.uuid4().hex[:8]}"
+    site_b = f"site_b_{uuid.uuid4().hex[:8]}"
+    created_users: list[str] = []
+    custom_role_id = f"role_pr6_ops_{uuid.uuid4().hex[:8]}"
+    sess_b_id = f"sess_b_iso_{uuid.uuid4().hex[:8]}"
+    ev_b_id = f"ev_b_iso_{uuid.uuid4().hex[:8]}"
+
+    try:
+        _create_site_in_db(db, site_a, "Tenant Alpha")
+        key_b = _create_site_in_db(db, site_b, "Tenant Beta")
+
+        # Create a custom site-scoped role with system.health.read + users.read + users.manage
+        ensure_default_rbac_seeded(db)
+        db.add(
+            RoleRecord(
+                id=custom_role_id,
+                name=f"tenant_ops_{uuid.uuid4().hex[:6]}",
+                display_name="Tenant Ops",
+                hierarchy_rank=60,
+                is_system=False,
+            )
+        )
+        db.flush()
+        for perm_id in ("system.health.read", "users.read", "users.manage"):
+            db.add(RolePermissionRecord(role_id=custom_role_id, permission_id=perm_id))
+        db.commit()
+        custom_role = (
+            db.query(RoleRecord).filter(RoleRecord.id == custom_role_id).first()
+        )
+
+        admin_a, cookies_a = _create_user_and_cookie(
+            db, role_name="admin", site_ids=[site_a], all_sites_access=False
+        )
+        ops_a, ops_cookies_a = _create_user_and_cookie(
+            db, role_name=custom_role.name, site_ids=[site_a], all_sites_access=False
+        )
+        admin_b, cookies_b = _create_user_and_cookie(
+            db, role_name=custom_role.name, site_ids=[site_b], all_sites_access=False
+        )
+        shared_user, _ = _create_user_and_cookie(
+            db, role_name="viewer", site_ids=[site_a, site_b], all_sites_access=False
+        )
+        global_admin, _ = _create_user_and_cookie(
+            db, role_name="admin", site_ids=[], all_sites_access=True
+        )
+        created_users.extend(
+            [admin_a.id, ops_a.id, admin_b.id, shared_user.id, global_admin.id]
+        )
+
+        # Ingest a session for Tenant Beta
+        payload_b = generate_synthetic_session(
+            label="AGENTIC_AI", task="shopping", index=707, seed=19
+        )
+        payload_b["session_id"] = sess_b_id
+        payload_b["site_id"] = site_b
+        ing = client.post(
+            "/api/v1/sessions",
+            json=payload_b,
+            headers={"X-Site-Key": key_b, "Origin": "https://tenant-b.example"},
+        )
+        assert ing.status_code == 200
+
+        # Persist a durable event and an operational alert scoped to site_b
+        persist_realtime_event_in_session(
+            db,
+            {
+                "event_id": ev_b_id,
+                "session_id": sess_b_id,
+                "site_id": site_b,
+                "predicted_label": "AGENTIC_AI",
+                "risk_score": 91.0,
+                "confidence": 94.0,
+                "action": "BLOCK",
+                "seq": 1,
+                "timestamp": time.time(),
+            },
+            worker_id="w_iso",
+        )
+        db.commit()
+        ws_route.promote_committed_events_sync()
+        alt_b = alert_manager.emit_alert(
+            alert_key=f"site:{site_b}:anomaly",
+            severity="warning",
+            component="api",
+            event_type="tenant_b_alert",
+            message="Site B specific alert",
+            site_id=site_b,
+            db=db,
+        )
+
+        c_a = TestClient(app, cookies=cookies_a)
+        # 1. Cross-tenant site/session/stats/webhooks/experiments read & mutations blocked without leaking site_b
+        assert c_a.get(f"/api/v1/sites/{site_b}").status_code == 403
+        r_sess_b = c_a.get(f"/api/v1/sessions/{sess_b_id}")
+        assert r_sess_b.status_code == 403
+        assert site_b not in r_sess_b.text
+
+        r_stats_b = c_a.get(f"/api/v1/stats/overview?site_id={site_b}")
+        assert r_stats_b.status_code == 403
+        assert site_b not in r_stats_b.text
+
+        assert (
+            c_a.get(f"/api/v1/webhooks/deliveries?site_id={site_b}").status_code == 403
+        )
+        assert (
+            c_a.get(f"/api/v1/experiments/latest?site_id={site_b}").status_code == 403
+        )
+        assert c_a.post(f"/api/v1/experiments/run?site_id={site_b}").status_code == 403
+
+        # 2. Realtime catch-up & ACK across sites rejected without leaking site_b
+        r_rt_b = c_a.get(f"/api/v1/realtime/events?site_id={site_b}")
+        assert r_rt_b.status_code == 403
+        assert site_b not in r_rt_b.text
+
+        r_ack_b = c_a.post(
+            "/api/v1/realtime/ack",
+            json={"site_id": "ALL", "event_ids": [ev_b_id]},
+        )
+        assert r_ack_b.status_code in (403, 200)
+        if r_ack_b.status_code == 200:
+            assert ev_b_id not in r_ack_b.json()["acked"]
+
+        # 3. WebSocket subscription to site_b rejected with 4403 and no foreign site echo
+        with pytest.raises(Exception) as ws_exc:
+            with c_a.websocket_connect(f"/ws/sessions?site_id={site_b}"):
+                pass
+        ws_code = getattr(ws_exc.value, "code", None)
+        ws_reason = str(getattr(ws_exc.value, "reason", "") or "")
+        assert ws_code == 4403 or "4403" in str(ws_exc.value)
+        assert site_b not in ws_reason
+        assert site_b not in str(ws_exc.value)
+
+        # 4. Operational alerts & user management RBAC + multi-tenant isolation:
+        # Built-in site admin without system.health.read gets 403 on observability endpoints
+        assert c_a.get("/api/v1/observability/alerts").status_code == 403
+        assert c_a.get("/api/v1/observability/summary").status_code == 403
+
+        # Site-A Ops user WITH system.health.read + users.manage cannot access or mutate Tenant B
+        c_ops_a = TestClient(app, cookies=ops_cookies_a)
+        r_alerts_a = c_ops_a.get("/api/v1/observability/alerts")
+        assert r_alerts_a.status_code == 200
+        alert_ids_a = {a["id"] for a in r_alerts_a.json()["alerts"]}
+        assert alt_b["id"] not in alert_ids_a
+        assert (
+            c_ops_a.post(
+                f"/api/v1/observability/alerts/{alt_b['id']}/acknowledge"
+            ).status_code
+            == 404
+        )
+
+        # 5. User management isolation: Tenant A ops cannot mutate/revoke Tenant B or global admin
+        assert c_ops_a.get(f"/api/v1/users/{admin_b.id}").status_code == 403
+        assert (
+            c_ops_a.patch(
+                f"/api/v1/users/{admin_b.id}", json={"full_name": "Pwned"}
+            ).status_code
+            == 403
+        )
+        assert (
+            c_ops_a.post(f"/api/v1/users/{admin_b.id}/revoke-sessions").status_code
+            == 403
+        )
+        assert (
+            c_ops_a.post(f"/api/v1/users/{global_admin.id}/revoke-sessions").status_code
+            == 403
+        )
+        # Shared user listed by Tenant A ops must NOT disclose membership in Tenant B
+        r_shared = c_ops_a.get(f"/api/v1/users/{shared_user.id}")
+        assert r_shared.status_code == 200
+        assert site_b not in r_shared.json()["site_ids"]
+        # Nor can Tenant A ops modify shared_user who belongs to Tenant B too
+        assert (
+            c_ops_a.patch(
+                f"/api/v1/users/{shared_user.id}", json={"status": "deactivated"}
+            ).status_code
+            == 403
+        )
+
+        # 6. Verify Tenant B ops sees its own alert cleanly
+        c_b = TestClient(app, cookies=cookies_b)
+        r_alerts_b = c_b.get("/api/v1/observability/alerts")
+        assert r_alerts_b.status_code == 200
+        assert any(a["id"] == alt_b["id"] for a in r_alerts_b.json()["alerts"])
+
+        # 7. ReplayDetector isolates fallback in-memory cache by scope
+        rd = ReplayDetector()
+        mouse = [{"x": i * 8, "y": i * 5, "t": i * 25} for i in range(20)]
+        rd.register_session("sess_scope_a", mouse, scope=site_a)
+        _, match_a, is_rep_a = rd.check_replay("sess_scope_a_2", mouse, scope=site_a)
+        _, match_b, is_rep_b = rd.check_replay("sess_scope_b_2", mouse, scope=site_b)
+        assert is_rep_a is True and match_a == "sess_scope_a"
+        assert is_rep_b is False and match_b is None
+    finally:
+        for uid in created_users:
+            _cleanup_user(db, uid)
+        db.query(RolePermissionRecord).filter(
+            RolePermissionRecord.role_id == custom_role_id
+        ).delete(synchronize_session=False)
+        db.query(RoleRecord).filter(RoleRecord.id == custom_role_id).delete(
+            synchronize_session=False
+        )
+        sess_row = (
+            db.query(SessionRecord)
+            .filter(SessionRecord.session_id == sess_b_id)
+            .first()
+        )
+        if sess_row is not None:
+            db.delete(sess_row)
+            db.flush()
+        db.query(RealtimeEventRecord).filter(
+            RealtimeEventRecord.event_id == ev_b_id
+        ).delete(synchronize_session=False)
+        db.query(SiteRecord).filter(SiteRecord.site_id.in_([site_a, site_b])).delete(
+            synchronize_session=False
+        )
+        db.commit()
+        db.close()
+        metrics_registry.reset_shared()
+
+
+def test_operational_alert_deduplication_redaction_and_webhook_failure_safety(
+    monkeypatch,
+):
+    """
+    Verifies alert deduplication within ALERT_DEDUP_WINDOW_SECONDS, secret redaction,
+    repeated auth & API 5xx alerting, and visibility of webhook delivery failures.
+    """
+    metrics_registry.reset_shared()
+    db = db_module.SessionLocal()
+
+    try:
+        webhook_calls: list[dict] = []
+
+        def _failing_webhook(url, secret, payload, **_kw):
+            webhook_calls.append({"url": url, "payload": payload})
+            return WebhookAttemptResult(
+                success=False,
+                retryable=False,
+                error_code="http_error",
+                error_message="HTTP 502 Bad Gateway from alert sink",
+            )
+
+        monkeypatch.setattr(settings, "ALERT_DEDUP_WINDOW_SECONDS", 300)
+        monkeypatch.setattr(
+            settings,
+            "OPERATIONAL_ALERT_WEBHOOK_URL",
+            "https://alerts.example.com/hook?token=secret123",
+        )
+        monkeypatch.setattr(settings, "OPERATIONAL_ALERT_WEBHOOK_SECRET", "whsec_pr6")
+        monkeypatch.setattr("apps.api.security.deliver_safe_webhook", _failing_webhook)
+
+        # Repeated identical failures within dedup window -> single row, occurrence_count=3, 1 webhook call
+        r1 = alert_manager.emit_alert(
+            alert_key="redis:connection_failure",
+            severity="warning",
+            component="redis",
+            event_type="redis_connection_failure",
+            message="Failed connecting to redis://user:SuperSecretPass@redis.internal:6379/0",
+            details={
+                "password": "my-db-password",
+                "token": "Bearer eyJhbGciOiJIUzI1NiJ9.abc",
+                "cookie": "st_admin_session=rawcookie",
+                "safe_field": "fallback_active",
+            },
+            db=db,
+        )
+        r2 = alert_manager.emit_alert(
+            alert_key="redis:connection_failure",
+            severity="warning",
+            component="redis",
+            event_type="redis_connection_failure",
+            message="Failed again",
+            details={"safe_field": "fallback_active"},
+            db=db,
+        )
+        r3 = alert_manager.emit_alert(
+            alert_key="redis:connection_failure",
+            severity="warning",
+            component="redis",
+            event_type="redis_connection_failure",
+            message="Failed third time",
+            details={"safe_field": "fallback_active"},
+            db=db,
+        )
+
+        assert r1["deduplicated"] is False
+        assert r2["deduplicated"] is True
+        assert r3["deduplicated"] is True
+        assert len(webhook_calls) == 1
+        assert r3["occurrence_count"] == 3
+        assert r1["notification_status"] == "failed"
+
+        # Secret redaction enforced on stored alert & message
+        assert "SuperSecretPass" not in r1["message"]
+        assert "[REDACTED]" in r1["message"]
+        assert r1["details"]["password"] == "[REDACTED]"
+        assert r1["details"]["token"] == "[REDACTED]"
+        assert r1["details"]["cookie"] == "[REDACTED]"
+        assert r1["details"]["safe_field"] == "fallback_active"
+
+        # Severity escalation bypasses dedup and triggers new notification cleanly
+        r4 = alert_manager.emit_alert(
+            alert_key="redis:connection_failure",
+            severity="critical",
+            component="redis",
+            event_type="redis_connection_failure",
+            message="Redis cluster completely unreachable",
+            db=db,
+        )
+        assert r4["deduplicated"] is False
+        assert len(webhook_calls) == 2
+
+        # Repeated auth failures & abnormal HTTP 5xx error rates raise operational alerts
+        monkeypatch.setattr(settings, "AUTH_FAILURE_ALERT_THRESHOLD", 3)
+        monkeypatch.setattr(settings, "API_ERROR_RATE_MIN_REQUESTS", 5)
+        monkeypatch.setattr(settings, "API_ERROR_RATE_WARN_PCT", 20.0)
+        monkeypatch.setattr(settings, "API_ERROR_RATE_CRITICAL_PCT", 50.0)
+
+        for _ in range(3):
+            metrics_registry.record_auth_failure("test_bad_login")
+        for i in range(6):
+            metrics_registry.record_http("GET", 500 if i < 4 else 200, duration_ms=12.0)
+        metrics_registry.evaluate_operational_conditions()
+
+        all_active = alert_manager.list_alerts(status="active")
+        assert any(a["alert_key"] == "auth:repeated_failures" for a in all_active)
+        assert any(
+            a["alert_key"] == "api:error_rate" and a["severity"] == "critical"
+            for a in all_active
+        )
+
+        # Dashboard health summary + alert acknowledgement work via API (and deny Viewer 403)
+        viewer, viewer_cookies = _create_user_and_cookie(
+            db, role_name="viewer", site_ids=[settings.DEFAULT_SITE_ID]
+        )
+        try:
+            c_viewer = TestClient(app, cookies=viewer_cookies)
+            assert c_viewer.get("/api/v1/observability/summary").status_code == 403
+            assert c_viewer.get("/api/v1/observability/alerts").status_code == 403
+
+            sum_res = client.get(
+                "/api/v1/observability/summary", headers=TEST_ADMIN_HEADERS
+            )
+            assert sum_res.status_code == 200
+            sum_data = sum_res.json()
+            assert "health_indicators" in sum_data
+            assert sum_data["alerts_summary"]["active_total"] >= 1
+            assert len(sum_data["recent_alerts"]) >= 1
+
+            target_alert = next(
+                a for a in sum_data["recent_alerts"] if a["status"] == "active"
+            )
+            target_id = target_alert["id"]
+            ack_res = client.post(
+                f"/api/v1/observability/alerts/{target_id}/acknowledge",
+                headers=TEST_ADMIN_HEADERS,
+            )
+            assert ack_res.status_code == 200
+            assert ack_res.json()["alert"]["status"] == "acknowledged"
+        finally:
+            _cleanup_user(db, viewer.id)
+
+        # Failed alert webhook delivery counter visible on /metrics
+        m_res = client.get("/metrics", headers=TEST_ADMIN_HEADERS)
+        assert m_res.status_code == 200
+        assert (
+            "sentineltrace_alert_delivery_failures_total 2" in m_res.text
+            or "sentineltrace_alert_delivery_failures_total" in m_res.text
+        )
+        assert "sentineltrace_alerts_deduplicated_total 2" in m_res.text
+    finally:
+        db.close()
+        metrics_registry.reset_shared()
+
+
+def test_alembic_0006_upgrade_downgrade_and_postgres_ddl():
+    """Verifies reversible Alembic 0006 upgrade/downgrade on SQLite and offline PostgreSQL DDL."""
+    tmp_dir = Path(tempfile.mkdtemp(prefix="st_pr6_alembic_"))
+    db_path = tmp_dir / "migr_pr6.db"
+    db_url = f"sqlite:///{db_path.as_posix()}"
+
+    try:
+        cfg = AlembicConfig("alembic.ini")
+        cfg.set_main_option("sqlalchemy.url", db_url)
+        alembic_command.upgrade(cfg, "head")
+
+        eng = create_engine(db_url)
+        insp = inspect(eng)
+        assert "operational_alerts" in insp.get_table_names()
+        hb_cols = {c["name"] for c in insp.get_columns("worker_heartbeats")}
+        assert {
+            "worker_group",
+            "restart_count",
+            "last_processed_at",
+            "processing_failures",
+        }.issubset(hb_cols)
+        eng.dispose()
+
+        alembic_command.downgrade(cfg, "0005_durable_ws_delivery")
+        eng2 = create_engine(db_url)
+        insp2 = inspect(eng2)
+        assert "operational_alerts" not in insp2.get_table_names()
+        hb_cols2 = {c["name"] for c in insp2.get_columns("worker_heartbeats")}
+        assert "restart_count" not in hb_cols2
+        eng2.dispose()
+
+        alembic_command.upgrade(cfg, "0006_observability_alerts")
+        eng3 = create_engine(db_url)
+        assert "operational_alerts" in inspect(eng3).get_table_names()
+        eng3.dispose()
+
+        # Verify offline PostgreSQL DDL generation for 0006
+        pg_cfg = AlembicConfig("alembic.ini")
+        pg_cfg.set_main_option(
+            "sqlalchemy.url",
+            "postgresql+psycopg2://user:pass@localhost:5432/sentineltrace",
+        )
+        up_buf = io.StringIO()
+        pg_cfg.output_buffer = up_buf
+        alembic_command.upgrade(
+            pg_cfg, "0005_durable_ws_delivery:0006_observability_alerts", sql=True
+        )
+        up_sql = up_buf.getvalue()
+        assert "CREATE TABLE operational_alerts" in up_sql
+        assert "ADD COLUMN restart_count" in up_sql
+
+        down_buf = io.StringIO()
+        pg_cfg.output_buffer = down_buf
+        alembic_command.downgrade(
+            pg_cfg, "0006_observability_alerts:0005_durable_ws_delivery", sql=True
+        )
+        down_sql = down_buf.getvalue()
+        assert "DROP TABLE operational_alerts" in down_sql
+        assert "DROP COLUMN restart_count" in down_sql
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_live_postgres_and_redis_pr6_observability_and_alerts():
+    """
+    Runs against real PostgreSQL + Redis in CI (`TEST_POSTGRES_URL`, `TEST_REDIS_URL`):
+    verifies operational alerts persistence, deduplication, worker heartbeat columns, and queue depth.
+    """
+    pg_url = os.getenv("TEST_POSTGRES_URL", "").strip()
+    redis_url = os.getenv("TEST_REDIS_URL", "").strip()
+    if not pg_url or not redis_url:
+        pytest.skip(
+            "TEST_POSTGRES_URL / TEST_REDIS_URL not configured in this environment."
+        )
+
+    import redis as redis_lib
+
+    pg_engine = create_engine(pg_url)
+    r_client = redis_lib.from_url(redis_url, decode_responses=True)
+    orig_engine = db_module.engine
+    orig_sessionlocal = db_module.SessionLocal
+
+    try:
+        from sqlalchemy.orm import sessionmaker
+
+        PgSession = sessionmaker(autocommit=False, autoflush=False, bind=pg_engine)
+        db_module.engine = pg_engine
+        db_module.SessionLocal = PgSession
+        db_module.init_db()
+        set_redis_client_for_tests(r_client)
+        metrics_registry.reset_shared()
+
+        key = f"pg_pr6_{uuid.uuid4().hex[:8]}"
+        a1 = alert_manager.emit_alert(
+            alert_key=key,
+            severity="warning",
+            component="worker",
+            event_type="live_pg_check",
+            message="Initial live Postgres alert",
+        )
+        a2 = alert_manager.emit_alert(
+            alert_key=key,
+            severity="warning",
+            component="worker",
+            event_type="live_pg_check",
+            message="Repeated live Postgres alert",
+        )
+        assert a1["id"] == a2["id"]
+        assert a2["occurrence_count"] == 2
+        assert a2["deduplicated"] is True
+
+        metrics_registry.record_worker_processed(1)
+        metrics_registry.heartbeat_worker(status="healthy", ws_connections=2)
+        snap = metrics_registry.build_operational_snapshot()
+        assert snap["components"]["database"]["backend"] == "PostgreSQL"
+        assert snap["workers_active"] >= 1
+    finally:
+        set_redis_client_for_tests(None)
+        metrics_registry.reset_shared()
+        db_module.engine = orig_engine
+        db_module.SessionLocal = orig_sessionlocal
+        pg_engine.dispose()
