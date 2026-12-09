@@ -202,7 +202,7 @@ def _add_missing_columns_and_indexes() -> None:
                 )
 
 
-EXPECTED_SCHEMA_REVISION = "0005_durable_ws_delivery"
+EXPECTED_SCHEMA_REVISION = "0006_observability_alerts"
 
 
 def get_schema_revision(bind=None) -> str:

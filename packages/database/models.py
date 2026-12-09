@@ -712,11 +712,46 @@ class WorkerHeartbeatRecord(Base):
     worker_id = Column(String(80), primary_key=True)
     pid = Column(Integer, nullable=False)
     hostname = Column(String(128), nullable=False)
+    worker_group = Column(String(64), nullable=False, default="api")
     status = Column(String(24), nullable=False, default="healthy")
     redis_status = Column(String(24), nullable=False, default="not_configured")
     ws_connections = Column(Integer, nullable=False, default=0)
+    restart_count = Column(Integer, nullable=False, default=0)
+    last_processed_at = Column(DateTime, nullable=True)
+    processing_failures = Column(Integer, nullable=False, default=0)
     started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_heartbeat_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class OperationalAlertRecord(Base):
+    """Structured operational alerts with deduplication and safe diagnostic payloads."""
+
+    __tablename__ = "operational_alerts"
+
+    id = Column(String(64), primary_key=True)
+    alert_key = Column(String(160), nullable=False, index=True)
+    severity = Column(String(24), nullable=False, default="warning", index=True)
+    component = Column(String(64), nullable=False, index=True)
+    event_type = Column(String(64), nullable=False, index=True)
+    status = Column(String(24), nullable=False, default="active", index=True)
+    site_id = Column(String(64), nullable=True, index=True)
+    worker_id = Column(String(80), nullable=True)
+    message = Column(String(500), nullable=False)
+    details = Column(JSON, nullable=True)
+    occurrence_count = Column(Integer, nullable=False, default=1)
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    last_notified_at = Column(DateTime, nullable=True)
+    notification_status = Column(String(24), nullable=False, default="none")
+    notification_error = Column(String(300), nullable=True)
+    acknowledged_by = Column(String(64), nullable=True)
+    acknowledged_at = Column(DateTime, nullable=True)
+    resolved_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("ix_op_alerts_status_last_seen", "status", "last_seen_at"),
+        Index("ix_op_alerts_key_status", "alert_key", "status"),
+    )
 
 
 # ─── Multi-User Authentication & RBAC Models ─────────────────────────────────
