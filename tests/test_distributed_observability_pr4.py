@@ -311,7 +311,7 @@ def test_health_endpoints_distinguish_healthy_degraded_unavailable(client):
     requires admin authentication.
     """
     set_redis_client_for_tests(None)
-    r_ok = client.get("/readyz")
+    r_ok = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
     assert r_ok.status_code == 200
     d_ok = r_ok.json()
     assert d_ok["status"] == "ready"
@@ -323,7 +323,7 @@ def test_health_endpoints_distinguish_healthy_degraded_unavailable(client):
     fake_redis = _MiniFakeRedis()
     set_redis_client_for_tests(fake_redis)
     try:
-        r_redis = client.get("/readyz")
+        r_redis = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
         assert r_redis.status_code == 200
         d_redis = r_redis.json()
         assert d_redis["status"] == "ready"
@@ -332,7 +332,7 @@ def test_health_endpoints_distinguish_healthy_degraded_unavailable(client):
 
         # Redis failure -> condition=degraded, status=degraded, telemetry ingestion still works!
         fake_redis.fail_commands = True
-        r_deg = client.get("/readyz")
+        r_deg = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
         assert r_deg.status_code == 200
         d_deg = r_deg.json()
         assert d_deg["status"] == "degraded"
@@ -512,7 +512,10 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
             assert obs_data["workers_active"] >= 2
             assert obs_data["detection"]["total_classified"] >= 1
 
-            prom2 = hc.get(f"{url2}/metrics")
+            prom2 = hc.get(
+                f"{url2}/metrics",
+                headers={"X-Admin-Key": "mw_admin_key_secret_2026"},
+            )
             assert prom2.status_code == 200
             assert "sentineltrace_workers_active" in prom2.text
             assert "sentineltrace_http_request_duration_ms_sum" in prom2.text
