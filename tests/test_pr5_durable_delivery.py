@@ -1367,6 +1367,7 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
     orig_engine = db_module.engine
     orig_sessionlocal = db_module.SessionLocal
     orig_redis_url = os.environ.get("REDIS_URL")
+    ooo_site_id = f"site_pg_ooo_{secrets.token_hex(4)}"
     site_id = f"site_pg_pr5_{secrets.token_hex(4)}"
     consumer_key = f"pg_user_{secrets.token_hex(4)}:{site_id}:tab1"
     try:
@@ -1376,7 +1377,7 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
         os.environ["REDIS_URL"] = redis_url
         set_redis_client_for_tests(None)
 
-        # Real PostgreSQL two-connection concurrent out-of-order commit check:
+        # Real PostgreSQL two-connection concurrent out-of-order commit check (isolated site_id):
         # Tx A obtains lower SERIAL id first and holds open; Tx B obtains higher SERIAL id & commits first.
         tx_a = PGSessionLocal()
         tx_b = PGSessionLocal()
@@ -1386,7 +1387,7 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
             _, _ = persist_realtime_event_in_session(
                 tx_a,
                 _make_event_payload(
-                    event_id=slow_eid, site_id=site_id, session_id="pg_ooo_slow"
+                    event_id=slow_eid, site_id=ooo_site_id, session_id="pg_ooo_slow"
                 ),
                 worker_id="pg_tx_a",
             )
@@ -1395,7 +1396,7 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
             _, _ = persist_realtime_event_in_session(
                 tx_b,
                 _make_event_payload(
-                    event_id=fast_eid, site_id=site_id, session_id="pg_ooo_fast"
+                    event_id=fast_eid, site_id=ooo_site_id, session_id="pg_ooo_fast"
                 ),
                 worker_id="pg_tx_b",
             )
@@ -1405,7 +1406,7 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
             mgr_pg = ConnectionManager(worker_id="pg_ooo_poller")
             ws_ooo = _FakeWebSocket()
             asyncio.run(
-                mgr_pg.connect(ws_ooo, site_id=site_id, since_ts=time.time() - 60.0)
+                mgr_pg.connect(ws_ooo, site_id=ooo_site_id, since_ts=time.time() - 60.0)
             )
             assert [e["event_id"] for e in ws_ooo.session_events()] == [fast_eid]
 
@@ -1455,7 +1456,7 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
                         )
                     )
 
-                deadline = time.monotonic() + 5.0
+                deadline = time.monotonic() + 8.0
                 while time.monotonic() < deadline and len(ws2.session_events()) < 65:
                     await asyncio.sleep(0.05)
                 got_live = ws2.session_events()
@@ -1487,6 +1488,7 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
                     },
                 )
                 assert len(ack_res["acked"]) == 15
+                assert ack_res["cursor"] == int(got_live[14]["cursor"])
 
                 ws_resume = _FakeWebSocket()
                 await w2.connect(

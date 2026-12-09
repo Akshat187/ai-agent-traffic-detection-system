@@ -493,9 +493,22 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
             asyncio.run(_cross_worker_ws_check())
 
             # Worker 2 aggregated summary & /metrics include Worker 1 traffic + 2 active workers
-            obs2 = hc.get(f"{url2}/api/v1/observability/summary", headers={"X-Admin-Key": "mw_admin_key_secret_2026"})
-            assert obs2.status_code == 200
-            obs_data = obs2.json()
+            # Wait briefly for Worker 1's 1s background metrics flush loop to persist counts
+            obs_data = {}
+            obs_deadline = time.monotonic() + 5.0
+            while time.monotonic() < obs_deadline:
+                obs2 = hc.get(
+                    f"{url2}/api/v1/observability/summary",
+                    headers={"X-Admin-Key": "mw_admin_key_secret_2026"},
+                )
+                assert obs2.status_code == 200
+                obs_data = obs2.json()
+                if (
+                    obs_data.get("workers_active", 0) >= 2
+                    and obs_data.get("detection", {}).get("total_classified", 0) >= 1
+                ):
+                    break
+                time.sleep(0.25)
             assert obs_data["workers_active"] >= 2
             assert obs_data["detection"]["total_classified"] >= 1
 
