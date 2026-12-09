@@ -19,20 +19,27 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import os
 import secrets
+import shutil
+import socket
+import subprocess
+import sys
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pyotp
 import pytest
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 import apps.api.main as main_module
 import apps.api.routes.sessions as sessions_route
@@ -623,10 +630,10 @@ def test_reconnect_cursor_pagination_beyond_50_events():
     assert [e["event_id"] for e in collected_rest] == created_ids[10:]
 
 
-def test_database_failure_spool_and_recovery(monkeypatch, db_session):
-    """Simulates transient DB outage during broadcasts: events spool in memory and flush idempotently on recovery."""
+def test_database_failure_spool_and_recovery(monkeypatch, db_session, tmp_path):
+    """Simulates transient DB outage during broadcasts: events persist to durable disk spool and flush idempotently on recovery."""
     site_id = f"site_dbfail_{secrets.token_hex(4)}"
-    mgr = ConnectionManager(worker_id="w_dbfail")
+    mgr = ConnectionManager(worker_id="w_dbfail", spool_dir=str(tmp_path))
     live_ws = _FakeWebSocket()
 
     orig_session_local = db_module.SessionLocal
@@ -1910,17 +1917,19 @@ def test_cross_tenant_ack_no_oracle_and_cross_worker_ack_suppresses_retries(clie
 
 
 def test_spool_overflow_and_durable_vs_volatile_distinction(
-    monkeypatch, caplog, db_session
+    monkeypatch, caplog, db_session, tmp_path
 ):
     """
     During sustained DB outage:
-      - Events delivered only to RAM carry `durable=False` and no DB cursor.
-      - Exceeding `max_db_spool_size` logs `ws_db_spool_overflow` and increments `spool_dropped`.
-      - Crashing worker loses volatile RAM spool (only flushed events reach DB).
+      - Events delivered only over WS before DB commit carry `durable=False` and no DB cursor.
+      - Exceeding `max_db_spool_size` logs `ws_db_spool_overflow`, increments `spool_dropped`, and bounds disk/memory spool.
+      - Before DB flush, zero rows exist in `realtime_events`; flush writes exact surviving bounded items.
     """
     site_id = f"site_ovf_{secrets.token_hex(4)}"
     spool_cap = 16
-    mgr = ConnectionManager(worker_id="w_ovf", max_db_spool_size=spool_cap)
+    mgr = ConnectionManager(
+        worker_id="w_ovf", max_db_spool_size=spool_cap, spool_dir=str(tmp_path)
+    )
     ws_live = _FakeWebSocket()
     before_snap = metrics_registry.build_operational_snapshot()["components"][
         "realtime"
@@ -2744,3 +2753,701 @@ def test_concurrent_consumer_cursor_init_and_multiworker_resume_race(db_session)
     row = db_session.query(RealtimeConsumerCursor).filter_by(consumer_key=ck).first()
     assert row is not None
     assert int(row.last_acked_cursor) == 0
+
+
+def test_durable_disk_spool_survives_worker_crash_and_orphaned_restart(
+    tmp_path, monkeypatch, db_session
+):
+    """
+    Verifies DB-outage disk WAL durability:
+      1. Worker 1 writes events during DB outage to fsynced JSONL WAL on disk, then crashes before flush.
+      2. Restarted Worker 2 on the same spool path reloads all queued events and flushes idempotently to DB.
+      3. Dead-PID orphaned spool files (`ws_spool_w_<dead_pid>_*.jsonl`) are adopted safely on startup without touching live PIDs.
+    """
+    site_id = f"site_disk_{secrets.token_hex(4)}"
+    spool_dir = tmp_path / "durable_spool"
+    spool_dir.mkdir(parents=True, exist_ok=True)
+    spool_file = spool_dir / "ws_spool_w_fixed_restart.jsonl"
+
+    mgr1 = ConnectionManager(
+        worker_id="w_fixed_restart", spool_file_path=str(spool_file)
+    )
+    assert mgr1.get_status_snapshot()["spool_durable"] is True
+    assert mgr1.get_status_snapshot()["spool_backend"] == "disk_wal"
+
+    def _failing_session_local(*_a, **_kw):
+        raise RuntimeError("Simulated hard DB outage")
+
+    eids = [f"ev_wal_{i}_{secrets.token_hex(4)}" for i in range(5)]
+    monkeypatch.setattr(db_module, "SessionLocal", _failing_session_local)
+    try:
+        for i, eid in enumerate(eids):
+            asyncio.run(
+                mgr1.broadcast(
+                    _make_event_payload(
+                        event_id=eid,
+                        site_id=site_id,
+                        session_id=f"s_wal_{i}",
+                        seq=i + 1,
+                    )
+                )
+            )
+    finally:
+        monkeypatch.undo()
+
+    # Worker 1 crashed before flushing: 0 rows in DB, 5 fsynced lines on disk
+    assert db_session.query(RealtimeEventRecord).filter_by(site_id=site_id).count() == 0
+    assert spool_file.is_file()
+    lines = spool_file.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 5
+
+    # Simulate partial pre-crash write of duplicate / corrupt tail line tolerance
+    with open(spool_file, "a", encoding="utf-8") as fh:
+        fh.write('{"partial_corrupt_tail": ')
+
+    # Discard mgr1 (simulate process crash) and boot restarted mgr2 on same disk spool
+    del mgr1
+    mgr2 = ConnectionManager(
+        worker_id="w_fixed_restart", spool_file_path=str(spool_file)
+    )
+    assert len(mgr2._pending_db_spool) == 5
+
+    # Simulate first 2 events having already committed before a mid-flush crash (idempotent check)
+    with db_module.SessionLocal() as s:
+        for i in range(2):
+            persist_realtime_event_in_session(
+                s,
+                _make_event_payload(
+                    event_id=eids[i],
+                    site_id=site_id,
+                    session_id=f"s_wal_{i}",
+                    seq=i + 1,
+                ),
+                worker_id="w_fixed_restart",
+            )
+        s.commit()
+
+    flushed = mgr2.flush_pending_db_events_sync()
+    assert flushed == 5
+    assert len(mgr2._pending_db_spool) == 0
+    assert not spool_file.exists()
+
+    db_session.expire_all()
+    persisted = (
+        db_session.query(RealtimeEventRecord)
+        .filter_by(site_id=site_id)
+        .order_by(RealtimeEventRecord.commit_seq.asc())
+        .all()
+    )
+    assert [r.event_id for r in persisted] == eids
+    assert all(r.commit_seq is not None for r in persisted)
+
+    # Part B: Orphaned dead-PID spool file adoption without touching live PID sibling files
+    orphan_file = spool_dir / "ws_spool_w_99999991_crashed.jsonl"
+    live_file = spool_dir / f"ws_spool_w_{os.getpid()}_sibling.jsonl"
+    orphan_eid = f"ev_orphan_{secrets.token_hex(4)}"
+    live_eid = f"ev_live_sib_{secrets.token_hex(4)}"
+
+    import json as _json
+
+    orphan_file.write_text(
+        _json.dumps(
+            ws_route.sanitize_ws_event(
+                _make_event_payload(
+                    event_id=orphan_eid, site_id=site_id, session_id="s_orphan"
+                ),
+                worker_id="w_99999991_crashed",
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    live_file.write_text(
+        _json.dumps(
+            ws_route.sanitize_ws_event(
+                _make_event_payload(
+                    event_id=live_eid, site_id=site_id, session_id="s_live_sib"
+                ),
+                worker_id=f"w_{os.getpid()}_sibling",
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    mgr3 = ConnectionManager(
+        worker_id=f"w_{os.getpid()}_adopter", spool_dir=str(spool_dir)
+    )
+    adopted = mgr3.recover_orphaned_spools_sync()
+    assert adopted == 1
+    assert not orphan_file.exists()
+    assert live_file.exists()  # Live sibling worker file untouched!
+    assert mgr3.flush_pending_db_events_sync() == 1
+    assert (
+        db_session.query(RealtimeEventRecord).filter_by(event_id=orphan_eid).count()
+        == 1
+    )
+    assert (
+        db_session.query(RealtimeEventRecord).filter_by(event_id=live_eid).count() == 0
+    )
+
+
+def test_retention_batched_drain_retry_exhaustion_reconnect_and_query_plans(
+    client, db_session
+):
+    """
+    Verifies:
+      1. Batched multi-round pruning drains >batch_size expired events, ACKs, deliveries, and stale cursors.
+      2. Retry exhaustion clears `_pending_acks` safely without memory leak while reconnect recovers the unacked event.
+      3. SQLite `EXPLAIN QUERY PLAN` uses indexes on all hot PR #5 queries (zero full table scans).
+    """
+    super_client = _login_super_admin_cookie()
+    site = _create_site(
+        super_client, name="PR5 Perf & Retry", origin="https://perf.example"
+    )
+    sid = site["site_id"]
+
+    # 1) Multi-round batched retention drain (7 expired items > batch_size=2 across ALL 4 tables)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    old_ts = now - timedelta(hours=12)
+    fresh_ts = now - timedelta(minutes=5)
+    exp_eids = [f"ev_drain_{i}_{secrets.token_hex(3)}" for i in range(7)]
+    fresh_eid = f"ev_drain_fresh_{secrets.token_hex(4)}"
+
+    with db_module.SessionLocal() as s:
+        for i, eid in enumerate(exp_eids):
+            s.add(
+                RealtimeEventRecord(
+                    event_id=eid,
+                    event_type="session.classified",
+                    site_id=sid,
+                    session_id=f"sd_{i}",
+                    sequence_key=f"sd_{i}:1",
+                    is_alert=False,
+                    origin_worker="w_old",
+                    payload={"event_id": eid, "type": "session_event"},
+                    created_at=old_ts,
+                    expires_at=now - timedelta(hours=1),
+                )
+            )
+            s.add(
+                RealtimeEventAck(
+                    consumer_key=f"u_drain_{i}:ALL:tab",
+                    event_id=eid,
+                    event_cursor=i + 1,
+                    acked_at=old_ts,
+                )
+            )
+            s.add(
+                RealtimeEventDelivery(
+                    consumer_key=f"u_drain_{i}:ALL:tab",
+                    event_id=eid,
+                    event_cursor=i + 1,
+                    site_id=sid,
+                    delivery_channel="ws",
+                    delivered_at=old_ts,
+                )
+            )
+            s.add(
+                RealtimeConsumerCursor(
+                    consumer_key=f"u_cur_stale_{i}:ALL:tab",
+                    client_id="tab_old",
+                    site_scope="ALL",
+                    last_acked_cursor=1,
+                    last_seen_at=now - timedelta(days=15),
+                    created_at=now - timedelta(days=15),
+                    updated_at=now - timedelta(days=15),
+                )
+            )
+        s.add(
+            RealtimeEventRecord(
+                event_id=fresh_eid,
+                event_type="session.classified",
+                site_id=sid,
+                session_id="sd_fresh",
+                sequence_key="sd_fresh:1",
+                is_alert=False,
+                origin_worker="w_fresh",
+                payload={"event_id": fresh_eid, "type": "session_event"},
+                created_at=fresh_ts,
+                expires_at=now + timedelta(hours=4),
+            )
+        )
+        s.add(
+            RealtimeEventDelivery(
+                consumer_key="u_drain_fresh:ALL:tab",
+                event_id=fresh_eid,
+                event_cursor=999,
+                site_id=sid,
+                delivery_channel="ws",
+                delivered_at=fresh_ts,
+            )
+        )
+        s.commit()
+
+    from apps.api.observability import prune_old_realtime_events as _prune
+
+    deleted = _prune(max_age_hours=2, batch_size=2)
+    assert deleted >= 7
+    db_session.expire_all()
+    assert (
+        db_session.query(RealtimeEventRecord)
+        .filter(RealtimeEventRecord.event_id.in_(exp_eids))
+        .count()
+        == 0
+    )
+    assert (
+        db_session.query(RealtimeEventAck)
+        .filter(RealtimeEventAck.event_id.in_(exp_eids))
+        .count()
+        == 0
+    )
+    assert (
+        db_session.query(RealtimeEventDelivery)
+        .filter(RealtimeEventDelivery.event_id.in_(exp_eids))
+        .count()
+        == 0
+    )
+    assert (
+        db_session.query(RealtimeConsumerCursor)
+        .filter(RealtimeConsumerCursor.consumer_key.like("u_cur_stale_%"))
+        .count()
+        == 0
+    )
+    assert (
+        db_session.query(RealtimeEventRecord).filter_by(event_id=fresh_eid).count() == 1
+    )
+    assert (
+        db_session.query(RealtimeEventDelivery).filter_by(event_id=fresh_eid).count()
+        == 1
+    )
+
+    # 2) Retry exhaustion clears `_pending_acks` safely without losing event on subsequent reconnect
+    site_retry = _create_site(
+        super_client, name="PR5 Retry Isolation", origin="https://retry.example"
+    )
+    sid_retry = site_retry["site_id"]
+    mgr = ConnectionManager(worker_id="w_exhaust_reconn")
+    ck = f"usr_ex:{sid_retry}:tab_ex"
+    ev_ex = f"ev_ex_{secrets.token_hex(4)}"
+
+    async def _exhaust_and_recover():
+        ws_stuck = _FakeWebSocket()
+        await mgr.connect(
+            ws_stuck,
+            site_id=sid_retry,
+            consumer_key=ck,
+            client_id="tab_ex",
+            user_id="usr_ex",
+        )
+        await mgr.broadcast(
+            _make_event_payload(
+                event_id=ev_ex, site_id=sid_retry, session_id="s_ex", seq=1
+            )
+        )
+        assert mgr.pending_ack_count() == 1
+
+        # Trigger 2 retries reaching max_attempts=3 then 1 final pass exhausting and freeing pending map
+        for _ in range(3):
+            entry = mgr._pending_acks.get(id(ws_stuck), {}).get(ev_ex)
+            if entry is not None:
+                entry.last_sent_mono = time.monotonic() - 20.0
+            await mgr.process_ack_retries_once(ack_timeout_sec=1.0, max_attempts=3)
+
+        assert mgr.pending_ack_count() == 0
+        assert mgr.get_status_snapshot()["pending_acks"] == 0
+        mgr.disconnect(ws_stuck, site_id=sid_retry)
+
+        # Returning consumer still recovers unacked `ev_ex` cleanly upon reconnect
+        ws_reconn = _FakeWebSocket()
+        await mgr.connect(
+            ws_reconn,
+            site_id=sid_retry,
+            consumer_key=ck,
+            client_id="tab_ex",
+            user_id="usr_ex",
+        )
+        assert [e["event_id"] for e in ws_reconn.session_events()] == [ev_ex]
+
+    asyncio.run(_exhaust_and_recover())
+
+    # 3) EXPLAIN QUERY PLAN check ensuring indexed hot paths (no unindexed table scans on SQLite)
+    if db_session.get_bind().dialect.name == "sqlite":
+        queries = [
+            "EXPLAIN QUERY PLAN SELECT id FROM realtime_events WHERE commit_seq IS NULL ORDER BY id ASC LIMIT 500",
+            "EXPLAIN QUERY PLAN SELECT * FROM realtime_events WHERE commit_seq IS NOT NULL AND site_id = 's1' AND commit_seq > 10 ORDER BY commit_seq ASC LIMIT 100",
+            "EXPLAIN QUERY PLAN SELECT * FROM realtime_events WHERE commit_seq IS NOT NULL AND commit_seq > 10 ORDER BY commit_seq ASC LIMIT 200",
+            "EXPLAIN QUERY PLAN SELECT event_id FROM realtime_event_deliveries WHERE consumer_key = 'ck' AND event_id IN ('e1')",
+            "EXPLAIN QUERY PLAN SELECT event_id FROM realtime_event_acks WHERE consumer_key = 'ck' AND event_id IN ('e1')",
+        ]
+        for sql in queries:
+            plan_rows = db_session.execute(text(sql)).fetchall()
+            plan_txt = " | ".join(str(r[-1]) for r in plan_rows)
+            assert (
+                "INDEX" in plan_txt.upper()
+            ), f"Expected index usage for '{sql}', got: {plan_txt}"
+
+
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
+    """
+    Executes the real `apps/web/public/dashboard.js` WebSocket client state machine in Node 22
+    against a live multi-threaded Uvicorn ASGI FastAPI backend with real cookie sessions:
+      1. Live connect + immediate ACK + `ack_ok` updates `lastWsCursor` & DOM KPI counters.
+      2. Dropped/delayed ACK before network disconnect: `lastWsCursor` refuses premature advance;
+         events ingested during disconnect are caught up automatically on backoff reconnect;
+         `seenWsEventIds` prevents duplicate DOM/KPI inflation on redelivery.
+      3. Duplicate frame injection does not double-count DOM/KPIs.
+      4. Site filter change (`reconnectWebSocketForSiteChange`) does not leak cursors or double-connect.
+      5. Page/tab reload (`sessionStorage` preserves `wsClientId`) resumes cleanly without replaying ACKed events.
+    """
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("Node.js >= 22 not installed in environment.")
+
+    ver_out = subprocess.check_output([node_bin, "-v"], text=True).strip()
+    major = int(ver_out.lstrip("v").split(".", 1)[0])
+    if major < 21:
+        pytest.skip(
+            f"Node.js >= 21 required for native WebSocket client, found {ver_out}"
+        )
+
+    repo_root = Path(__file__).resolve().parent.parent
+    dashboard_js_path = repo_root / "apps" / "web" / "public" / "dashboard.js"
+    assert dashboard_js_path.is_file()
+
+    db_file = tmp_path / "browser_e2e.db"
+    spool_dir = tmp_path / "browser_spool"
+    model_file = tmp_path / "browser_tmp_model.joblib"
+    port = _find_free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    admin_pwd = "BrowserE2E!Pass2026"
+
+    env = os.environ.copy()
+    env["DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
+    env["REDIS_URL"] = ""
+    env["WS_DB_SPOOL_DIR"] = str(spool_dir)
+    env["MODEL_PATH"] = str(model_file)
+    env["ENABLE_DEMO_SEED"] = "false"
+    env["DEMO_MODE"] = "false"
+    env["ADMIN_USERNAME"] = "dashadmin"
+    env["ADMIN_PASSWORD"] = admin_pwd
+    env["ADMIN_API_KEY"] = "browser_admin_key_2026"
+    env["ADMIN_SESSION_SECRET"] = "browser_cookie_secret_2026"
+    env["CORS_ORIGINS"] = base_url
+    env["PUBLIC_BASE_URL"] = base_url
+    env["DEFAULT_SITE_ALLOWED_ORIGINS"] = base_url
+    env["NO_PROXY"] = "127.0.0.1,localhost"
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "apps.api.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--log-level",
+        "warning",
+    ]
+    proc = subprocess.Popen(cmd, cwd=str(repo_root), env=env)
+    try:
+        with httpx.Client(timeout=5.0) as hc:
+            deadline = time.time() + 30.0
+            ready = False
+            while time.time() < deadline:
+                try:
+                    if hc.get(f"{base_url}/healthz").status_code == 200:
+                        ready = True
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.25)
+            assert ready, "Uvicorn test server failed readiness probe"
+
+            login_res = hc.post(
+                f"{base_url}/api/v1/auth/login",
+                json={"username": "dashadmin", "password": admin_pwd},
+            )
+            assert login_res.status_code == 200, login_res.text
+            cookie_val = hc.cookies.get("st_admin_session")
+            assert cookie_val
+
+            # Create second site for site-switch test + grab default site key via REST
+            site_b_res = hc.post(
+                f"{base_url}/api/v1/sites",
+                json={
+                    "name": "Browser Site B",
+                    "allowed_origins": base_url,
+                    "task_type": "shopping",
+                    "enforcement_mode": "monitor",
+                    "risk_threshold": 80,
+                },
+            )
+            assert site_b_res.status_code == 201, site_b_res.text
+            site_b_id = site_b_res.json()["site_id"]
+            site_b_key = site_b_res.json()["api_key"]
+
+            site_a_res = hc.post(
+                f"{base_url}/api/v1/sites",
+                json={
+                    "name": "Browser Site A",
+                    "allowed_origins": base_url,
+                    "task_type": "shopping",
+                    "enforcement_mode": "monitor",
+                    "risk_threshold": 80,
+                },
+            )
+            assert site_a_res.status_code == 201, site_a_res.text
+            site_a_id = site_a_res.json()["site_id"]
+            site_a_key = site_a_res.json()["api_key"]
+
+        payloads: Dict[str, Dict[str, Any]] = {}
+        for key, label, idx in [
+            ("s1", "HUMAN", 501),
+            ("s2", "AGENTIC_AI", 502),
+            ("s3", "HUMAN", 503),
+            ("s4", "HUMAN", 504),
+        ]:
+            payload = generate_synthetic_session(
+                label=label, task="shopping", index=idx
+            )
+            payload["site_id"] = site_a_id
+            payload["is_synthetic"] = False
+            payload["data_source"] = "realtime_sdk"
+            payloads[key] = payload
+
+        payloads_file = tmp_path / "browser_ingest_payloads.json"
+        payloads_file.write_text(json.dumps(payloads), encoding="utf-8")
+
+        # Node 22 script that loads exact `dashboard.js` inside a `vm` browser DOM sandbox
+        node_driver = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+const baseUrl = process.env.E2E_BASE_URL;
+const wsHost = baseUrl.replace(/^http:\/\//, "");
+const cookieHeader = process.env.E2E_COOKIE;
+const siteA = process.env.E2E_SITE_A;
+const keyA = process.env.E2E_KEY_A;
+const siteB = process.env.E2E_SITE_B;
+const keyB = process.env.E2E_KEY_B;
+const payloads = JSON.parse(fs.readFileSync(process.env.E2E_PAYLOADS_FILE, "utf8"));
+const jsSource = fs.readFileSync(process.env.E2E_DASHBOARD_JS, "utf8");
+
+function makeSessionStorage(store = {}) {
+  return {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+  };
+}
+
+function makeSandbox(storageObj) {
+  const domNodes = {};
+  const getEl = (id) => {
+    if (!domNodes[id]) {
+      domNodes[id] = {
+        id,
+        textContent: id.startsWith("kpi-") ? "0" : "",
+        innerHTML: "",
+        className: "",
+        classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+        addEventListener() {},
+      };
+    }
+    return domNodes[id];
+  };
+
+  let dropOutboundAcks = false;
+  let openedSocketCount = 0;
+  let currentWrappedWs = null;
+  const BaseWebSocket = globalThis.WebSocket;
+
+  class BrowserCookieWebSocket {
+    constructor(url) {
+      openedSocketCount += 1;
+      const inner = new BaseWebSocket(url, { headers: { Cookie: cookieHeader } });
+      this._inner = inner;
+      currentWrappedWs = this;
+      this.onopen = null;
+      this.onmessage = null;
+      this.onclose = null;
+      this.onerror = null;
+      inner.addEventListener("open", () => { if (this.onopen) this.onopen(); });
+      inner.addEventListener("message", (ev) => { if (this.onmessage) this.onmessage({ data: ev.data }); });
+      inner.addEventListener("close", (ev) => { if (this.onclose) this.onclose(ev); });
+      inner.addEventListener("error", (ev) => { if (this.onerror) this.onerror(ev); });
+    }
+    get readyState() { return this._inner.readyState; }
+    static get OPEN() { return BaseWebSocket.OPEN; }
+    send(data) {
+      if (dropOutboundAcks) {
+        try {
+          const parsed = JSON.parse(data);
+          if (parsed && parsed.type === "ack") return; // Simulate dropped/delayed ACK before disconnect!
+        } catch (_) {}
+      }
+      return this._inner.send(data);
+    }
+    close() { return this._inner.close(); }
+  }
+
+  const storage = makeSessionStorage(storageObj);
+  const ctx = {
+    window: { sessionStorage: storage, addEventListener() {} },
+    document: { addEventListener() {}, getElementById: getEl, querySelectorAll: () => [], documentElement: { classList: { contains: () => false } } },
+    location: { protocol: "http:", host: wsHost },
+    WebSocket: BrowserCookieWebSocket,
+    Set, Math, JSON, Number, String, Boolean, Array, Object, encodeURIComponent,
+    parseInt, parseFloat, setTimeout, clearTimeout,
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    console,
+    fetch: globalThis.fetch,
+    applySessionFilters: () => {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(jsSource, ctx, { filename: "dashboard.js" });
+
+  return {
+    ctx,
+    getEl,
+    setDropAcks: (v) => { dropOutboundAcks = v; },
+    getSocketOpens: () => openedSocketCount,
+    getCurrentWs: () => currentWrappedWs,
+  };
+}
+
+async function waitFor(pred, label, timeoutMs = 8000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (pred()) return;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  throw new Error("Timed out waiting for: " + label);
+}
+
+async function ingestSession(siteId, apiKey, payloadKey) {
+  const res = await fetch(`${baseUrl}/api/v1/sessions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Origin": baseUrl, "Authorization": `Bearer ${apiKey}` },
+    body: JSON.stringify(payloads[payloadKey]),
+  });
+  const bodyText = await res.text();
+  assert.strictEqual(res.status, 200, `Ingest ${payloadKey} failed (${res.status}): ${bodyText}`);
+  return JSON.parse(bodyText);
+}
+
+(async () => {
+  const tabStorage = {};
+  const sb = makeSandbox(tabStorage);
+  const { ctx, getEl, setDropAcks, getSocketOpens, getCurrentWs } = sb;
+
+  // Bind to siteA cleanly and open WebSocket via real dashboard.js `initWebSocket()`
+  vm.runInContext(`selectedSite = ${JSON.stringify(siteA)}; initWebSocket();`, ctx);
+  await waitFor(() => getCurrentWs() && getCurrentWs().readyState === WebSocket.OPEN && getEl("sidebar-ws-status").textContent.startsWith("Live ("), "initial ws open & status");
+  assert.strictEqual(getEl("sidebar-engine-label").textContent, "Engine Active");
+  const initialClientId = vm.runInContext("wsClientId", ctx);
+  assert(initialClientId.startsWith("dash_"));
+  assert.strictEqual(tabStorage.st_ws_client_id, initialClientId);
+
+  // 1) Ingest session #1 -> live WS frame -> auto ACK -> ack_ok advances lastWsCursor
+  const s1 = await ingestSession(siteA, keyA, "s1");
+  await waitFor(() => getEl("kpi-total").textContent === "1" && vm.runInContext("lastWsCursor", ctx) > 0, "live event #1 acked & cursor advanced");
+  const cAfter1 = vm.runInContext("lastWsCursor", ctx);
+
+  // 2) Dropped ACK before network interruption: event #2 renders, ACK dropped -> cursor MUST NOT advance!
+  setDropAcks(true);
+  const s2 = await ingestSession(siteA, keyA, "s2");
+  await waitFor(() => vm.runInContext("allSessions.length", ctx) === 2, "event #2 rendered while ACK dropped");
+  await new Promise((r) => setTimeout(r, 150));
+  assert.strictEqual(vm.runInContext("lastWsCursor", ctx), cAfter1, "lastWsCursor must not advance without ack_ok");
+
+  // Force WS disconnect & verify Stream Offline / Reconnecting state, then ingest #3 while offline
+  setDropAcks(false);
+  getCurrentWs().close();
+  await waitFor(() => getEl("sidebar-engine-label").textContent === "Stream Offline" && getEl("sidebar-ws-status").textContent.startsWith("Reconnecting"), "reconnecting UI");
+  const s3 = await ingestSession(siteA, keyA, "s3");
+
+  // Wait for automatic exponential backoff reconnect (~1s) to catch up #2 AND #3
+  await waitFor(() => vm.runInContext("lastWsCursor", ctx) > cAfter1 && vm.runInContext("allSessions.length", ctx) === 3, "reconnect catchup #2 and #3");
+  const cAfter3 = vm.runInContext("lastWsCursor", ctx);
+  assert.strictEqual(getEl("kpi-total").textContent, "3", "kpi-total must deduplicate replayed event #2");
+
+  // 3) Inject duplicate delivery frame into live onmessage handler -> UI & KPI must not duplicate!
+  const dupSid = s2.session_id;
+  const dupEvRes = await fetch(`${baseUrl}/api/v1/realtime/events?site_id=${encodeURIComponent(siteA)}&limit=10`, { headers: { Cookie: cookieHeader } });
+  const dupEvList = (await dupEvRes.json()).items;
+  const ev2Obj = dupEvList.find((x) => x.session_id === dupSid);
+  assert(ev2Obj && ev2Obj.event_id);
+  getCurrentWs().onmessage({ data: JSON.stringify(ev2Obj) });
+  assert.strictEqual(vm.runInContext("allSessions.length", ctx), 3);
+  assert.strictEqual(getEl("kpi-total").textContent, "3");
+
+  // 4) Site switch (`reconnectWebSocketForSiteChange`) resets cursor cleanly & opens exactly 1 socket (no stale onclose timer!)
+  const opensBeforeSwitch = getSocketOpens();
+  vm.runInContext(`selectedSite = ${JSON.stringify(siteB)}; reconnectWebSocketForSiteChange();`, ctx);
+  await waitFor(() => getCurrentWs() && getCurrentWs().readyState === WebSocket.OPEN && getSocketOpens() === opensBeforeSwitch + 1, "site switch ws open");
+  assert.strictEqual(vm.runInContext("lastWsCursor", ctx), 0, "site switch resets lastWsCursor");
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.strictEqual(getSocketOpens(), opensBeforeSwitch + 1, "stale onclose must not spawn duplicate socket");
+
+  // Ingest onto siteA cleanly, then simulate tab reload sharing `tabStorage` (`st_ws_client_id`) back on siteA
+  await ingestSession(siteA, keyA, "s4");
+  vm.runInContext("isLoggingOut = true; if (liveWebSocket) liveWebSocket.close();", ctx);
+
+  // Switch back / reload tab with preserved sessionStorage client_id
+  const tabReload = makeSandbox(tabStorage);
+  vm.runInContext(`selectedSite = ${JSON.stringify(siteA)}; wsReconnectAttempt = 0; initWebSocket();`, tabReload.ctx);
+  // Server persisted last_acked_cursor = cAfter3 for (dashadmin, siteA, initialClientId), so returning tab MUST resume cleanly & receive ONLY s4!
+  await waitFor(() => vm.runInContext("allSessions.length", tabReload.ctx) === 1 && vm.runInContext("lastWsCursor", tabReload.ctx) > cAfter3, "tab reload resumes from server ACK checkpoint and delivers only s4");
+  const reloadSessionIds = vm.runInContext("allSessions.map(s => s.session_id)", tabReload.ctx);
+  assert.strictEqual(reloadSessionIds.length, 1);
+  assert.notStrictEqual(reloadSessionIds[0], s1.session_id);
+  assert.notStrictEqual(reloadSessionIds[0], s2.session_id);
+  assert.notStrictEqual(reloadSessionIds[0], s3.session_id);
+  vm.runInContext("isLoggingOut = true; if (liveWebSocket) liveWebSocket.close();", tabReload.ctx);
+
+  console.log("BROWSER_JS_E2E_OK");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        node_script = tmp_path / "browser_ws_e2e.js"
+        node_script.write_text(node_driver, encoding="utf-8")
+
+        node_env = os.environ.copy()
+        node_env["NO_PROXY"] = "127.0.0.1,localhost"
+        node_env["E2E_BASE_URL"] = base_url
+        node_env["E2E_COOKIE"] = f"st_admin_session={cookie_val}"
+        node_env["E2E_SITE_A"] = site_a_id
+        node_env["E2E_KEY_A"] = site_a_key
+        node_env["E2E_SITE_B"] = site_b_id
+        node_env["E2E_KEY_B"] = site_b_key
+        node_env["E2E_PAYLOADS_FILE"] = str(payloads_file)
+        node_env["E2E_DASHBOARD_JS"] = str(dashboard_js_path)
+
+        res = subprocess.run(
+            [node_bin, str(node_script)],
+            env=node_env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        assert (
+            res.returncode == 0
+        ), f"Node browser E2E failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+        assert "BROWSER_JS_E2E_OK" in res.stdout
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()

@@ -5,8 +5,9 @@ PR #5 Architecture (Durable DB Event Log + Low-Latency Redis Pub/Sub Hinting):
   - Persists EVERY guaranteed real-time event (both high-risk alerts and ordinary
     classifications) to ``realtime_events`` with a monotonic ``cursor`` (DB ``id``)
     and deterministic ``event_id``.
-  - Buffers sanitized events in a bounded in-memory spool if the DB is transiently
-    unavailable and replays them idempotently once DB connectivity recovers.
+  - Buffers sanitized events in a bounded, fsynced durable disk WAL spool (``WS_DB_SPOOL_DIR``)
+    if the DB is transiently unavailable and replays them idempotently across worker restarts
+    once DB connectivity recovers.
   - Uses Redis Pub/Sub (``st:ws:events``) when healthy for sub-millisecond cross-worker
     delivery AND runs a periodic indexed DB cursor sweep even while Redis is healthy so
     subscriber disconnects or worker crashes after persistence recover automatically.
@@ -26,6 +27,7 @@ import logging
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 from collections import OrderedDict, deque
@@ -175,6 +177,60 @@ def _resolve_db_poll_interval() -> float:
     except ValueError:
         val = settings.WS_DB_POLL_INTERVAL_SECONDS
     return max(0.05, min(10.0, val))
+
+
+def _resolve_max_db_spool_size(override: Optional[int] = None) -> int:
+    if override is not None:
+        return max(1, int(override))
+    try:
+        val = int(os.getenv("WS_DB_SPOOL_MAX_SIZE", str(settings.WS_DB_SPOOL_MAX_SIZE)))
+    except ValueError:
+        val = settings.WS_DB_SPOOL_MAX_SIZE
+    return max(1, val)
+
+
+def _resolve_spool_dir(override: Optional[str] = None) -> str:
+    raw = (
+        override
+        if override is not None
+        else (os.getenv("WS_DB_SPOOL_DIR", "").strip() or settings.WS_DB_SPOOL_DIR)
+    )
+    if raw:
+        return os.path.abspath(raw)
+    return os.path.join(tempfile.gettempdir(), "sentineltrace_ws_spool")
+
+
+def _is_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            process_query_limited = 0x1000
+            still_active = 259
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            handle = kernel32.OpenProcess(process_query_limited, False, int(pid))
+            if not handle:
+                return ctypes.get_last_error() == 5
+            try:
+                exit_code = ctypes.c_ulong()
+                if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return int(exit_code.value) == still_active
+                return False
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except Exception:
+        return False
 
 
 def _normalize_client_id(raw_client_id: Optional[str]) -> Optional[str]:
@@ -528,16 +584,21 @@ class ConnectionManager:
         worker_id: Optional[str] = None,
         *,
         max_db_spool_size: Optional[int] = None,
+        spool_dir: Optional[str] = None,
+        spool_file_path: Optional[str] = None,
     ) -> None:
         self.worker_id: str = worker_id or WORKER_ID
-        self._max_db_spool_size: int = max(
-            1,
-            int(
-                max_db_spool_size
-                if max_db_spool_size is not None
-                else _MAX_DB_SPOOL_SIZE
-            ),
-        )
+        self._max_db_spool_size: int = _resolve_max_db_spool_size(max_db_spool_size)
+        self._explicit_spool_path: bool = bool(spool_file_path)
+        if spool_file_path:
+            self._spool_path: str = os.path.abspath(spool_file_path)
+            self._spool_dir: str = os.path.dirname(self._spool_path)
+        else:
+            self._spool_dir = _resolve_spool_dir(spool_dir)
+            safe_wid = re.sub(r"[^a-zA-Z0-9_.\-]", "_", self.worker_id)[:64] or "worker"
+            self._spool_path = os.path.join(
+                self._spool_dir, f"ws_spool_{safe_wid}.jsonl"
+            )
         self.active_connections: Dict[str, List[WebSocket]] = {}
         self._ws_refs: Dict[int, WebSocket] = {}
         self._ws_scopes: Dict[int, Optional[FrozenSet[str]]] = {}
@@ -560,6 +621,8 @@ class ConnectionManager:
         self._bus_task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
         self._last_reported_condition: Optional[str] = None
+        with self._spool_lock:
+            self._load_disk_spool_locked(self._spool_path)
 
     def connection_count(self) -> int:
         with self._delivery_state_lock:
@@ -715,6 +778,152 @@ class ConnectionManager:
             if owns and session is not None:
                 session.close()
 
+    def _load_disk_spool_locked(self, path: str) -> int:
+        if not path or not os.path.isfile(path):
+            return 0
+        loaded = 0
+        corrupt_lines = 0
+        existing_ids = {
+            str(x.get("event_id")) for x in self._pending_db_spool if x.get("event_id")
+        }
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                for raw_line in fh:
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    try:
+                        item = json.loads(line)
+                    except Exception:
+                        corrupt_lines += 1
+                        continue
+                    if not isinstance(item, dict) or not item.get("event_id"):
+                        corrupt_lines += 1
+                        continue
+                    eid = str(item["event_id"])
+                    if eid in existing_ids:
+                        continue
+                    if len(self._pending_db_spool) >= self._max_db_spool_size:
+                        dropped = self._pending_db_spool.popleft()
+                        existing_ids.discard(str(dropped.get("event_id")))
+                        metrics_registry.record_ws_event(spool_dropped=1)
+                    self._pending_db_spool.append(item)
+                    existing_ids.add(eid)
+                    loaded += 1
+            if corrupt_lines > 0:
+                logger.warning(
+                    "ws_disk_spool_corrupt_lines_skipped count=%d path=%s",
+                    corrupt_lines,
+                    os.path.basename(path),
+                )
+        except Exception as exc:
+            logger.warning("ws_disk_spool_load_failed err=%s", type(exc).__name__)
+        return loaded
+
+    def _append_spool_disk_locked(self, item: Dict[str, Any]) -> None:
+        try:
+            if self._spool_dir:
+                os.makedirs(self._spool_dir, exist_ok=True)
+            line = json.dumps(item, separators=(",", ":")) + "\n"
+            with open(self._spool_path, "a", encoding="utf-8") as fh:
+                fh.write(line)
+                fh.flush()
+                os.fsync(fh.fileno())
+        except Exception as exc:
+            logger.warning("ws_disk_spool_append_failed err=%s", type(exc).__name__)
+
+    def _rewrite_spool_disk_locked(self) -> None:
+        try:
+            if not self._pending_db_spool:
+                if os.path.exists(self._spool_path):
+                    os.unlink(self._spool_path)
+                return
+            if self._spool_dir:
+                os.makedirs(self._spool_dir, exist_ok=True)
+            tmp_path = f"{self._spool_path}.tmp_{os.getpid()}"
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                for entry in self._pending_db_spool:
+                    fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, self._spool_path)
+        except Exception as exc:
+            logger.warning("ws_disk_spool_rewrite_failed err=%s", type(exc).__name__)
+
+    def recover_orphaned_spools_sync(self) -> int:
+        """
+        Adopts leftover disk spool WAL files from dead worker PIDs in ``self._spool_dir``
+        without touching spools owned by live worker PIDs.
+        """
+        if (
+            self._explicit_spool_path
+            or not self._spool_dir
+            or not os.path.isdir(self._spool_dir)
+        ):
+            return 0
+        adopted = 0
+        my_pid = os.getpid()
+        pid_pat = re.compile(r"^ws_spool_w_(\d+)_.*\.jsonl$")
+        try:
+            names = os.listdir(self._spool_dir)
+        except Exception:
+            return 0
+        for name in names:
+            m = pid_pat.match(name)
+            if not m:
+                continue
+            cand_path = os.path.join(self._spool_dir, name)
+            if os.path.abspath(cand_path) == os.path.abspath(self._spool_path):
+                continue
+            owner_pid = int(m.group(1))
+            if owner_pid == my_pid or _is_pid_alive(owner_pid):
+                continue
+            claim_path = f"{cand_path}.claiming_{my_pid}"
+            try:
+                os.replace(cand_path, claim_path)
+            except (FileNotFoundError, PermissionError, OSError):
+                continue
+            try:
+                with self._spool_lock:
+                    count = self._load_disk_spool_locked(claim_path)
+                    if count > 0:
+                        self._rewrite_spool_disk_locked()
+                        adopted += count
+                if os.path.exists(claim_path):
+                    os.unlink(claim_path)
+            except Exception as exc:
+                logger.warning(
+                    "ws_orphan_spool_adopt_failed err=%s", type(exc).__name__
+                )
+        if adopted > 0:
+            logger.info("ws_orphan_spool_adopted count=%d", adopted)
+        return adopted
+
+    def _enqueue_db_spool(self, volatile_copy: Dict[str, Any]) -> None:
+        eid = str(volatile_copy.get("event_id") or "")
+        with self._spool_lock:
+            if eid and any(
+                str(x.get("event_id")) == eid for x in self._pending_db_spool
+            ):
+                return
+            overflowed = False
+            if len(self._pending_db_spool) >= self._max_db_spool_size:
+                dropped = self._pending_db_spool.popleft()
+                overflowed = True
+                metrics_registry.record_ws_event(spool_dropped=1)
+                logger.error(
+                    "ws_db_spool_overflow dropped_event_id=%s site_id=%s capacity=%d",
+                    dropped.get("event_id"),
+                    dropped.get("site_id"),
+                    self._max_db_spool_size,
+                )
+            metrics_registry.record_ws_event(spooled=1)
+            self._pending_db_spool.append(dict(volatile_copy))
+            if overflowed:
+                self._rewrite_spool_disk_locked()
+            else:
+                self._append_spool_disk_locked(volatile_copy)
+
     def get_status_snapshot(self) -> Dict[str, Any]:
         redis_health = probe_redis_health()
         redis_configured = bool(redis_health["configured"])
@@ -742,6 +951,8 @@ class ConnectionManager:
             "pending_acks": self.pending_ack_count(),
             "spooled_events": spooled_len,
             "spool_capacity": self._max_db_spool_size,
+            "spool_durable": True,
+            "spool_backend": "disk_wal",
             "db_cursor": self._db_cursor,
             "worker_id": self.worker_id,
             "timestamp": time.time(),
@@ -765,6 +976,7 @@ class ConnectionManager:
         """Starts the cross-worker Redis Pub/Sub subscriber + durable DB cursor sweep."""
         if self._bus_task is not None and not self._bus_task.done():
             return
+        await asyncio.to_thread(self.flush_pending_db_events_sync)
         self._db_cursor = await asyncio.to_thread(self._init_db_cursor_sync)
         self._stop_event = asyncio.Event()
         self._bus_task = asyncio.create_task(self._run_bus_loop())
@@ -1320,18 +1532,7 @@ class ConnectionManager:
                     volatile_copy.pop("cursor", None)
                     volatile_copy["durable"] = False
                     if spool_on_error:
-                        with self._spool_lock:
-                            if len(self._pending_db_spool) >= self._max_db_spool_size:
-                                dropped = self._pending_db_spool.popleft()
-                                metrics_registry.record_ws_event(spool_dropped=1)
-                                logger.error(
-                                    "ws_db_spool_overflow dropped_event_id=%s site_id=%s capacity=%d",
-                                    dropped.get("event_id"),
-                                    dropped.get("site_id"),
-                                    self._max_db_spool_size,
-                                )
-                            metrics_registry.record_ws_event(spooled=1)
-                            self._pending_db_spool.append(dict(volatile_copy))
+                        self._enqueue_db_spool(volatile_copy)
                     return volatile_copy, False
 
                 if persisted_ok and db is not None:
@@ -1356,8 +1557,10 @@ class ConnectionManager:
                 if db is not None:
                     db.close()
 
-    def flush_pending_db_events_sync(self) -> int:
-        """Replays spooled volatile events into ``realtime_events`` once DB connectivity recovers."""
+    def flush_pending_db_events_sync(self, *, adopt_orphans: bool = True) -> int:
+        """Replays spooled durable disk-WAL events into ``realtime_events`` once DB recovers."""
+        if adopt_orphans:
+            self.recover_orphaned_spools_sync()
         with self._spool_lock:
             pending_count = len(self._pending_db_spool)
         if pending_count == 0:
@@ -1384,9 +1587,11 @@ class ConnectionManager:
                         )
                     self._pending_db_spool.appendleft(item)
                 break
+        with self._spool_lock:
+            if flushed > 0:
+                self._rewrite_spool_disk_locked()
+            rem = len(self._pending_db_spool)
         if flushed > 0:
-            with self._spool_lock:
-                rem = len(self._pending_db_spool)
             logger.info("ws_db_spool_flushed count=%d remaining=%d", flushed, rem)
         return flushed
 

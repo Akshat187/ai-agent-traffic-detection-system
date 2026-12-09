@@ -2299,11 +2299,16 @@ function reconnectWebSocketForSiteChange() {
     try {
       const prev = liveWebSocket;
       liveWebSocket = null;
+      prev.onopen = null;
+      prev.onmessage = null;
+      prev.onclose = null;
+      prev.onerror = null;
       prev.close();
     } catch (_) {}
   }
   wsReconnectAttempt = 0;
   lastWsCursor = 0;
+  lastWsEventTs = 0;
   initWebSocket();
 }
 
@@ -2431,7 +2436,8 @@ function initWebSocket() {
       if (lastWsCursor > 0) {
         sinceParam = `&since_id=${encodeURIComponent(String(lastWsCursor))}`;
       } else if (lastWsEventTs > 0) {
-        sinceParam = `&since_ts=${encodeURIComponent(String(lastWsEventTs))}`;
+        const safeSinceTs = Math.max(0, lastWsEventTs - 1.0);
+        sinceParam = `&since_ts=${encodeURIComponent(String(safeSinceTs))}`;
       }
     }
     const ws = new WebSocket(`${proto}${location.host}/ws/sessions?site_id=${siteParam}${clientParam}${sinceParam}`);
@@ -2520,7 +2526,8 @@ function initWebSocket() {
     };
 
     ws.onclose = function () {
-      if (liveWebSocket === ws) liveWebSocket = null;
+      if (liveWebSocket !== ws) return;
+      liveWebSocket = null;
       if (!isLoggingOut) {
         updateWsStatusUI({ status: "unavailable", realtime_backend: "reconnecting" });
         const delay = Math.min(15000, 1000 * Math.pow(2, wsReconnectAttempt));
