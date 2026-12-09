@@ -872,10 +872,26 @@ class ConnectionManager:
         since_ts: float,
         since_id: int,
     ) -> Tuple[int, float, bool]:
-        """Returns ``(start_after_id, effective_since_ts, should_catchup)``."""
+        """
+        Resolves catch-up start state ``(start_after_id, effective_since_ts, should_catchup)``.
+
+        For durable consumers (``consumer_key`` set), ``RealtimeConsumerCursor.last_acked_cursor``
+        is the authoritative server-side ACK checkpoint:
+          - New consumers are initialized strictly at ``last_acked_cursor = 0`` (never ``since_id``).
+          - Client-supplied ``since_id`` values above ``stored_cursor`` are never trusted and
+            cannot skip historical or unacknowledged events.
+          - Returning consumers resume from their persisted server ACK checkpoint.
+        """
+        safe_since_id = max(0, int(since_id or 0))
+        now_ts = time.time()
+        safe_since_ts = (
+            min(max(0.0, float(since_ts or 0.0)), now_ts)
+            if since_ts and float(since_ts) > 0.0
+            else 0.0
+        )
         if not consumer_key:
-            should = bool(since_id > 0 or since_ts > 0.0)
-            return max(0, int(since_id)), max(0.0, float(since_ts)), should
+            should = bool(safe_since_id > 0 or safe_since_ts > 0.0)
+            return safe_since_id, safe_since_ts, should
 
         db = None
         try:
@@ -886,36 +902,67 @@ class ConnectionManager:
                 .first()
             )
             now = _utcnow()
+            was_new = False
             if row is None:
-                db.add(
-                    RealtimeConsumerCursor(
-                        consumer_key=consumer_key,
-                        user_id=user_id,
-                        client_id=client_id or consumer_key[-40:],
-                        site_scope=site_scope,
-                        last_acked_cursor=max(0, int(since_id)),
-                        last_seen_at=now,
-                        created_at=now,
-                        updated_at=now,
+                was_new = True
+                row = RealtimeConsumerCursor(
+                    consumer_key=consumer_key,
+                    user_id=user_id,
+                    client_id=client_id or consumer_key[-40:],
+                    site_scope=site_scope,
+                    last_acked_cursor=0,
+                    last_acked_event_id=None,
+                    last_seen_at=now,
+                    created_at=now,
+                    updated_at=now,
+                )
+                try:
+                    db.add(row)
+                    db.commit()
+                    stored_cursor = 0
+                except IntegrityError:
+                    db.rollback()
+                    was_new = False
+                    row = (
+                        db.query(RealtimeConsumerCursor)
+                        .filter(RealtimeConsumerCursor.consumer_key == consumer_key)
+                        .first()
                     )
-                )
+                    stored_cursor = (
+                        int(row.last_acked_cursor or 0) if row is not None else 0
+                    )
+                    if row is not None:
+                        row.last_seen_at = now
+                        row.site_scope = site_scope
+                        row.updated_at = now
+                        db.commit()
+            else:
+                stored_cursor = int(row.last_acked_cursor or 0)
+                row.last_seen_at = now
+                row.site_scope = site_scope
+                row.updated_at = now
                 db.commit()
-                return (
-                    max(0, int(since_id)),
-                    max(0.0, float(since_ts)),
-                    bool(since_id > 0 or since_ts > 0.0),
-                )
 
-            stored_cursor = int(row.last_acked_cursor or 0)
-            row.last_seen_at = now
-            row.site_scope = site_scope
-            row.updated_at = now
-            db.commit()
-            if since_id > 0:
-                return int(since_id), 0.0, True
+            if safe_since_id > stored_cursor:
+                logger.warning(
+                    "ws_untrusted_client_cursor_ignored consumer=%s since_id=%d authoritative_cursor=%d",
+                    consumer_key,
+                    safe_since_id,
+                    stored_cursor,
+                )
+                return stored_cursor, 0.0, True
+
             if stored_cursor > 0:
                 return stored_cursor, 0.0, True
-            return 0, max(0.0, float(since_ts)), bool(since_ts > 0.0)
+
+            if safe_since_ts > 0.0:
+                return 0, safe_since_ts, True
+
+            # Returning consumer with 0 persisted ACKs catches up from 0 rather than skipping missed events;
+            # first-time connections without catch-up parameters join at the live tail cleanly.
+            if not was_new:
+                return 0, 0.0, True
+            return 0, 0.0, False
         except Exception as exc:
             if db is not None:
                 db.rollback()
@@ -924,11 +971,8 @@ class ConnectionManager:
                 consumer_key,
                 type(exc).__name__,
             )
-            return (
-                max(0, int(since_id)),
-                max(0.0, float(since_ts)),
-                bool(since_id > 0 or since_ts > 0.0),
-            )
+            # Fail closed: never advance past 0 from untrusted client hints on DB errors
+            return 0, 0.0, bool(safe_since_id > 0 or safe_since_ts > 0.0)
         finally:
             if db is not None:
                 db.close()
@@ -1176,12 +1220,12 @@ class ConnectionManager:
         metrics_registry.set_ws_connections(self.connection_count())
 
         # Delta sweep after live enrollment catches any event committed during catch-up
-        if should_catchup and cur > 0:
+        if should_catchup:
             items, _, _ = await asyncio.to_thread(
                 self._load_catchup_page_sync,
                 site_scope=clean_site,
                 after_id=cur,
-                since_ts=0.0,
+                since_ts=eff_ts if cur == 0 else 0.0,
                 allowed_site_ids=allowed_site_ids,
                 consumer_key=consumer_key,
                 page_size=limit_n,
@@ -1456,7 +1500,8 @@ class ConnectionManager:
             return
         self._last_reported_condition = cond_key
 
-        candidates = list(self._ws_refs.values())
+        with self._delivery_state_lock:
+            candidates = list(self._ws_refs.values())
         stale: List[WebSocket] = []
         for ws in candidates:
             try:
@@ -1713,19 +1758,26 @@ class ConnectionManager:
                 .first()
             )
             if cur_row is None:
-                cur_row = RealtimeConsumerCursor(
-                    consumer_key=consumer_key,
-                    user_id=user_id,
-                    client_id=client_id or consumer_key[-40:],
-                    site_scope=clean_scope,
-                    last_acked_cursor=0,
-                    last_acked_event_id=None,
-                    last_seen_at=now,
-                    created_at=now,
-                    updated_at=now,
-                )
-                db.add(cur_row)
-                db.flush()
+                try:
+                    with db.begin_nested():
+                        cur_row = RealtimeConsumerCursor(
+                            consumer_key=consumer_key,
+                            user_id=user_id,
+                            client_id=client_id or consumer_key[-40:],
+                            site_scope=clean_scope,
+                            last_acked_cursor=0,
+                            last_acked_event_id=None,
+                            last_seen_at=now,
+                            created_at=now,
+                            updated_at=now,
+                        )
+                        db.add(cur_row)
+                except IntegrityError:
+                    cur_row = (
+                        db.query(RealtimeConsumerCursor)
+                        .filter(RealtimeConsumerCursor.consumer_key == consumer_key)
+                        .first()
+                    )
 
             old_cur = int(cur_row.last_acked_cursor or 0)
             max_verified = max(
@@ -1971,15 +2023,17 @@ class ConnectionManager:
 
     async def revalidate_connections(self) -> int:
         """Re-validates active WS connections against live session/user/RBAC/site grants."""
-        items = list(self._ws_revalidators.items())
+        with self._delivery_state_lock:
+            items = list(self._ws_revalidators.items())
         if not items:
             return 0
         revoked_count = 0
         for ws_id, check_fn in items:
-            ws = self._ws_refs.get(ws_id)
-            if ws is None:
-                self._ws_revalidators.pop(ws_id, None)
-                continue
+            with self._delivery_state_lock:
+                ws = self._ws_refs.get(ws_id)
+                if ws is None:
+                    self._ws_revalidators.pop(ws_id, None)
+                    continue
             try:
                 ok, code, reason, updated_scope = await asyncio.to_thread(check_fn)
             except Exception as exc:
@@ -1994,7 +2048,8 @@ class ConnectionManager:
                     pass
                 self.disconnect(ws)
             else:
-                self._ws_scopes[ws_id] = updated_scope
+                with self._delivery_state_lock:
+                    self._ws_scopes[ws_id] = updated_scope
         return revoked_count
 
     async def process_ack_retries_once(
@@ -2420,7 +2475,8 @@ async def websocket_sessions_endpoint(
                     await websocket.close(code=code, reason=reason)
                     ws_manager.disconnect(websocket, site_id=clean_site)
                     return
-                ws_manager._ws_scopes[id(websocket)] = new_scope
+                with ws_manager._delivery_state_lock:
+                    ws_manager._ws_scopes[id(websocket)] = new_scope
                 continue
             if not raw:
                 continue

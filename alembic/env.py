@@ -15,7 +15,7 @@ import packages.database.models  # noqa: F401 - register all SQLAlchemy models
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Wire Alembic to explicit programmatic URL first, then env DATABASE_URL / default
 configured_url = (config.get_main_option("sqlalchemy.url") or "").strip()
