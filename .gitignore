@@ -23,6 +23,7 @@ htmlcov/
 *.init.lock
 *.pre_restore.bak
 backups/
+.sentineltrace_spool/
 sentineltrace.db
 WebSense.db
 

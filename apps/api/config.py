@@ -14,7 +14,9 @@ def _default_cors_origins() -> list[str]:
     """Builds allowed CORS origins without defaulting to wildcard '*'."""
     raw = os.getenv("CORS_ORIGINS", "").strip()
     if raw:
-        return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+        return [
+            origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()
+        ]
     pub = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
     if pub:
         return [pub]
@@ -35,16 +37,22 @@ class Settings(BaseModel):
     ADMIN_PASSWORD_HASH: str = os.getenv("ADMIN_PASSWORD_HASH", "")
     ADMIN_API_KEY: str = os.getenv("ADMIN_API_KEY", "")
     ADMIN_SESSION_SECRET: str = os.getenv("ADMIN_SESSION_SECRET", "")
-    ADMIN_SESSION_TTL_SECONDS: int = int(os.getenv("ADMIN_SESSION_TTL_SECONDS", "43200"))  # 12h
+    ADMIN_SESSION_TTL_SECONDS: int = int(
+        os.getenv("ADMIN_SESSION_TTL_SECONDS", "43200")
+    )  # 12h
     ADMIN_LOGIN_MAX_ATTEMPTS: int = int(os.getenv("ADMIN_LOGIN_MAX_ATTEMPTS", "10"))
     COOKIE_SECURE: bool = os.getenv("COOKIE_SECURE", "").lower() in ("true", "1")
 
     # Multi-User RBAC, Invitations, Password Resets, MFA & Email
     INVITE_TOKEN_TTL_HOURS: int = int(os.getenv("INVITE_TOKEN_TTL_HOURS", "72"))
-    PASSWORD_RESET_TOKEN_TTL_MINUTES: int = int(os.getenv("PASSWORD_RESET_TOKEN_TTL_MINUTES", "30"))
+    PASSWORD_RESET_TOKEN_TTL_MINUTES: int = int(
+        os.getenv("PASSWORD_RESET_TOKEN_TTL_MINUTES", "30")
+    )
     MFA_CHALLENGE_TTL_SECONDS: int = int(os.getenv("MFA_CHALLENGE_TTL_SECONDS", "300"))
     MFA_ENCRYPTION_KEY: str = os.getenv("MFA_ENCRYPTION_KEY", "").strip()
-    ENFORCE_SUPER_ADMIN_MFA: bool = resolve_bool_setting("ENFORCE_SUPER_ADMIN_MFA", False)
+    ENFORCE_SUPER_ADMIN_MFA: bool = resolve_bool_setting(
+        "ENFORCE_SUPER_ADMIN_MFA", False
+    )
     AUTH_RESET_MAX_ATTEMPTS: int = int(os.getenv("AUTH_RESET_MAX_ATTEMPTS", "5"))
     AUTH_INVITE_MAX_ATTEMPTS: int = int(os.getenv("AUTH_INVITE_MAX_ATTEMPTS", "20"))
     MFA_VERIFY_MAX_ATTEMPTS: int = int(os.getenv("MFA_VERIFY_MAX_ATTEMPTS", "5"))
@@ -53,7 +61,10 @@ class Settings(BaseModel):
     SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
     SMTP_USERNAME: str = os.getenv("SMTP_USERNAME", "").strip()
     SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
-    SMTP_FROM_EMAIL: str = os.getenv("SMTP_FROM_EMAIL", "noreply@sentineltrace.local").strip() or "noreply@sentineltrace.local"
+    SMTP_FROM_EMAIL: str = (
+        os.getenv("SMTP_FROM_EMAIL", "noreply@sentineltrace.local").strip()
+        or "noreply@sentineltrace.local"
+    )
     SMTP_USE_TLS: bool = resolve_bool_setting("SMTP_USE_TLS", True)
     SMTP_USE_SSL: bool = resolve_bool_setting("SMTP_USE_SSL", False)
     DEFAULT_SITE_ALLOWED_ORIGINS: str = resolve_default_site_allowed_origins(
@@ -71,13 +82,42 @@ class Settings(BaseModel):
 
     # Webhook outbound SSRF safeguards & reliable delivery queue
     ALLOW_PRIVATE_WEBHOOKS: bool = resolve_bool_setting("ALLOW_PRIVATE_WEBHOOKS", False)
-    ALLOW_INSECURE_WEBHOOKS: bool = resolve_bool_setting("ALLOW_INSECURE_WEBHOOKS", False)
+    ALLOW_INSECURE_WEBHOOKS: bool = resolve_bool_setting(
+        "ALLOW_INSECURE_WEBHOOKS", False
+    )
     WEBHOOK_MAX_ATTEMPTS: int = int(os.getenv("WEBHOOK_MAX_ATTEMPTS", "5"))
-    WEBHOOK_BASE_BACKOFF_SECONDS: float = float(os.getenv("WEBHOOK_BASE_BACKOFF_SECONDS", "5.0"))
-    WEBHOOK_MAX_BACKOFF_SECONDS: float = float(os.getenv("WEBHOOK_MAX_BACKOFF_SECONDS", "900.0"))
-    WEBHOOK_WORKER_POLL_SECONDS: float = float(os.getenv("WEBHOOK_WORKER_POLL_SECONDS", "2.0"))
-    WEBHOOK_LOCK_TIMEOUT_SECONDS: float = float(os.getenv("WEBHOOK_LOCK_TIMEOUT_SECONDS", "60.0"))
-    WEBHOOK_DISPATCH_BATCH_SIZE: int = int(os.getenv("WEBHOOK_DISPATCH_BATCH_SIZE", "20"))
+    WEBHOOK_BASE_BACKOFF_SECONDS: float = float(
+        os.getenv("WEBHOOK_BASE_BACKOFF_SECONDS", "5.0")
+    )
+    WEBHOOK_MAX_BACKOFF_SECONDS: float = float(
+        os.getenv("WEBHOOK_MAX_BACKOFF_SECONDS", "900.0")
+    )
+    WEBHOOK_WORKER_POLL_SECONDS: float = float(
+        os.getenv("WEBHOOK_WORKER_POLL_SECONDS", "2.0")
+    )
+    WEBHOOK_LOCK_TIMEOUT_SECONDS: float = float(
+        os.getenv("WEBHOOK_LOCK_TIMEOUT_SECONDS", "60.0")
+    )
+    WEBHOOK_DISPATCH_BATCH_SIZE: int = int(
+        os.getenv("WEBHOOK_DISPATCH_BATCH_SIZE", "20")
+    )
+
+    # Durable Real-Time WebSocket Event Log, Cursor Catch-Up, ACKs & Retention
+    REALTIME_EVENT_RETENTION_HOURS: int = int(
+        os.getenv("REALTIME_EVENT_RETENTION_HOURS", "24")
+    )
+    REALTIME_PRUNE_INTERVAL_SECONDS: float = float(
+        os.getenv("REALTIME_PRUNE_INTERVAL_SECONDS", "60.0")
+    )
+    REALTIME_PRUNE_BATCH_SIZE: int = int(os.getenv("REALTIME_PRUNE_BATCH_SIZE", "500"))
+    WS_CATCHUP_PAGE_SIZE: int = int(os.getenv("WS_CATCHUP_PAGE_SIZE", "100"))
+    WS_ACK_TIMEOUT_SECONDS: float = float(os.getenv("WS_ACK_TIMEOUT_SECONDS", "10.0"))
+    WS_MAX_RETRY_ATTEMPTS: int = int(os.getenv("WS_MAX_RETRY_ATTEMPTS", "5"))
+    WS_DB_POLL_INTERVAL_SECONDS: float = float(
+        os.getenv("WS_DB_POLL_INTERVAL_SECONDS", "0.5")
+    )
+    WS_DB_SPOOL_DIR: str = os.getenv("WS_DB_SPOOL_DIR", "").strip()
+    WS_DB_SPOOL_MAX_SIZE: int = int(os.getenv("WS_DB_SPOOL_MAX_SIZE", "2048"))
 
     # Model & Schema Versioning (single source: packages/version.py)
     MODEL_VERSION: str = MODEL_VERSION
@@ -86,17 +126,25 @@ class Settings(BaseModel):
     THRESHOLDS_PATH: str = os.getenv("THRESHOLDS_PATH", "")
 
     # Classification thresholds
-    CONFIDENCE_THRESHOLD: float = 60.0   # Below this → UNCERTAIN
+    CONFIDENCE_THRESHOLD: float = 60.0  # Below this → UNCERTAIN
     STRAIGHTNESS_AUTOMATION_THRESHOLD: float = 0.95
     KEY_CV_UNIFORMITY_THRESHOLD: float = 0.05
     REPLAY_SIMILARITY_THRESHOLD: float = 0.94
     ANOMALY_OUTLIER_THRESHOLD: float = 0.0
 
     # Agentic behavior thresholds
-    PLANNING_PAUSE_THRESHOLD_MS: float = 800.0   # Pauses > 800ms = deliberate planning pause
-    MIN_PLANNING_PAUSES_FOR_AGENTIC: int = 2      # Min planning pauses to register agency signal
-    NAV_SEGMENT_AGENTIC_THRESHOLD: int = 3        # Min distinct cursor segments for agentic signature
-    ADAPTATION_SCORE_THRESHOLD: float = 0.4       # Adaptation ratio for agentic classification
+    PLANNING_PAUSE_THRESHOLD_MS: float = (
+        800.0  # Pauses > 800ms = deliberate planning pause
+    )
+    MIN_PLANNING_PAUSES_FOR_AGENTIC: int = (
+        2  # Min planning pauses to register agency signal
+    )
+    NAV_SEGMENT_AGENTIC_THRESHOLD: int = (
+        3  # Min distinct cursor segments for agentic signature
+    )
+    ADAPTATION_SCORE_THRESHOLD: float = (
+        0.4  # Adaptation ratio for agentic classification
+    )
 
     # Signal hierarchy weights (behavioral > environmental)
     BEHAVIORAL_SIGNAL_WEIGHT: float = 0.75
@@ -115,8 +163,8 @@ class Settings(BaseModel):
         "synthetic_demo",
         "synthetic_test",
         "synthetic_simulated_agent",
-        "synthetic_automation",   # renamed from synthetic_bot
-        "synthetic_bot",          # legacy alias — accepted but mapped on write
+        "synthetic_automation",  # renamed from synthetic_bot
+        "synthetic_bot",  # legacy alias — accepted but mapped on write
     ]
 
     # Minimum labeled sessions per class required before running real experiments
@@ -127,20 +175,34 @@ class Settings(BaseModel):
     EXTENSION_SITE_ID: str = "site_chrome_extension"
 
     # Ground-Truth Integrity & Consented Study Verification Settings
-    STUDY_SITE_ID: str = os.getenv("STUDY_SITE_ID", "site_meridian_prod").strip() or "site_meridian_prod"
-    CONSENT_FORM_VERSION: str = os.getenv("CONSENT_FORM_VERSION", "study_consent_v1.0").strip() or "study_consent_v1.0"
+    STUDY_SITE_ID: str = (
+        os.getenv("STUDY_SITE_ID", "site_meridian_prod").strip() or "site_meridian_prod"
+    )
+    CONSENT_FORM_VERSION: str = (
+        os.getenv("CONSENT_FORM_VERSION", "study_consent_v1.0").strip()
+        or "study_consent_v1.0"
+    )
     STUDY_MIN_EVENTS: int = int(os.getenv("STUDY_MIN_EVENTS", "10"))
     STUDY_MIN_DURATION_MS: float = float(os.getenv("STUDY_MIN_DURATION_MS", "2000.0"))
 
     # Ingest limits
     # Per-session throttle: a page visit normally sends one chunk every 5 s.
-    INGEST_MAX_CHUNKS_PER_SESSION_PER_MIN: int = int(os.getenv("INGEST_MAX_CHUNKS_PER_SESSION_PER_MIN", "60"))
+    INGEST_MAX_CHUNKS_PER_SESSION_PER_MIN: int = int(
+        os.getenv("INGEST_MAX_CHUNKS_PER_SESSION_PER_MIN", "60")
+    )
     # Coarse per-IP abuse guard (many tabs behind one NAT must still fit).
-    INGEST_MAX_REQUESTS_PER_IP_PER_MIN: int = int(os.getenv("INGEST_MAX_REQUESTS_PER_IP_PER_MIN", "1200"))
+    INGEST_MAX_REQUESTS_PER_IP_PER_MIN: int = int(
+        os.getenv("INGEST_MAX_REQUESTS_PER_IP_PER_MIN", "1200")
+    )
     # Hard cap on stored chunks per page visit (protects the merge step).
-    INGEST_MAX_CHUNKS_PER_SESSION: int = int(os.getenv("INGEST_MAX_CHUNKS_PER_SESSION", "2000"))
+    INGEST_MAX_CHUNKS_PER_SESSION: int = int(
+        os.getenv("INGEST_MAX_CHUNKS_PER_SESSION", "2000")
+    )
     # Only trust X-Forwarded-For when running behind a known reverse proxy.
-    TRUST_PROXY_HEADERS: bool = os.getenv("TRUST_PROXY_HEADERS", "False").lower() in ("true", "1")
+    TRUST_PROXY_HEADERS: bool = os.getenv("TRUST_PROXY_HEADERS", "False").lower() in (
+        "true",
+        "1",
+    )
 
     # Public origin used in generated <script> embed snippets (optional; inferred from request if empty)
     PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")

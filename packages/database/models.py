@@ -5,6 +5,7 @@ Schema v1.1 — separates raw telemetry, derived features, predictions, ground t
 
 from datetime import datetime
 from sqlalchemy import (
+    BigInteger,
     Column,
     String,
     Float,
@@ -16,6 +17,8 @@ from sqlalchemy import (
     JSON,
     Index,
     PrimaryKeyConstraint,
+    UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import relationship
 from packages.database.db import Base
@@ -590,12 +593,12 @@ class RuntimeConfigEntry(Base):
 
 class RealtimeEventRecord(Base):
     """
-    Durable shared WebSocket event log & high-risk alert outbox.
+    Durable shared WebSocket event log & transactional outbox.
 
     Stores only sanitized operational verdict fields (never raw kinematics or PII).
-    Used for:
-      - Cross-worker WebSocket delivery fallback when Redis Pub/Sub is unavailable
-      - Durable alert catch-up on dashboard reconnects across transient outages
+    Used as the durable source of truth across:
+      - Cross-worker fan-out (with Redis Pub/Sub providing low-latency wakeups)
+      - Cursor-paginated reconnect catch-up and ACK-backed replay recovery
     """
 
     __tablename__ = "realtime_events"
@@ -605,14 +608,89 @@ class RealtimeEventRecord(Base):
     event_type = Column(String(48), nullable=False, default="session.classified")
     site_id = Column(String(64), nullable=True, index=True)
     session_id = Column(String(64), nullable=True, index=True)
+    sequence_key = Column(String(160), nullable=True, index=True)
+    commit_seq = Column(BigInteger, nullable=True)
     is_alert = Column(Boolean, nullable=False, default=False, index=True)
     origin_worker = Column(String(80), nullable=False)
     payload = Column(JSON, nullable=False, default=dict)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=True, index=True)
 
     __table_args__ = (
         Index("ix_rt_created_id", "created_at", "id"),
         Index("ix_rt_alert_id", "is_alert", "id"),
+        Index("ix_rt_site_id_id", "site_id", "id"),
+        Index("ix_rt_commit_seq", "commit_seq", unique=True),
+        Index("ix_rt_site_commit_seq", "site_id", "commit_seq"),
+        Index(
+            "ix_rt_unpromoted",
+            "id",
+            postgresql_where=text("commit_seq IS NULL"),
+            sqlite_where=text("commit_seq IS NULL"),
+        ),
+    )
+
+
+class RealtimeDeliverySequence(Base):
+    """Single-row monotonic commit sequence counter resilient to event pruning."""
+
+    __tablename__ = "realtime_delivery_seq"
+
+    id = Column(Integer, primary_key=True)
+    last_commit_seq = Column(BigInteger, nullable=False, default=0)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class RealtimeConsumerCursor(Base):
+    """Persistent consumer checkpoint bound to an authenticated user + site scope + client_id."""
+
+    __tablename__ = "realtime_consumer_cursors"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    consumer_key = Column(String(160), nullable=False, unique=True, index=True)
+    user_id = Column(String(64), nullable=True, index=True)
+    client_id = Column(String(80), nullable=False)
+    site_scope = Column(String(64), nullable=False, default="ALL")
+    last_acked_cursor = Column(BigInteger, nullable=False, default=0)
+    last_acked_event_id = Column(String(64), nullable=True)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class RealtimeEventAck(Base):
+    """Idempotent per-consumer per-event acknowledgement ledger."""
+
+    __tablename__ = "realtime_event_acks"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    consumer_key = Column(String(160), nullable=False, index=True)
+    event_id = Column(String(64), nullable=False, index=True)
+    event_cursor = Column(BigInteger, nullable=False, default=0, index=True)
+    acked_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        UniqueConstraint("consumer_key", "event_id", name="uq_rt_ack_consumer_event"),
+        Index("ix_rt_ack_consumer_cursor", "consumer_key", "event_cursor"),
+    )
+
+
+class RealtimeEventDelivery(Base):
+    """Server-side ledger verifying which events were actually delivered to each consumer."""
+
+    __tablename__ = "realtime_event_deliveries"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    consumer_key = Column(String(160), nullable=False, index=True)
+    event_id = Column(String(64), nullable=False, index=True)
+    event_cursor = Column(BigInteger, nullable=False, default=0, index=True)
+    site_id = Column(String(64), nullable=True, index=True)
+    delivery_channel = Column(String(16), nullable=False, default="ws")
+    delivered_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        UniqueConstraint("consumer_key", "event_id", name="uq_rt_deliv_consumer_event"),
+        Index("ix_rt_deliv_consumer_cursor", "consumer_key", "event_cursor"),
     )
 
 

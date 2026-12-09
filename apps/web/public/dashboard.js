@@ -25,6 +25,18 @@ let liveWebSocket = null;
 let isLoggingOut = false;
 const seenWsEventIds = new Set();
 let lastWsEventTs = 0;
+let lastWsCursor = 0;
+let wsClientId = (() => {
+  try {
+    const existing = window.sessionStorage?.getItem("st_ws_client_id");
+    if (existing) return existing;
+    const created = `dash_${Math.random().toString(36).slice(2, 10)}`;
+    window.sessionStorage?.setItem("st_ws_client_id", created);
+    return created;
+  } catch (_) {
+    return `dash_${Math.random().toString(36).slice(2, 10)}`;
+  }
+})();
 let wsReconnectAttempt = 0;
 let wsReconnectTimer = null;
 
@@ -2287,10 +2299,16 @@ function reconnectWebSocketForSiteChange() {
     try {
       const prev = liveWebSocket;
       liveWebSocket = null;
+      prev.onopen = null;
+      prev.onmessage = null;
+      prev.onclose = null;
+      prev.onerror = null;
       prev.close();
     } catch (_) {}
   }
   wsReconnectAttempt = 0;
+  lastWsCursor = 0;
+  lastWsEventTs = 0;
   initWebSocket();
 }
 
@@ -2412,8 +2430,17 @@ function initWebSocket() {
   try {
     const proto = location.protocol === "https:" ? "wss://" : "ws://";
     const siteParam = encodeURIComponent(selectedSite || "ALL");
-    const sinceParam = (wsReconnectAttempt > 0 && lastWsEventTs > 0) ? `&since_ts=${encodeURIComponent(String(lastWsEventTs))}` : "";
-    const ws = new WebSocket(`${proto}${location.host}/ws/sessions?site_id=${siteParam}${sinceParam}`);
+    const clientParam = `&client_id=${encodeURIComponent(wsClientId)}`;
+    let sinceParam = "";
+    if (wsReconnectAttempt > 0) {
+      if (lastWsCursor > 0) {
+        sinceParam = `&since_id=${encodeURIComponent(String(lastWsCursor))}`;
+      } else if (lastWsEventTs > 0) {
+        const safeSinceTs = Math.max(0, lastWsEventTs - 1.0);
+        sinceParam = `&since_ts=${encodeURIComponent(String(safeSinceTs))}`;
+      }
+    }
+    const ws = new WebSocket(`${proto}${location.host}/ws/sessions?site_id=${siteParam}${clientParam}${sinceParam}`);
     liveWebSocket = ws;
 
     ws.onopen = function () {
@@ -2431,9 +2458,25 @@ function initWebSocket() {
         if (msg.type === "pong") {
           return;
         }
+        if (msg.type === "ack_ok") {
+          if (typeof msg.cursor === "number" && msg.cursor > lastWsCursor) {
+            lastWsCursor = msg.cursor;
+          }
+          return;
+        }
         if (!msg.session_id) return;
 
+        const isDurableEvent = msg.durable !== false && typeof msg.cursor === "number";
         if (msg.event_id) {
+          if (isDurableEvent && ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({
+                type: "ack",
+                event_id: msg.event_id,
+                cursor: Number(msg.cursor || lastWsCursor || 0),
+              }));
+            } catch (_) {}
+          }
           if (seenWsEventIds.has(msg.event_id)) return;
           seenWsEventIds.add(msg.event_id);
           if (seenWsEventIds.size > 500) {
@@ -2483,7 +2526,8 @@ function initWebSocket() {
     };
 
     ws.onclose = function () {
-      if (liveWebSocket === ws) liveWebSocket = null;
+      if (liveWebSocket !== ws) return;
+      liveWebSocket = null;
       if (!isLoggingOut) {
         updateWsStatusUI({ status: "unavailable", realtime_backend: "reconnecting" });
         const delay = Math.min(15000, 1000 * Math.pow(2, wsReconnectAttempt));

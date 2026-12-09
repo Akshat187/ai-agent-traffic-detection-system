@@ -288,10 +288,12 @@ def test_alembic_migrations_rollback_and_backup_restore_end_to_end():
 
         command.upgrade(cfg, "head")
         inv_head = collect_db_inventory(db_url)
-        assert inv_head["schema_revision"] == "0004_multi_user_rbac"
+        assert inv_head["schema_revision"] == "0005_durable_ws_delivery"
         assert "webhook_delivery_attempts" in inv_head["table_counts"]
         assert "rate_limit_buckets" in inv_head["table_counts"]
         assert "realtime_events" in inv_head["table_counts"]
+        assert "realtime_consumer_cursors" in inv_head["table_counts"]
+        assert "realtime_event_acks" in inv_head["table_counts"]
         assert "metric_aggregates" in inv_head["table_counts"]
         assert "worker_heartbeats" in inv_head["table_counts"]
         assert "users" in inv_head["table_counts"]
@@ -337,7 +339,7 @@ def test_alembic_migrations_rollback_and_backup_restore_end_to_end():
 
         # 5. Re-upgrade back to head cleanly
         command.upgrade(cfg, "head")
-        assert collect_db_inventory(db_url)["schema_revision"] == "0004_multi_user_rbac"
+        assert collect_db_inventory(db_url)["schema_revision"] == "0005_durable_ws_delivery"
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
