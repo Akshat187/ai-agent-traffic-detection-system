@@ -1,0 +1,9 @@
+[run]
+source = apps,packages
+omit =
+    */__pycache__/*
+
+[report]
+show_missing = True
+skip_covered = True
+fail_under = 80

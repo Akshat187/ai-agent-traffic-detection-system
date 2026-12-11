@@ -7,6 +7,18 @@ on or mutate developer/demo database files.
 
 import os
 import tempfile
+
+# Tests only talk to localhost / in-process ASGI. Inherited proxy variables
+# (especially malformed bracketed NO_PROXY values in some sandboxes) break
+# httpx client construction and leak into subprocess test servers, causing
+# environment-dependent failures unrelated to the code under test.
+for _proxy_var in (
+    "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
+    "all_proxy", "ALL_PROXY",
+):
+    os.environ.pop(_proxy_var, None)
+os.environ["NO_PROXY"] = "127.0.0.1,localhost"
+os.environ["no_proxy"] = "127.0.0.1,localhost"
 import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker

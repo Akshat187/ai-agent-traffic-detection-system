@@ -1,4 +1,4 @@
-.PHONY: setup dev test lint format build run docker-build docker-up migrate seed train evaluate demo help
+.PHONY: setup setup-dev dev test lint format build run docker-build docker-up migrate seed train evaluate demo help
 
 PYTHON := python
 UVICORN := uvicorn
@@ -18,6 +18,9 @@ setup:
 	$(PYTHON) -m pip install --upgrade pip
 	$(PYTHON) -m pip install -r requirements.txt
 
+setup-dev: setup
+	$(PYTHON) -m pip install -r requirements-dev.txt
+
 dev:
 	$(UVICORN) apps.api.main:app --host 0.0.0.0 --port 8000 --reload
 
@@ -25,7 +28,7 @@ test:
 	$(PYTHON) -m $(PYTEST) tests/ -v
 
 lint:
-	$(PYTHON) -m flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+	$(PYTHON) -m flake8 apps packages scripts tests --count --select=E9,F63,F7,F82 --show-source --statistics
 
 format:
 	$(PYTHON) -m black .

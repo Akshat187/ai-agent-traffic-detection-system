@@ -1352,6 +1352,12 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
     pg_url = os.getenv("TEST_POSTGRES_URL", "").strip()
     redis_url = os.getenv("TEST_REDIS_URL", "").strip()
     if not pg_url or not redis_url:
+        if os.getenv("REQUIRE_LIVE_INTEGRATION") == "1":
+            pytest.fail(
+                "REQUIRE_LIVE_INTEGRATION=1 but TEST_POSTGRES_URL / "
+                "TEST_REDIS_URL are not configured; refusing to silently "
+                "skip live PostgreSQL/Redis verification."
+            )
         pytest.skip(
             "TEST_POSTGRES_URL / TEST_REDIS_URL not configured in this environment."
         )
@@ -3110,11 +3116,21 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
     """
     node_bin = shutil.which("node")
     if not node_bin:
+        if os.getenv("REQUIRE_BROWSER_JS_TEST") == "1":
+            pytest.fail(
+                "REQUIRE_BROWSER_JS_TEST=1 but Node.js is not installed; "
+                "refusing to silently skip dashboard JS verification."
+            )
         pytest.skip("Node.js >= 22 not installed in environment.")
 
     ver_out = subprocess.check_output([node_bin, "-v"], text=True).strip()
     major = int(ver_out.lstrip("v").split(".", 1)[0])
     if major < 21:
+        if os.getenv("REQUIRE_BROWSER_JS_TEST") == "1":
+            pytest.fail(
+                f"REQUIRE_BROWSER_JS_TEST=1 but Node.js >= 21 required, "
+                f"found {ver_out}"
+            )
         pytest.skip(
             f"Node.js >= 21 required for native WebSocket client, found {ver_out}"
         )
