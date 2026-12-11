@@ -2720,6 +2720,92 @@ def test_fabricated_high_cursor_on_first_time_and_returning_consumer_cannot_skip
         assert [ws_rs.receive_json()["event_id"] for _ in range(5)] == [*ev_ids, e5]
 
 
+def test_lagging_db_poll_never_redelivers_rest_acked_event_to_returning_consumer(
+    db_session,
+):
+    """
+    Regression (CI runs 48847567924 / 48843765414): a returning consumer
+    REST-acked e1+e3 (cursor=c1), reconnected over WS and caught up on the
+    missing e2+e4, then a lagging DB-poll sweep on the app worker (missed
+    Redis pub/sub) live-delivered e1 again as a fresh attempt-1 frame
+    before the ack_ok for e4. Already-acked events must never be
+    redelivered to that consumer by the live poll/pubsub path.
+    """
+    sid = f"site_lagpoll_{secrets.token_hex(4)}"
+    consumer_key = f"usr_lagpoll:{sid}:tab_ret"
+    mgr = ConnectionManager(worker_id="w_lagpoll_pub")
+    ev_ids = [f"ev_lagpoll_{i}_{secrets.token_hex(4)}" for i in range(1, 5)]
+    for i, eid in enumerate(ev_ids, start=1):
+        asyncio.run(
+            mgr.broadcast(
+                _make_event_payload(
+                    event_id=eid, site_id=sid, session_id=f"s_lagpoll_{i}", seq=i
+                )
+            )
+        )
+    db_session.expire_all()
+    rows = (
+        db_session.query(RealtimeEventRecord)
+        .filter(RealtimeEventRecord.site_id == sid)
+        .order_by(RealtimeEventRecord.commit_seq.asc())
+        .all()
+    )
+    cursors = [int(r.commit_seq) for r in rows]
+    e1, e2, e3, e4 = ev_ids
+    c1, _c2, c3, c4 = cursors
+
+    # REST delivery + partial ACK of e1/e3, exactly as the failing test.
+    mgr._record_deliveries_sync(
+        [(consumer_key, eid, cur, sid) for eid, cur in zip(ev_ids, cursors)],
+        channel="rest",
+    )
+    partial = mgr.record_consumer_acks_sync(
+        consumer_key=consumer_key,
+        event_ids=[e1, e3],
+        site_scope=sid,
+        user_id="usr_lagpoll",
+        client_id="tab_ret",
+    )
+    assert partial["cursor"] == c1
+
+    async def _scenario():
+        # App worker whose DB cursor lagged behind (missed pub/sub frames).
+        w2 = ConnectionManager(worker_id="w_lagpoll_app")
+        w2._db_cursor = c1 - 1
+        ws = _FakeWebSocket()
+        await w2.connect(
+            ws,
+            site_id=sid,
+            since_id=999999,
+            consumer_key=consumer_key,
+            client_id="tab_ret",
+            user_id="usr_lagpoll",
+        )
+        assert [f["event_id"] for f in ws.session_events()] == [e2, e4]
+
+        # Lagging sweep now walks e1..e4; none may be (re)delivered:
+        # e1/e3 are acked, e2/e4 were just sent on this socket.
+        await w2.poll_db_once()
+        assert [f["event_id"] for f in ws.session_events()] == [e2, e4]
+
+        ack_e2 = await w2.handle_client_ack(ws, {"type": "ack", "event_id": e2})
+        assert ack_e2["cursor"] == c3
+        ack_e4 = await w2.handle_client_ack(ws, {"type": "ack", "event_id": e4})
+        assert ack_e4["cursor"] == c4
+
+        # Even a duplicate live delivery attempt after full ACK is suppressed.
+        dup = _make_event_payload(
+            event_id=e1, site_id=sid, session_id="s_lagpoll_1", seq=1
+        )
+        dup["cursor"] = c1
+        dup["durable"] = True
+        await w2.deliver_local(dup, deduplicate=False)
+        assert [f["event_id"] for f in ws.session_events()] == [e2, e4]
+        w2.disconnect(ws, site_id=sid)
+
+    asyncio.run(_scenario())
+
+
 def test_concurrent_consumer_cursor_init_and_multiworker_resume_race(db_session):
     """
     Simulates two workers simultaneously resolving resume state for a brand-new `consumer_key`
