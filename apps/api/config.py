@@ -213,4 +213,108 @@ class Settings(BaseModel):
     AGENT_API_KEY: str = os.getenv("AGENT_API_KEY", "")
 
 
+_PLACEHOLDER_MARKERS = ("change-me", "changeme", "change_me", "example", "placeholder",
+                        "dev-secret", "your-", "replace-me", "todo")
+_NUMERIC_ENV = {
+    "ADMIN_SESSION_TTL_SECONDS": int, "ADMIN_LOGIN_MAX_ATTEMPTS": int,
+    "INVITE_TOKEN_TTL_HOURS": int, "PASSWORD_RESET_TOKEN_TTL_MINUTES": int,
+    "MFA_CHALLENGE_TTL_SECONDS": int, "SMTP_PORT": int,
+    "WEBHOOK_MAX_ATTEMPTS": int, "WEBHOOK_BASE_BACKOFF_SECONDS": float,
+    "WEBHOOK_MAX_BACKOFF_SECONDS": float, "WEBHOOK_WORKER_POLL_SECONDS": float,
+    "WEBHOOK_LOCK_TIMEOUT_SECONDS": float, "WEBHOOK_DISPATCH_BATCH_SIZE": int,
+    "REALTIME_EVENT_RETENTION_HOURS": int, "REALTIME_PRUNE_INTERVAL_SECONDS": float,
+    "REALTIME_PRUNE_BATCH_SIZE": int, "WS_CATCHUP_PAGE_SIZE": int,
+    "WS_ACK_TIMEOUT_SECONDS": float, "WS_MAX_RETRY_ATTEMPTS": int,
+    "WS_DB_POLL_INTERVAL_SECONDS": float, "WS_DB_SPOOL_MAX_SIZE": int,
+    "STUDY_MIN_EVENTS": int, "STUDY_MIN_DURATION_MS": float,
+    "INGEST_MAX_CHUNKS_PER_SESSION_PER_MIN": int,
+    "INGEST_MAX_REQUESTS_PER_IP_PER_MIN": int, "INGEST_MAX_CHUNKS_PER_SESSION": int,
+    "AUTH_RESET_MAX_ATTEMPTS": int, "AUTH_INVITE_MAX_ATTEMPTS": int,
+    "MFA_VERIFY_MAX_ATTEMPTS": int, "PORT": int,
+}
+
+
+def _truthy(value: str) -> bool:
+    return value.strip().lower() in ("true", "1", "yes", "on")
+
+
+def validate_deployment_config(env=None, *, production=None) -> dict:
+    """Validate deployment env without echoing secret values.
+
+    Production is inferred from ENVIRONMENT/APP_ENV=production or a
+    RAILWAY_ENVIRONMENT marker. Returns {"ok", "production", "errors",
+    "warnings"}; errors are fail-fast conditions for a production deploy
+    (unsafe defaults, placeholder secrets, invalid numerics).
+    """
+    env = dict(os.environ if env is None else env)
+    if production is None:
+        production = (
+            env.get("ENVIRONMENT", env.get("APP_ENV", "")).strip().lower()
+            in ("production", "prod")
+            or bool(env.get("RAILWAY_ENVIRONMENT", "").strip())
+        )
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    def fail(msg: str) -> None:
+        (errors if production else warnings).append(msg)
+
+    for name, caster in _NUMERIC_ENV.items():
+        raw = env.get(name, "").strip()
+        if not raw:
+            continue
+        try:
+            value = caster(raw)
+        except ValueError:
+            errors.append(f"{name} is not a valid {caster.__name__}")
+            continue
+        if value <= 0:
+            errors.append(f"{name} must be > 0")
+
+    if _truthy(env.get("DEBUG", "")):
+        fail("DEBUG must be false in production")
+    for flag in ("ENABLE_DEMO_SEED", "DEMO_MODE", "ALLOW_PRIVATE_WEBHOOKS",
+                 "ALLOW_INSECURE_WEBHOOKS"):
+        if _truthy(env.get(flag, "")):
+            fail(f"{flag} must be false in production")
+
+    if not (env.get("ADMIN_PASSWORD", "") or env.get("ADMIN_PASSWORD_HASH", "")
+            or env.get("ADMIN_API_KEY", "")):
+        fail("no admin credential configured (ADMIN_PASSWORD, ADMIN_PASSWORD_HASH or ADMIN_API_KEY)")
+    for name in ("ADMIN_PASSWORD", "ADMIN_API_KEY", "ADMIN_SESSION_SECRET",
+                 "MFA_ENCRYPTION_KEY", "SMTP_PASSWORD"):
+        value = env.get(name, "")
+        if value and any(m in value.lower() for m in _PLACEHOLDER_MARKERS):
+            fail(f"{name} looks like a placeholder value")
+    secret = env.get("ADMIN_SESSION_SECRET", "")
+    if production and len(secret) < 32:
+        errors.append("ADMIN_SESSION_SECRET must be set explicitly (>=32 chars) in production")
+    if production and not _truthy(env.get("COOKIE_SECURE", "")):
+        errors.append("COOKIE_SECURE must be true in production (HTTPS deployment)")
+
+    public = env.get("PUBLIC_BASE_URL", "").strip()
+    if production and not public.startswith("https://"):
+        errors.append("PUBLIC_BASE_URL must be an https:// origin in production")
+    cors = [o.strip() for o in env.get("CORS_ORIGINS", "").split(",") if o.strip()]
+    if "*" in cors:
+        fail("CORS_ORIGINS must not contain '*'")
+    if production and any("localhost" in o or "127.0.0.1" in o for o in cors):
+        warnings.append("CORS_ORIGINS contains a localhost origin in production")
+    ext = env.get("EXTENSION_ALLOWED_ORIGINS", "")
+    if "*" in ext:
+        fail("EXTENSION_ALLOWED_ORIGINS must name explicit extension IDs, not a wildcard")
+
+    database_url = env.get("DATABASE_URL", "")
+    if production and database_url.startswith("sqlite"):
+        warnings.append(
+            "DATABASE_URL is SQLite in production: only safe on a persistent "
+            "volume with scheduled backups (see DEPLOYMENT.md)")
+    if production and not env.get("REDIS_URL", "").strip():
+        warnings.append(
+            "REDIS_URL unset: rate limits/replay state are per-process; "
+            "run a single worker or configure Redis")
+    return {"ok": not errors, "production": bool(production),
+            "errors": errors, "warnings": warnings}
+
+
 settings = Settings()

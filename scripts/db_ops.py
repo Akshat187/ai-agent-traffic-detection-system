@@ -98,9 +98,10 @@ def backup_database(
     """
     out = Path(output_path).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
-    inventory = collect_db_inventory(database_url)
-
     sqlite_src = resolve_sqlite_path(database_url)
+    if sqlite_src is not None and out == sqlite_src:
+        raise ValueError("Backup output must not overwrite the live database file")
+    inventory = None
     if sqlite_src is not None:
         if not sqlite_src.exists():
             raise FileNotFoundError(f"SQLite source database not found: {sqlite_src}")
@@ -119,6 +120,10 @@ def backup_database(
             finally:
                 dst_conn.close()
                 src_conn.close()
+            # Inventory the snapshot itself, not the live DB: counts taken
+            # before the copy can diverge under concurrent writes and make
+            # verify_backup reject a good backup.
+            inventory = collect_db_inventory(f"sqlite:///{tmp_path}")
             shutil.move(str(tmp_path), str(out))
         finally:
             if tmp_path.exists():
@@ -127,6 +132,7 @@ def backup_database(
         pg_dump_bin = shutil.which("pg_dump")
         if not pg_dump_bin:
             raise RuntimeError("pg_dump executable not found on PATH for PostgreSQL backup.")
+        inventory = collect_db_inventory(database_url)
         subprocess.run(
             [pg_dump_bin, "--format=custom", "--no-owner", "--no-acl", f"--file={out}", database_url],
             check=True,
@@ -140,6 +146,12 @@ def backup_database(
         "format": "sqlite_online_backup" if sqlite_src is not None else "pg_dump_custom",
         "sha256": _sha256_file(out),
         "size_bytes": out.stat().st_size,
+        # Model/threshold artifacts are part of a restorable deployment;
+        # record their digests so a restore can detect a mismatched model.
+        "model_sha256": _sha256_file(BASE_DIR / "models" / "behavioral_v1.2.joblib")
+        if (BASE_DIR / "models" / "behavioral_v1.2.joblib").exists() else None,
+        "thresholds_sha256": _sha256_file(BASE_DIR / "models" / "thresholds_dev.json")
+        if (BASE_DIR / "models" / "thresholds_dev.json").exists() else None,
         **inventory,
     }
     _manifest_path(out).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -179,8 +191,11 @@ def verify_backup(backup_path: Path | str) -> Dict[str, Any]:
             raise ValueError("SQLite backup table counts do not match manifest.")
     elif fmt == "pg_dump_custom":
         pg_restore_bin = shutil.which("pg_restore")
-        if pg_restore_bin:
-            subprocess.run([pg_restore_bin, "--list", str(bpath)], check=True, stdout=subprocess.DEVNULL)
+        if not pg_restore_bin:
+            raise RuntimeError(
+                "pg_restore not found: cannot verify PostgreSQL backup contents "
+                "(checksum alone does not prove restorability)")
+        subprocess.run([pg_restore_bin, "--list", str(bpath)], check=True, stdout=subprocess.DEVNULL)
 
     return {
         "verified": True,
@@ -202,6 +217,8 @@ def restore_database(backup_path: Path | str, target_database_url: str) -> Dict[
     manifest = json.loads(mpath.read_text(encoding="utf-8"))
 
     sqlite_dst = resolve_sqlite_path(target_database_url)
+    if sqlite_dst is not None and bpath == sqlite_dst:
+        raise ValueError("Restore target must not be the backup file itself")
     if sqlite_dst is not None:
         sqlite_dst.parent.mkdir(parents=True, exist_ok=True)
         safety_path = Path(f"{sqlite_dst}.pre_restore.bak")
@@ -257,9 +274,32 @@ def restore_database(backup_path: Path | str, target_database_url: str) -> Dict[
             check=True,
         )
         post = collect_db_inventory(target_database_url)
+        if manifest.get("table_counts") is not None and post["table_counts"] != manifest["table_counts"]:
+            raise RuntimeError(
+                f"Restored table counts mismatch: {post['table_counts']} != {manifest['table_counts']}")
         return {"restored": True, "target": "postgresql", **post}
     else:
         raise ValueError(f"Unsupported target DATABASE_URL: {target_database_url}")
+
+
+def prune_backups(directory: Path | str, keep: int) -> list[str]:
+    """Delete oldest backups (and manifests) beyond ``keep`` newest.
+
+    Only files with a sibling .manifest.json are considered, so unrelated
+    files in the directory are never touched.
+    """
+    if keep < 1:
+        raise ValueError("keep must be >= 1")
+    directory = Path(directory)
+    candidates = [p for p in directory.iterdir()
+                  if p.is_file() and _manifest_path(p).exists()]
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    removed = []
+    for old in candidates[keep:]:
+        _manifest_path(old).unlink(missing_ok=True)
+        old.unlink()
+        removed.append(str(old))
+    return removed
 
 
 def main() -> None:
@@ -278,6 +318,10 @@ def main() -> None:
     p_res.add_argument("--database-url", default=os.getenv("DATABASE_URL", "sqlite:///./sentineltrace.db"))
     p_res.add_argument("--yes", action="store_true", help="Confirm destructive overwrite of target DB")
 
+    p_prune = sub.add_parser("prune", help="Delete oldest backups beyond --keep newest")
+    p_prune.add_argument("--dir", required=True)
+    p_prune.add_argument("--keep", type=int, required=True)
+
     args = parser.parse_args()
     if args.command == "backup":
         res = backup_database(args.database_url, Path(args.output))
@@ -290,6 +334,8 @@ def main() -> None:
             raise SystemExit("Refusing to restore without --yes confirmation flag.")
         res = restore_database(Path(args.backup), args.database_url)
         print(json.dumps(res, indent=2))
+    elif args.command == "prune":
+        print(json.dumps({"removed": prune_backups(Path(args.dir), args.keep)}, indent=2))
 
 
 if __name__ == "__main__":
