@@ -535,6 +535,12 @@ def test_live_postgres_and_redis_realtime_and_metrics():
     pg_url = os.getenv("TEST_POSTGRES_URL", "").strip()
     redis_url = os.getenv("TEST_REDIS_URL", "").strip()
     if not pg_url or not redis_url:
+        if os.getenv("REQUIRE_LIVE_INTEGRATION") == "1":
+            pytest.fail(
+                "REQUIRE_LIVE_INTEGRATION=1 but TEST_POSTGRES_URL / "
+                "TEST_REDIS_URL are not configured; refusing to silently "
+                "skip live PostgreSQL/Redis verification."
+            )
         pytest.skip("TEST_POSTGRES_URL / TEST_REDIS_URL not configured in this environment.")
 
     import redis as redis_lib
