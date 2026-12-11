@@ -10,6 +10,7 @@ Enforces strict separation between:
 """
 
 import hashlib
+import math
 import json
 import os
 import random
@@ -33,6 +34,17 @@ CLASSES = ("HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI")
 
 class FrozenTestViolationError(RuntimeError):
     """Raised when a frozen test set fails integrity verification or is targeted for modification."""
+
+
+def wilson_interval(correct: int, total: int, z: float = 1.96) -> Tuple[float, float]:
+    """Wilson score interval for a binomial proportion (honest small-n CIs)."""
+    if total <= 0:
+        return (0.0, 1.0)
+    p = correct / total
+    denom = 1 + z * z / total
+    centre = p + z * z / (2 * total)
+    margin = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total))
+    return (max(0.0, (centre - margin) / denom), min(1.0, (centre + margin) / denom))
 
 
 def normalize_class_label(label: Optional[str]) -> str:

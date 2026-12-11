@@ -62,20 +62,26 @@ def main():
                         help="Suppress detailed output")
     args = parser.parse_args()
 
-    db = next(get_db())
-    rows = db.query(
-        SessionRecord.task,
-        SessionRecord.data_source,
-        SessionRecord.ground_truth_label,
-        SessionRecord.visitor_id
-    ).filter(
-        SessionRecord.ground_truth_label.isnot(None)
-    ).all()
+    try:
+        db = next(get_db())
+        rows = db.query(
+            SessionRecord.task,
+            SessionRecord.data_source,
+            SessionRecord.ground_truth_label,
+            SessionRecord.visitor_id
+        ).filter(
+            SessionRecord.ground_truth_label.isnot(None)
+        ).all()
+    except Exception as exc:  # fresh clone: no DB/tables yet
+        print(f"Note: session DB unavailable ({type(exc).__name__}); "
+              "skipping DB leakage check, running disk-split audit only.")
+        rows = []
 
     if len(rows) < 20:
-        print(f"Note: {len(rows)} labeled sessions found. Need >= 20 for leakage check.")
-        print("PASS: Insufficient data to indicate systemic leakage.")
-        sys.exit(0)
+        print(f"Note: {len(rows)} labeled sessions found. Need >= 20 for DB leakage check.")
+        disk_ok = check_disk_split_leakage(quiet=args.quiet)
+        print("PASS: Insufficient DB data; disk-split audit " + ("passed." if disk_ok else "FAILED."))
+        sys.exit(0 if disk_ok else 1)
 
     tasks = [r.task or "unknown" for r in rows]
     sources = [r.data_source or "unknown" for r in rows]
