@@ -6,14 +6,17 @@ delta chunks with an increasing ``seq``; see IngestSessionRequest for the
 protocol and packages.database.repository.ingest_chunk for the rules.
 """
 
+import csv
 import hashlib
+import io
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import and_, case, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -58,6 +61,7 @@ from apps.api.webhooks import (
     enqueue_webhook_delivery,
 )
 from packages.database.repository import build_session_summary, ingest_chunk, IngestError, apply_source_filter
+from packages.detection.explainability import build_legacy_explanation
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions"])
 logger = logging.getLogger("websense.ingest")
@@ -352,21 +356,40 @@ def list_study_visits(
     ]
 
 
-@router.get("", response_model=List[SessionSummary])
-def list_sessions(
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    label: Optional[str] = Query(None),
-    site_id: Optional[str] = Query(None),
-    source: Optional[str] = Query(None),
-    include_synthetic: Optional[bool] = Query(None, description="Explicitly include synthetic sessions when DEMO_MODE=false"),
-    journey_id: Optional[str] = Query(None, description="Only page visits of this tab journey"),
-    visitor_id: Optional[str] = Query(None, description="Filter by visitor_id"),
-    admin: AdminPrincipal = Depends(require_permission("sessions.read")),
-    db: Session = Depends(get_db),
+# ─── Analyst query helpers ───────────────────────────────────────────────────
+
+def _parse_created_bound(value: Optional[str], name: str) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"{name} must be an ISO-8601 datetime")
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _apply_analyst_filters(
+    query,
+    *,
+    admin: AdminPrincipal,
+    label: Optional[str] = None,
+    site_id: Optional[str] = None,
+    source: Optional[str] = None,
+    include_synthetic: Optional[bool] = None,
+    journey_id: Optional[str] = None,
+    visitor_id: Optional[str] = None,
+    q: Optional[str] = None,
+    min_risk: Optional[float] = None,
+    max_risk: Optional[float] = None,
+    min_confidence: Optional[float] = None,
+    max_confidence: Optional[float] = None,
+    label_trust: Optional[str] = None,
+    review_status: Optional[str] = None,
+    created_after: Optional[str] = None,
+    created_before: Optional[str] = None,
 ):
-    """Lists recent page visits (one row per visit) scoped to authorized websites."""
-    query = db.query(SessionRecord).order_by(SessionRecord.created_at.desc())
     query = filter_site_scope(query, SessionRecord.site_id, admin, site_id)
     if label and label != "ALL":
         query = query.filter(SessionRecord.predicted_label == label)
@@ -377,14 +400,259 @@ def list_sessions(
         query = query.filter(SessionRecord.journey_id == journey_id)
     if visitor_id:
         query = query.filter(SessionRecord.visitor_id == visitor_id)
+    if q:
+        needle = q.strip()[:128]
+        if needle:
+            escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            query = query.filter(or_(
+                SessionRecord.session_id.ilike(pattern, escape="\\"),
+                SessionRecord.visitor_id.ilike(pattern, escape="\\"),
+                SessionRecord.site_id.ilike(pattern, escape="\\"),
+                SessionRecord.task.ilike(pattern, escape="\\"),
+                SessionRecord.page_path.ilike(pattern, escape="\\"),
+                SessionRecord.page_title.ilike(pattern, escape="\\"),
+                SessionRecord.data_source.ilike(pattern, escape="\\"),
+            ))
+    if min_risk is not None:
+        query = query.filter(SessionRecord.risk_score >= min_risk)
+    if max_risk is not None:
+        query = query.filter(SessionRecord.risk_score <= max_risk)
+    if min_confidence is not None:
+        query = query.filter(SessionRecord.confidence >= min_confidence)
+    if max_confidence is not None:
+        query = query.filter(SessionRecord.confidence <= max_confidence)
+    if label_trust:
+        query = query.filter(SessionRecord.label_trust == label_trust.upper())
+    if review_status:
+        status_key = review_status.lower()
+        if status_key == "unreviewed":
+            query = query.filter(SessionRecord.label_trust == LABEL_TRUST_UNVERIFIED)
+        elif status_key == "disputed":
+            query = query.filter(SessionRecord.label_trust == LABEL_TRUST_DISPUTED)
+        elif status_key == "reviewed":
+            query = query.filter(SessionRecord.label_trust.in_(
+                (LABEL_TRUST_REVIEWED, LABEL_TRUST_VERIFIED, LABEL_TRUST_SYNTHETIC)
+            ))
+        elif status_key == "labelled":
+            query = query.filter(SessionRecord.ground_truth_label.isnot(None))
+        elif status_key != "all":
+            raise HTTPException(status_code=422, detail="review_status must be unreviewed, disputed, reviewed, labelled or all")
+    after = _parse_created_bound(created_after, "created_after")
+    before = _parse_created_bound(created_before, "created_before")
+    if after:
+        query = query.filter(SessionRecord.created_at >= after)
+    if before:
+        query = query.filter(SessionRecord.created_at <= before)
+    return query
 
-    sessions = query.offset(offset).limit(limit).all()
+
+def _apply_session_sort(query, sort: str):
+    sorts = {
+        "recent": (SessionRecord.created_at.desc(),),
+        "oldest": (SessionRecord.created_at.asc(),),
+        "risk_desc": (SessionRecord.risk_score.desc(), SessionRecord.created_at.desc()),
+        "risk_asc": (SessionRecord.risk_score.asc(), SessionRecord.created_at.desc()),
+        "confidence_asc": (SessionRecord.confidence.asc(), SessionRecord.created_at.desc()),
+        "confidence_desc": (SessionRecord.confidence.desc(), SessionRecord.created_at.desc()),
+    }
+    if sort not in sorts:
+        raise HTTPException(status_code=422, detail=f"sort must be one of {', '.join(sorted(sorts))}")
+    return query.order_by(*sorts[sort])
+
+
+def _csv_safe(value: Any) -> Any:
+    """Neutralise spreadsheet formula injection in analyst exports."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
+def _explanation_completeness_map(db: Session, session_ids: List[str]) -> Dict[str, str]:
+    if not session_ids:
+        return {}
+    rows = (
+        db.query(VerdictHistory)
+        .filter(VerdictHistory.session_id.in_(session_ids))
+        .order_by(VerdictHistory.session_id, VerdictHistory.seq.desc())
+        .all()
+    )
+    result: Dict[str, str] = {}
+    for row in rows:
+        if row.session_id in result:
+            continue
+        explanation = (row.evidence or {}).get("explanation") if isinstance(row.evidence, dict) else None
+        if isinstance(explanation, dict) and explanation.get("completeness"):
+            result[row.session_id] = str(explanation["completeness"])
+    return result
+
+
+@router.get("", response_model=List[SessionSummary])
+def list_sessions(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=10000),
+    label: Optional[str] = Query(None),
+    site_id: Optional[str] = Query(None),
+    source: Optional[str] = Query(None),
+    include_synthetic: Optional[bool] = Query(None, description="Explicitly include synthetic sessions when DEMO_MODE=false"),
+    journey_id: Optional[str] = Query(None, description="Only page visits of this tab journey"),
+    visitor_id: Optional[str] = Query(None, description="Filter by visitor_id"),
+    q: Optional[str] = Query(None, max_length=128, description="Search session/visitor/site/task/page/source"),
+    min_risk: Optional[float] = Query(None, ge=0, le=100),
+    max_risk: Optional[float] = Query(None, ge=0, le=100),
+    min_confidence: Optional[float] = Query(None, ge=0, le=100),
+    max_confidence: Optional[float] = Query(None, ge=0, le=100),
+    label_trust: Optional[str] = Query(None, max_length=24),
+    review_status: Optional[str] = Query(None, max_length=24),
+    created_after: Optional[str] = Query(None, max_length=64),
+    created_before: Optional[str] = Query(None, max_length=64),
+    sort: str = Query("recent", max_length=32),
+    admin: AdminPrincipal = Depends(require_permission("sessions.read")),
+    db: Session = Depends(get_db),
+):
+    """Lists page visits scoped to authorized websites, with analyst search/filter/sort."""
+    query = _apply_analyst_filters(
+        db.query(SessionRecord), admin=admin, label=label, site_id=site_id,
+        source=source, include_synthetic=include_synthetic, journey_id=journey_id,
+        visitor_id=visitor_id, q=q, min_risk=min_risk, max_risk=max_risk,
+        min_confidence=min_confidence, max_confidence=max_confidence,
+        label_trust=label_trust, review_status=review_status,
+        created_after=created_after, created_before=created_before,
+    )
+    sessions = _apply_session_sort(query, sort).offset(offset).limit(limit).all()
     logger.info(
-        "list_sessions returned=%d limit=%d offset=%d label=%s site=%s source=%s",
-        len(sessions), limit, offset,
-        label or "ALL", site_id or "ALL", source or "ALL",
+        "list_sessions returned=%d limit=%d offset=%d label=%s site=%s source=%s sort=%s",
+        len(sessions), limit, offset, label or "ALL", site_id or "ALL", source or "ALL", sort,
     )
     return [build_session_summary(s) for s in sessions]
+
+
+@router.get("/review-queue")
+def get_review_queue(
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=10000),
+    site_id: Optional[str] = Query(None),
+    source: Optional[str] = Query(None),
+    include_synthetic: Optional[bool] = Query(None),
+    admin: AdminPrincipal = Depends(require_permission("sessions.read")),
+    db: Session = Depends(get_db),
+):
+    """Prioritised analyst queue: disputed/uncertain/high-risk/low-confidence unreviewed sessions."""
+    query = _apply_analyst_filters(
+        db.query(SessionRecord), admin=admin, site_id=site_id, source=source,
+        include_synthetic=include_synthetic,
+    )
+    query = query.filter(
+        SessionRecord.label_trust.in_((LABEL_TRUST_UNVERIFIED, LABEL_TRUST_DISPUTED)),
+        or_(
+            SessionRecord.label_trust == LABEL_TRUST_DISPUTED,
+            SessionRecord.predicted_label == "UNCERTAIN",
+            SessionRecord.risk_score >= 35,
+            SessionRecord.confidence < 65,
+        ),
+    )
+    priority = case(
+        (SessionRecord.label_trust == LABEL_TRUST_DISPUTED, 0),
+        (SessionRecord.predicted_label == "UNCERTAIN", 1),
+        else_=2,
+    )
+    rows = (
+        query.order_by(priority, SessionRecord.risk_score.desc(),
+                       SessionRecord.confidence.asc(), SessionRecord.created_at.asc())
+        .offset(offset).limit(limit).all()
+    )
+    items = []
+    for rec in rows:
+        reasons = []
+        if rec.label_trust == LABEL_TRUST_DISPUTED:
+            reasons.append("disputed_label")
+        if rec.predicted_label == "UNCERTAIN":
+            reasons.append("uncertain_verdict")
+        if (rec.risk_score or 0) >= 70:
+            reasons.append("high_risk")
+        elif (rec.risk_score or 0) >= 35:
+            reasons.append("elevated_risk")
+        if (rec.confidence or 0) < 65:
+            reasons.append("low_confidence")
+        if rec.predicted_label == "HUMAN" and (rec.risk_score or 0) >= 35:
+            reasons.append("human_verdict_with_elevated_risk")
+        items.append({
+            "session": build_session_summary(rec).model_dump(),
+            "priority_score": round(float(rec.risk_score or 0) + (100.0 - float(rec.confidence or 0)) * 0.5, 2),
+            "reasons": reasons or ["unreviewed"],
+        })
+    return {"items": items, "count": len(items), "limit": limit, "offset": offset}
+
+
+@router.get("/export")
+def export_sessions(
+    request: Request,
+    format: str = Query("json", pattern="^(json|csv)$"),
+    limit: int = Query(500, ge=1, le=1000),
+    label: Optional[str] = Query(None),
+    site_id: Optional[str] = Query(None),
+    source: Optional[str] = Query(None),
+    include_synthetic: Optional[bool] = Query(None),
+    q: Optional[str] = Query(None, max_length=128),
+    min_risk: Optional[float] = Query(None, ge=0, le=100),
+    max_risk: Optional[float] = Query(None, ge=0, le=100),
+    label_trust: Optional[str] = Query(None, max_length=24),
+    review_status: Optional[str] = Query(None, max_length=24),
+    sort: str = Query("recent", max_length=32),
+    admin: AdminPrincipal = Depends(require_permission("sessions.read")),
+    db: Session = Depends(get_db),
+):
+    """Tenant-scoped analyst export (bounded, audited, CSV formula-safe)."""
+    query = _apply_analyst_filters(
+        db.query(SessionRecord), admin=admin, label=label, site_id=site_id,
+        source=source, include_synthetic=include_synthetic, q=q,
+        min_risk=min_risk, max_risk=max_risk, label_trust=label_trust,
+        review_status=review_status,
+    )
+    rows = _apply_session_sort(query, sort).limit(limit + 1).all()
+    truncated = len(rows) > limit
+    rows = rows[:limit]
+    completeness = _explanation_completeness_map(db, [r.session_id for r in rows])
+    exported = []
+    for rec in rows:
+        item = build_session_summary(rec).model_dump()
+        item["l1_flags"] = (rec.verdict.l1_flags if rec.verdict else []) or []
+        item["explanation_completeness"] = completeness.get(rec.session_id, "legacy_partial")
+        exported.append(item)
+    record_audit_log(
+        db, actor=admin.username, actor_user_id=admin.user_id,
+        auth_method=admin.auth_method, action="sessions.export",
+        target_type="session_export", target_id=site_id or "scoped",
+        details={"format": format, "count": len(exported), "truncated": truncated,
+                 "label": label, "source": source, "review_status": review_status},
+        client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+    )
+    db.commit()
+    if format == "csv":
+        fields = [
+            "session_id", "site_id", "visitor_id", "task", "page_path", "page_title",
+            "predicted_label", "confidence", "risk_score", "ground_truth_label",
+            "label_trust", "label_provenance", "data_source", "is_synthetic",
+            "created_at", "l1_flags", "explanation_completeness", "explanation_snippet",
+        ]
+        buffer = io.StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        for item in exported:
+            row = {k: _csv_safe(item.get(k)) for k in fields}
+            row["l1_flags"] = ";".join(item.get("l1_flags") or [])
+            writer.writerow(row)
+        return Response(
+            content=buffer.getvalue(), media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="sentineltrace-sessions.csv"'},
+        )
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "count": len(exported),
+        "truncated": truncated,
+        "sessions": exported,
+    }
 
 
 @router.get("/{session_id}/timeline")
@@ -498,6 +766,68 @@ def _build_session_detail_response(
         )
         verdict_dict["layer_evidence"] = _layer_ev
         verdict_dict["conflict_analysis"] = _conflict
+        # Prefer the explanation recorded with the verdict; only use it when it
+        # matches the current verdict, otherwise report legacy-partial honestly.
+        stored_explanation = None
+        history_rows = (
+            db.query(VerdictHistory)
+            .filter(VerdictHistory.session_id == session_id)
+            .order_by(VerdictHistory.seq.desc())
+            .limit(20)
+            .all()
+        )
+        for row in history_rows:
+            evidence = row.evidence if isinstance(row.evidence, dict) else {}
+            candidate = evidence.get("explanation")
+            if (
+                isinstance(candidate, dict)
+                and candidate.get("final_verdict") == v.final_verdict
+                and abs(float(candidate.get("confidence") or 0) - float(v.confidence or 0)) < 0.11
+                and abs(float(candidate.get("risk_score") or 0) - float(v.risk_score or 0)) < 0.11
+            ):
+                stored_explanation = candidate
+                if isinstance(evidence.get("layer_evidence"), dict):
+                    verdict_dict["layer_evidence"] = evidence["layer_evidence"]
+                if isinstance(evidence.get("conflict_analysis"), dict):
+                    verdict_dict["conflict_analysis"] = evidence["conflict_analysis"]
+                break
+        if stored_explanation is not None:
+            verdict_dict["explanation"] = stored_explanation
+            rule_evidence = (stored_explanation.get("layer_evidence") or {}).get("rule_evidence") or {}
+            verdict_dict["rule_mitigations"] = rule_evidence.get("mitigations") or []
+            anomaly_evidence = (stored_explanation.get("layer_evidence") or {}).get("anomaly_evidence") or {}
+            verdict_dict["anomaly_reasons"] = anomaly_evidence.get("reasons") or []
+        else:
+            verdict_dict["explanation"] = build_legacy_explanation(
+                final_verdict=v.final_verdict or "UNCERTAIN",
+                confidence=float(v.confidence or 0.0),
+                risk_score=float(v.risk_score or 0.0),
+                summary=v.human_explanation or "",
+                flags=v.l1_flags or [],
+                contributing_signals=v.contributing_signals or [],
+                counter_signals=v.counter_signals or [],
+                layer_evidence=_layer_ev,
+                conflict_analysis=_conflict,
+                model_version=v.model_version,
+                is_synthetic=bool(session.is_synthetic),
+                data_source=session.data_source,
+            )
+            verdict_dict["rule_mitigations"] = None
+            verdict_dict["anomaly_reasons"] = None
+    else:
+        verdict_dict = {
+            "explanation": build_legacy_explanation(
+                final_verdict=session.predicted_label or "UNCERTAIN",
+                confidence=float(session.confidence or 0.0),
+                risk_score=float(session.risk_score or 0.0),
+                summary="Analysis pending; no verdict has been recorded for this session.",
+                flags=[], contributing_signals=[], counter_signals=[],
+                layer_evidence={}, conflict_analysis={},
+                model_version=session.model_version,
+                is_synthetic=bool(session.is_synthetic),
+                data_source=session.data_source,
+            )
+        }
 
     telem_dict = {}
     if session.telemetry:
@@ -587,7 +917,10 @@ def submit_session_feedback(
         session.label_provenance = "synthetic_generator"
         session.label_confidence = 1.0
         session.label_verified_at = now
-    elif notes_str.startswith("certain_runner_label|"):
+    elif notes_str.startswith("certain_runner_label|") and admin.is_super_admin:
+        # Collector runner labels arrive with the super-admin API key. An
+        # ordinary analyst must not self-elevate provenance/trust (and thus
+        # training/export eligibility) via a magic notes prefix.
         trust_status = LABEL_TRUST_VERIFIED
         provenance = "external_benchmark"
         label_conf = 1.0
@@ -825,44 +1158,60 @@ def record_human_study_consent(
 @router.get("/{session_id}/feedback")
 def get_session_feedback(
     session_id: str,
+    history_limit: int = Query(50, ge=1, le=100),
     admin: AdminPrincipal = Depends(require_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
-    """Returns whether a session has been verified by an analyst/user and the latest feedback record."""
+    """Latest feedback plus bounded labelling history (audit trail for analysts)."""
     session = db.query(SessionRecord).filter(SessionRecord.session_id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     assert_site_access(admin, session.site_id)
 
-    latest = (
+    history_total = (
+        db.query(SessionFeedback)
+        .filter(SessionFeedback.session_id == session_id)
+        .count()
+    )
+    rows = (
         db.query(SessionFeedback)
         .filter(SessionFeedback.session_id == session_id)
         .order_by(SessionFeedback.id.desc())
-        .first()
+        .limit(history_limit)
+        .all()
     )
-    if not latest:
+
+    def _response(row):
+        return SessionFeedbackResponse(
+            id=row.id,
+            session_id=row.session_id,
+            predicted_label=row.predicted_label,
+            analyst_label=row.analyst_label,
+            is_correct=row.is_correct,
+            trust_status=row.trust_status or LABEL_TRUST_REVIEWED,
+            provenance=row.provenance or "analyst_review",
+            reviewer=row.reviewer,
+            label_confidence=float(row.label_confidence if row.label_confidence is not None else 0.9),
+            notes=row.notes or "",
+            created_at=row.created_at.isoformat() if row.created_at else "",
+        )
+
+    if not rows:
         return {
             "verified": False,
             "label_trust": session.label_trust or LABEL_TRUST_UNVERIFIED,
             "label_provenance": session.label_provenance or "unlabeled",
             "feedback": None,
+            "history": [],
+            "history_total": 0,
         }
 
+    latest = rows[0]
     return {
         "verified": (latest.trust_status or LABEL_TRUST_REVIEWED) in (LABEL_TRUST_VERIFIED, LABEL_TRUST_REVIEWED, LABEL_TRUST_SYNTHETIC),
         "label_trust": session.label_trust or latest.trust_status or LABEL_TRUST_UNVERIFIED,
         "label_provenance": session.label_provenance or latest.provenance or "unlabeled",
-        "feedback": SessionFeedbackResponse(
-            id=latest.id,
-            session_id=latest.session_id,
-            predicted_label=latest.predicted_label,
-            analyst_label=latest.analyst_label,
-            is_correct=latest.is_correct,
-            trust_status=latest.trust_status or LABEL_TRUST_REVIEWED,
-            provenance=latest.provenance or "analyst_review",
-            reviewer=latest.reviewer,
-            label_confidence=float(latest.label_confidence if latest.label_confidence is not None else 0.9),
-            notes=latest.notes or "",
-            created_at=latest.created_at.isoformat() if latest.created_at else "",
-        ),
+        "feedback": _response(latest),
+        "history": [_response(row) for row in rows],
+        "history_total": history_total,
     }
