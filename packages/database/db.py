@@ -142,13 +142,10 @@ def _add_missing_columns_and_indexes() -> None:
                 "WHERE notes LIKE 'consented_human_study%' "
                 "AND (trust_status IS NULL OR trust_status != 'UNVERIFIED')"
             ))
-            # Collector runner labels -> VERIFIED / external_benchmark
-            conn.execute(text(
-                "UPDATE session_feedback "
-                "SET trust_status = 'VERIFIED', provenance = 'external_benchmark', label_confidence = 1.0 "
-                "WHERE notes LIKE 'certain_runner_label|%' "
-                "AND (trust_status IS NULL OR trust_status != 'VERIFIED' OR provenance != 'external_benchmark')"
-            ))
+            # NOTE: collector runner labels are elevated only at submission
+            # time by the super-admin collector key (see sessions feedback).
+            # A notes prefix alone must never re-elevate trust on startup,
+            # or any analyst could forge VERIFIED provenance.
             # Feedback rows attached to synthetic sessions -> SYNTHETIC
             if "sessions" in existing_tables:
                 conn.execute(text(

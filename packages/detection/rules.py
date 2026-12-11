@@ -195,6 +195,47 @@ class RuleEngine:
         rule_score = max(0.0, min(100.0, risk))
         return round(rule_score, 2), flags, mitigations
 
+    def evaluate_detailed(self, features: Dict[str, Any]) -> Dict[str, Any]:
+        """Same scoring as evaluate(), plus applied points and clamp transparency."""
+        score, flags, mitigations = self.evaluate(features)
+        points_by_code = {
+            "DOM_CLICKS_WITHOUT_MOUSE_TRAJECTORY": self.config["zero_mouse_with_clicks_penalty"],
+            "ABNORMAL_LINEAR_MOUSE_PATH": self.config["perfect_straightness_penalty"],
+            "SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE": self.config["uniform_keystrokes_penalty"],
+            "UNTRUSTED_SYNTHETIC_EVENTS": 35.0,
+            "PROGRAMMATIC_INPUT_INJECTION": 25.0,
+            "IMPOSSIBLE_SUB_SECOND_TASK_COMPLETION": self.config["instant_completion_penalty"],
+            "SUPERHUMAN_FIRST_ACTION_LATENCY": self.config["superhuman_reaction_penalty"],
+            "PLANNING_PAUSE_DELIBERATION_PATTERN": 0.0,
+            "SEGMENTED_GOAL_DIRECTED_TRAJECTORY": 0.0,
+            "ARTIFICIAL_GAUSSIAN_JITTER_DETECTED": 35.0,
+            "LLM_TOKEN_INFERENCE_DELIBERATION_CADENCE": 0.0,
+            "AUTOMATION_BROWSER_ENV_DETECTED": self.config["webdriver_supporting_penalty"],
+            "NOTE_ENV_SIGNAL_SUPPORTING_ONLY": 0.0,
+            "MOBILE_TOUCH_INTERACTION": 0.0,
+            "ACCESSIBILITY_KEYBOARD_NAVIGATION": 0.0,
+            "NATURAL_MOUSE_MICRO_JITTER_DETECTED": -self.config["human_micro_correction_bonus"],
+            "FITTS_LAW_HOMING_DECELERATION_DETECTED": -20.0,
+            "ORGANIC_KEYSTROKE_TIMING_VARIATION": -self.config["human_keystroke_jitter_bonus"],
+            "NATURAL_COGNITIVE_DWELL_TIME": -self.config["human_dwell_bonus"],
+        }
+        contributions = [
+            {"code": code, "kind": "flag", "points": float(points_by_code.get(code, 0.0))}
+            for code in flags
+        ] + [
+            {"code": code, "kind": "mitigation", "points": float(points_by_code.get(code, 0.0))}
+            for code in mitigations
+        ]
+        raw_score = round(sum(item["points"] for item in contributions), 2)
+        return {
+            "score": score,
+            "raw_score": raw_score,
+            "clamp_adjustment": round(score - raw_score, 2),
+            "flags": flags,
+            "mitigations": mitigations,
+            "contributions": contributions,
+        }
+
 
 
 

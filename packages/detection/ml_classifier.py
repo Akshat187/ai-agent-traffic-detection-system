@@ -874,6 +874,71 @@ class BehavioralClassifier:
 
         return "UNCERTAIN", 33.0, {c: 0.33 for c in CLASS_LABELS}
 
+    def explain_features(
+        self, features: Dict[str, Any], predicted_label: str, top_n: int = 8
+    ) -> Dict[str, Any]:
+        """Per-session occlusion explanation for the ML layer.
+
+        Candidates are the highest global-importance features. Each candidate
+        is replaced with the explicit reference value 0.0 in one batched
+        prediction; delta is the change in calibrated probability for the ML
+        predicted class. This is a model-sensitivity audit, not causal proof
+        and deltas are not expected to sum to the probability.
+        """
+        caveat = (
+            "Occlusion deltas describe this model's sensitivity to replacing a "
+            "feature with 0.0; they are not causal evidence and need not sum "
+            "to the class probability."
+        )
+        if not self.is_trained or (self.sklearn_model is None and not self.native_trees):
+            return {
+                "available": False,
+                "method": "occlusion_to_zero_unavailable_heuristic_fallback",
+                "predicted_label": predicted_label,
+                "top_features": [],
+                "global_feature_importance": [],
+                "caveat": caveat,
+            }
+        importance = self.get_feature_importance()
+        importance_by_feature = {
+            item["feature"]: float(item.get("importance", 0.0)) for item in importance
+        }
+        candidates = [item["feature"] for item in importance[: max(1, top_n)]]
+        if not candidates:
+            candidates = list(self.feature_names[: max(1, top_n)])
+        base_vec = self.extract_feature_vector(features)
+        vectors = [base_vec]
+        for name in candidates:
+            vec = list(base_vec)
+            vec[self.feature_names.index(name)] = 0.0
+            vectors.append(vec)
+        raw_batch = self._raw_proba_batch(vectors)
+        calibrated = [
+            self.apply_calibration(p) if self.is_calibrated else p for p in raw_batch
+        ]
+        base_probability = float(calibrated[0].get(predicted_label, 0.0)) if calibrated else 0.0
+        rows = []
+        for name, probs in zip(candidates, calibrated[1:]):
+            occluded_probability = float(probs.get(predicted_label, 0.0))
+            rows.append({
+                "feature": name,
+                "value": round(float(features.get(name, 0.0)), 6),
+                "reference_value": 0.0,
+                "global_importance": round(importance_by_feature.get(name, 0.0), 6),
+                "probability_delta": round(base_probability - occluded_probability, 6),
+                "occluded_probability": round(occluded_probability, 6),
+            })
+        rows.sort(key=lambda item: (-abs(item["probability_delta"]), item["feature"]))
+        return {
+            "available": True,
+            "method": "batched_occlusion_to_zero",
+            "predicted_label": predicted_label,
+            "base_probability": round(base_probability, 6),
+            "top_features": rows,
+            "global_feature_importance": importance[:10],
+            "caveat": caveat,
+        }
+
     def get_feature_importance(
         self, feature_names: Optional[List[str]] = None
     ) -> List[Dict[str, Any]]:
