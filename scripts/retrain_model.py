@@ -41,12 +41,9 @@ REAL_FEEDBACK_WEIGHT = 8  # Oversampling factor so real feedback outweighs synth
 
 
 def _load_artifact(path: Path) -> Any:
-    try:
-        import joblib
-        return joblib.load(path)
-    except ImportError:
-        with open(path, "rb") as fp:
-            return pickle.load(fp)
+    from packages.detection.model_artifact import load_artifact
+
+    return load_artifact(path)
 
 
 def _load_feedback_samples(clf: BehavioralClassifier) -> List[Tuple[List[float], str, str]]:

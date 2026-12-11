@@ -278,7 +278,7 @@ def verify_pbkdf2_password(password: str, encoded_hash: str) -> bool:
         if scheme != "pbkdf2_sha256":
             return False
         iterations = int(iter_str)
-        if iterations < 10_000:
+        if iterations < 10_000 or iterations > 2_000_000:
             return False
         dk = hashlib.pbkdf2_hmac(
             "sha256",
@@ -940,7 +940,9 @@ def extract_client_ip(conn: HTTPConnection) -> str:
     if os.getenv("TRUST_PROXY_HEADERS", "False").lower() in ("true", "1"):
         fwd = conn.headers.get("x-forwarded-for")
         if fwd:
-            return fwd.split(",")[0].strip()
+            # Right-most entry is what the nearest trusted proxy saw;
+            # left-most is client-supplied and spoofable.
+            return fwd.split(",")[-1].strip()
     return conn.client.host if conn.client else "unknown"
 
 

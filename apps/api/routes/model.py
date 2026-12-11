@@ -141,12 +141,9 @@ def trigger_model_retrain(
 
     if promoted and model_path.exists():
         try:
-            try:
-                import joblib
-                artifact = joblib.load(model_path)
-            except ImportError:
-                with open(model_path, "rb") as fp:
-                    artifact = pickle.load(fp)
+            from packages.detection.model_artifact import load_artifact
+
+            artifact = load_artifact(model_path)
             new_clf = artifact["classifier"] if isinstance(artifact, dict) else artifact
             if isinstance(new_clf, BehavioralClassifier):
                 engine.ml = new_clf

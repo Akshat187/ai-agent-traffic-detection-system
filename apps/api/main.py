@@ -19,6 +19,7 @@ from sqlalchemy import text
 import packages.database.db as db_module
 from packages.database.models import SessionRecord, SiteRecord
 from apps.api.auth import (
+    ADMIN_COOKIE_NAME,
     AdminLoginRedirectException,
     AdminPrincipal,
     LEGACY_DEFAULT_SITE_KEYS,
@@ -98,7 +99,6 @@ def _ensure_default_sites(db):
     extension_origin_policy = (
         os.getenv("EXTENSION_ALLOWED_ORIGINS", "").strip()
         or settings.EXTENSION_ALLOWED_ORIGINS
-        or "chrome-extension://*"
     )
     enforce_existing_tightening = bool(
         os.getenv("DEFAULT_SITE_ALLOWED_ORIGINS", "").strip()
@@ -117,7 +117,8 @@ def _ensure_default_sites(db):
             "site_id": settings.EXTENSION_SITE_ID,
             "name": "WebSense Chrome Extension",
             "allowed_origins": extension_origin_policy,
-            "is_active": True,
+            # Inactive until an explicit extension origin is configured.
+            "is_active": bool(extension_origin_policy),
         },
     ]
     for site_data in default_sites:
@@ -141,7 +142,21 @@ def _ensure_default_sites(db):
             except Exception:
                 # Sibling worker provisioned this default site concurrently; reload and continue.
                 existing = db.query(SiteRecord).filter(SiteRecord.site_id == site_data["site_id"]).first()
-        if existing and enforce_existing_tightening and (existing.allowed_origins or "").strip() in ("", "*"):
+        if existing and site_data["site_id"] == settings.EXTENSION_SITE_ID:
+            if (existing.allowed_origins or "").strip() in ("chrome-extension://*", "*") and not extension_origin_policy:
+                # Retire the old insecure wildcard default.
+                existing.allowed_origins = ""
+                existing.is_active = False
+                record_audit_log(
+                    db, actor="system", auth_method="system",
+                    action="site.origins.hardened", target_type="site",
+                    target_id=site_data["site_id"],
+                    details={"allowed_origins": "", "reason": "extension wildcard default retired"},
+                )
+            elif extension_origin_policy and not (existing.allowed_origins or "").strip():
+                existing.allowed_origins = extension_origin_policy
+                existing.is_active = True
+        if existing and enforce_existing_tightening and (existing.allowed_origins or "").strip() in ("", "*") and site_data["allowed_origins"]:
             existing.allowed_origins = site_data["allowed_origins"]
             record_audit_log(
                 db,
@@ -323,6 +338,64 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+
+class _BodySizeLimitMiddleware:
+    """Reject oversized request bodies before FastAPI parses them (DoS)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        try:
+            max_bytes = int(os.getenv("MAX_REQUEST_BODY_BYTES", "") or settings.MAX_REQUEST_BODY_BYTES)
+        except ValueError:
+            max_bytes = settings.MAX_REQUEST_BODY_BYTES
+        headers = dict(scope.get("headers") or [])
+        length = headers.get(b"content-length")
+        if length is not None:
+            try:
+                if int(length) > max_bytes:
+                    await self._reject(send)
+                    return
+            except ValueError:
+                pass
+        seen = 0
+        exceeded = False
+
+        async def counting_receive():
+            nonlocal seen, exceeded
+            message = await receive()
+            if message.get("type") == "http.request":
+                seen += len(message.get("body") or b"")
+                if seen > max_bytes:
+                    exceeded = True
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def guarded_send(message):
+            if exceeded and message.get("type") == "http.response.start":
+                await self._reject(send)
+                return
+            if not exceeded:
+                await send(message)
+
+        await self.app(scope, counting_receive, guarded_send)
+
+    async def _reject(self, send):
+        body = b'{"detail":"Request body too large."}'
+        await send({
+            "type": "http.response.start", "status": 413,
+            "headers": [(b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode())],
+        })
+        await send({"type": "http.response.body", "body": body})
+
+
+app.add_middleware(_BodySizeLimitMiddleware)
+
 def _current_admin_cors_origins() -> list[str]:
     """Resolves allowed CORS origins dynamically so env overrides apply immediately."""
     raw = os.getenv("CORS_ORIGINS")
@@ -409,11 +482,28 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
         metrics_registry.record_http(method, resp.status_code)
         return resp
 
+    # CSRF defence-in-depth: cookie-authenticated mutations must come from
+    # this origin or an explicitly allowed admin origin. SameSite=Lax alone
+    # does not cover same-site subdomain attackers. API-key clients without
+    # the session cookie are unaffected.
+    if (
+        method in ("POST", "PUT", "PATCH", "DELETE")
+        and path.startswith("/api/")
+        and request.cookies.get(ADMIN_COOKIE_NAME)
+        and origin
+    ):
+        from urllib.parse import urlparse as _urlparse
+        origin_host = _urlparse(origin).netloc.lower()
+        if origin_host != (request.headers.get("host") or "").lower() and not _is_admin_origin_allowed(origin):
+            resp = JSONResponse({"detail": "Cross-origin request rejected."}, status_code=403)
+            metrics_registry.record_http(method, resp.status_code)
+            return resp
+
     response = await call_next(request)
 
     if origin and not is_sdk_script:
         if is_sdk_ingest:
-            if response.status_code < 400:
+            if response.status_code < 400 and _is_ingest_origin_allowed(origin):
                 response.headers["Access-Control-Allow-Origin"] = origin
                 response.headers.setdefault("Vary", "Origin")
         elif _is_admin_origin_allowed(origin):
@@ -723,7 +813,14 @@ def _safe_next_path(raw_next: str | None) -> str:
     if not raw_next:
         return "/dashboard"
     cleaned = raw_next.strip()
-    if cleaned.startswith("/") and not cleaned.startswith("//"):
+    # WHATWG URL parsing treats "\\" as "/" and strips tabs/newlines, so
+    # "/\\evil.com" and "/\t/evil.com" are protocol-relative in browsers.
+    if (
+        cleaned.startswith("/")
+        and not cleaned.startswith("//")
+        and "\\" not in cleaned
+        and not any(ord(c) < 0x20 or ord(c) == 0x7F for c in cleaned)
+    ):
         return cleaned
     return "/dashboard"
 

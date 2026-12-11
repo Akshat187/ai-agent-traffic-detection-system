@@ -106,6 +106,14 @@ def _public_origin(request: Request) -> str:
                 .strip()
             )
             return f"{proto}://{fwd_host.split(',')[0].strip()}".rstrip("/")
+    host = (request.url.hostname or "").lower()
+    if host not in ("localhost", "127.0.0.1", "::1", "testserver"):
+        # Host-header poisoning: never build reset/invite links from an
+        # attacker-controlled Host when no canonical origin is configured.
+        raise HTTPException(
+            status_code=503,
+            detail="PUBLIC_BASE_URL must be configured to send account links.",
+        )
     return str(request.base_url).rstrip("/")
 
 

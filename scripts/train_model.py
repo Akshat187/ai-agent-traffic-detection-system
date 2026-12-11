@@ -70,6 +70,10 @@ def _save_artifact(artifact: Any, output_path: Path) -> None:
     except ImportError:
         with open(output_path, "wb") as fp:
             pickle.dump(artifact, fp)
+    # Integrity sidecar verified before any future unpickling.
+    from packages.detection.model_artifact import write_sidecar
+
+    write_sidecar(output_path)
 
 
 def load_labeled_dataset_with_subtypes(

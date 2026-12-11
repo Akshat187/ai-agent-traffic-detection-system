@@ -78,6 +78,14 @@ def _public_origin(request: Request) -> str:
                 .strip()
             )
             return f"{proto}://{fwd_host.split(',')[0].strip()}".rstrip("/")
+    host = (request.url.hostname or "").lower()
+    if host not in ("localhost", "127.0.0.1", "::1", "testserver"):
+        # Host-header poisoning: never build reset/invite links from an
+        # attacker-controlled Host when no canonical origin is configured.
+        raise HTTPException(
+            status_code=503,
+            detail="PUBLIC_BASE_URL must be configured to send account links.",
+        )
     return str(request.base_url).rstrip("/")
 
 
@@ -125,6 +133,18 @@ def _serialize_invitation(inv: UserInvitation) -> InvitationSummaryResponse:
         created_at=inv.created_at.isoformat() if inv.created_at else "",
         invited_by_user_id=inv.invited_by_user_id,
     )
+
+
+def _assert_can_manage_target(principal, user) -> None:
+    """Non-Super-Admins may not mutate equal/higher-ranked users (any field)."""
+    if principal.is_super_admin or principal.user_id == user.id:
+        return
+    target_rank = int(user.role.hierarchy_rank) if user.role else 0
+    if target_rank >= int(principal.hierarchy_rank):
+        raise HTTPException(
+            status_code=403,
+            detail="Cannot modify a user with equal or higher role.",
+        )
 
 
 def _count_active_super_admins(
@@ -288,11 +308,18 @@ def invite_user(
     )
 
     now = _utcnow()
-    # Revoke any superseded pending invitations for this email
-    db.query(UserInvitation).filter(
+    # Revoke superseded pending invitations for this email from the same
+    # issuer only (Super Admin may supersede anyone's): a lower-privileged
+    # inviter must not cancel a Super Admin's invitation.
+    supersede = db.query(UserInvitation).filter(
         UserInvitation.email == email_clean,
         UserInvitation.status == "pending",
-    ).update({UserInvitation.status: "revoked"}, synchronize_session=False)
+    )
+    if not principal.is_super_admin:
+        supersede = supersede.filter(
+            UserInvitation.invited_by_user_id == principal.user_id
+        )
+    supersede.update({UserInvitation.status: "revoked"}, synchronize_session=False)
 
     raw_token = generate_opaque_token()
     ttl_hours = max(1, int(settings.INVITE_TOKEN_TTL_HOURS))
@@ -546,6 +573,8 @@ def update_user(
                 status_code=400, detail="You cannot deactivate your own account."
             )
 
+    _assert_can_manage_target(principal, user)
+
     if payload.full_name is not None:
         cleaned = payload.full_name.strip()
         if not cleaned:
@@ -721,6 +750,7 @@ def revoke_user_sessions_endpoint(
     user = db.query(UserRecord).filter(UserRecord.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
+    _assert_can_manage_target(principal, user)
     count = revoke_all_user_sessions(db, user, reason="admin_revoked_sessions")
     record_audit_log(
         db,
@@ -801,6 +831,10 @@ def update_role_permissions(
     db: Session = Depends(get_db),
 ):
     """Updates role permission toggles (Super Admin only; Super Admin role remains locked full-access)."""
+    if not principal.is_super_admin:
+        # A delegated roles.manage holder must not grant their own role
+        # every permission (self-escalation).
+        raise HTTPException(status_code=403, detail="Only Super Admin can change role permissions.")
     ensure_default_rbac_seeded(db)
     role = (
         db.query(RoleRecord)

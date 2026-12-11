@@ -105,7 +105,7 @@ def test_study_consent_rejects_wrong_site_and_visitor_mismatch(client, db_sessio
     # 1. Wrong site (Chrome extension site)
     sid_ext = f"gt_wrongsite_{uuid.uuid4().hex[:8]}"
     p_ext = _make_study_payload(session_id=sid_ext, site_id=settings.EXTENSION_SITE_ID)
-    assert client.post("/api/v1/sessions", json=p_ext).status_code == 200
+    assert client.post("/api/v1/sessions", json=p_ext, headers={"Origin": "chrome-extension://testextension"}).status_code == 200
     r_ext = client.post(f"/api/v1/sessions/{sid_ext}/study-consent", json={"consent_granted": True})
     assert r_ext.status_code == 403
     assert db_session.query(ConsentRecord).filter_by(session_id=sid_ext).first() is None
@@ -136,7 +136,7 @@ def test_study_consent_rejects_low_quality_and_synthetic_sessions(client, db_ses
     synth_payload["session_id"] = sid_synth
     synth_payload["site_id"] = settings.STUDY_SITE_ID
     assert client.post("/api/v1/sessions", json=synth_payload).status_code == 200
-    r_synth = client.post(f"/api/v1/sessions/{sid_synth}/study-consent", json={"consent_granted": True})
+    r_synth = client.post(f"/api/v1/sessions/{sid_synth}/study-consent", json={"consent_granted": True, "visitor_id": synth_payload.get("visitor_id")})
     assert r_synth.status_code == 422
 
     # 2. Insufficient events / low-signal session
@@ -162,7 +162,7 @@ def test_study_consent_rejects_low_quality_and_synthetic_sessions(client, db_ses
         "task_actions": [],
     }
     assert client.post("/api/v1/sessions", json=low_payload).status_code == 200
-    r_low = client.post(f"/api/v1/sessions/{sid_low}/study-consent", json={"consent_granted": True})
+    r_low = client.post(f"/api/v1/sessions/{sid_low}/study-consent", json={"consent_granted": True, "visitor_id": "vis_gt_low"})
     assert r_low.status_code == 422
     assert db_session.query(ConsentRecord).filter_by(session_id=sid_low).first() is None
 
@@ -179,7 +179,7 @@ def test_study_consent_quarantines_automated_conflict_as_disputed(client, db_ses
 
     res = client.post(
         f"/api/v1/sessions/{sid_bot}/study-consent",
-        json={"consent_granted": True, "consent_timestamp": "2099-01-01T00:00:00Z"},
+        json={"consent_granted": True, "visitor_id": "vis_gt_integrity_01", "consent_timestamp": "2099-01-01T00:00:00Z"},
     )
     assert res.status_code == 422
 
@@ -195,7 +195,7 @@ def test_study_consent_quarantines_automated_conflict_as_disputed(client, db_ses
     assert consent.rejection_reason
 
     # Subsequent consent attempt is blocked with 409 Conflict
-    dup = client.post(f"/api/v1/sessions/{sid_bot}/study-consent", json={"consent_granted": True})
+    dup = client.post(f"/api/v1/sessions/{sid_bot}/study-consent", json={"consent_granted": True, "visitor_id": "vis_gt_integrity_01"})
     assert dup.status_code == 409
 
 
@@ -237,7 +237,7 @@ def test_verified_consent_server_timestamp_and_duplicate_guard(client, db_sessio
     assert row["consent_recorded"] is True
 
     # Duplicate consent rejected cleanly without creating duplicate feedback
-    dup = client.post(f"/api/v1/sessions/{sid}/study-consent", json={"consent_granted": True})
+    dup = client.post(f"/api/v1/sessions/{sid}/study-consent", json={"consent_granted": True, "visitor_id": "vis_verified_real_human"})
     assert dup.status_code == 409
     fb_count = db_session.query(SessionFeedback).filter_by(session_id=sid).count()
     assert fb_count == 1

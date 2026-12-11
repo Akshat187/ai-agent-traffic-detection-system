@@ -18,6 +18,9 @@ TEST_ADMIN_PASSWORD = os.environ.setdefault("ADMIN_PASSWORD", "TestOnlyAdminPass
 TEST_ADMIN_API_KEY = os.environ.setdefault("ADMIN_API_KEY", "test_only_admin_key_sentinel_2026")
 os.environ.setdefault("ADMIN_SESSION_SECRET", "test_only_session_signing_secret_sentinel_2026")
 os.environ.setdefault("CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000")
+# Tests ingest synthetic payloads without a site; production default is
+# ALLOW_ANONYMOUS_INGEST=false (Phase 4). Explicit opt-in for the suite.
+os.environ.setdefault("ALLOW_ANONYMOUS_INGEST", "true")
 TEST_ADMIN_HEADERS = {"X-Admin-Key": TEST_ADMIN_API_KEY}
 
 import packages.database.db as db_module
@@ -96,7 +99,7 @@ def setup_test_database(test_db_path):
             {
                 "site_id": settings.EXTENSION_SITE_ID,
                 "name": "WebSense Chrome Extension",
-                "allowed_origins": "*",
+                "allowed_origins": "chrome-extension://testextension",
                 "is_active": True,
             },
         ]

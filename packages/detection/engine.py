@@ -230,18 +230,13 @@ class DecisionEngine:
     def _bootstrap_ml(self):
         """Loads pre-trained behavioral classifier artifact if present, else trains on disjoint procedural seeds (NEVER dev or frozen test data)."""
         try:
-            import pickle
             from packages.core.features import extract_all_features
+            from packages.detection.model_artifact import load_artifact
 
             model_path = Path(__file__).resolve().parent.parent.parent / "models" / "behavioral_v1.2.joblib"
             if model_path.exists():
                 try:
-                    try:
-                        import joblib
-                        artifact = joblib.load(model_path)
-                    except ImportError:
-                        with open(model_path, "rb") as mf:
-                            artifact = pickle.load(mf)
+                    artifact = load_artifact(model_path)
                     loaded_clf = (
                         artifact["classifier"]
                         if isinstance(artifact, dict) and "classifier" in artifact

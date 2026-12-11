@@ -163,8 +163,10 @@ def origin_matches_policy(origin: Optional[str], allowed_origins: Optional[str])
         if allowed == "chrome-extension://*" and scheme == "chrome-extension":
             return True
         if allowed.startswith("*."):
+            # Scheme-bound: wildcard subdomains match https origins only,
+            # never http or chrome-extension with a matching hostname.
             suffix = allowed[1:]  # e.g. ".example.com"
-            if hostname and hostname.endswith(suffix) and len(hostname) > len(suffix):
+            if scheme == "https" and hostname and hostname.endswith(suffix) and len(hostname) > len(suffix):
                 return True
     return False
 

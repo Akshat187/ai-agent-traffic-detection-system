@@ -1,4 +1,11 @@
 # SentinelTrace — Audit Report
+
+> **Historical document (2026-08-31), superseded.** Findings below describe
+> the repository at that date and many are fixed. Current security state is
+> tracked in the phased roadmap reports (Phase 1 PR #4 review, Phase 2
+> production hardening PR #5, Phase 3 worker reliability PR #6, Phase 4 API
+> security hardening). Do not treat this file as a current audit.
+
 **Date:** 2026-08-31  
 **Auditor:** Antigravity  
 **Scope:** Full repository — frontend, backend, database, telemetry, ML pipeline, tests, deployment, documentation
