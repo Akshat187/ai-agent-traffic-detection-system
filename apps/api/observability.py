@@ -25,7 +25,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
-from sqlalchemy import func, text
+from sqlalchemy import exists, func, text
 from sqlalchemy.exc import OperationalError
 
 import packages.database.db as db_module
@@ -312,6 +312,7 @@ class MetricsRegistry:
         spool_dropped: int = 0,
         delivery_lag_ms: Optional[float] = None,
         delivery_failures: int = 0,
+        failed_retries: int = 0,
         recovery_events: int = 0,
         catchup_requests: int = 0,
         spool_overflows: int = 0,
@@ -336,6 +337,8 @@ class MetricsRegistry:
                 self._add_delta_locked("ws_persist_err_total", float(persist_errors))
             if retries:
                 self._add_delta_locked("ws_retry_total", float(retries))
+            if failed_retries:
+                self._add_delta_locked("ws_retry_fail_total", float(failed_retries))
             if acks:
                 self._add_delta_locked("ws_ack_total", float(acks))
             if duplicate_acks:
@@ -1167,6 +1170,7 @@ class MetricsRegistry:
 
         return {
             "queue_depth": int(queue_depth),
+            "pending_events": int(queue_depth),
             "unpromoted_events": int(unpromoted_count),
             "cursor_backlog_events": int(cursor_backlog_events),
             "active_consumers": int(active_consumers),
@@ -1178,6 +1182,12 @@ class MetricsRegistry:
             "spool_capacity": int(spool_capacity),
             "spool_utilization_pct": spool_utilization_pct,
             "spool_utilization_ratio": spool_utilization_ratio,
+            "spool_durable": bool(ws_status.get("spool_durable", True)),
+            "spool_last_error": ws_status.get("spool_last_error"),
+            "spool_write_failures": int(ws_status.get("spool_write_failures", 0)),
+            "spool_dropped_count": int(
+                ws_status.get("spool_dropped_count", ws_status.get("spool_dropped", 0))
+            ),
             "oldest_pending_event_age_seconds": oldest_pending_age_sec,
             "last_delivery_lag_ms": round(ws_last_lag_ms, 2),
             "last_ack_processing_delay_ms": round(ws_last_ack_delay_ms, 2),
@@ -1359,14 +1369,22 @@ class MetricsRegistry:
         )
         alert_summary = alert_manager.get_summary()
 
-        spool_dropped = int(round(counters.get("ws_spool_drop_total", 0.0)))
+        spool_dropped = max(
+            int(round(counters.get("ws_spool_drop_total", 0.0))),
+            int(ws_durable.get("spool_dropped_count", 0)),
+        )
         spool_overflows = int(round(counters.get("ws_spool_overflow_total", 0.0)))
-        spool_write_failures = int(round(counters.get("ws_spool_write_err_total", 0.0)))
+        spool_write_failures = max(
+            int(round(counters.get("ws_spool_write_err_total", 0.0))),
+            int(ws_durable.get("spool_write_failures", 0)),
+        )
+        spool_durable = bool(ws_durable.get("spool_durable", True))
         spool_replay_success = int(round(counters.get("ws_spool_replay_ok_total", 0.0)))
         spool_replay_failures = int(
             round(counters.get("ws_spool_replay_err_total", 0.0))
         )
         ws_delivery_failures = int(round(counters.get("ws_deliv_fail_total", 0.0)))
+        ws_failed_retries = int(round(counters.get("ws_retry_fail_total", 0.0)))
         ws_recovery_events = int(round(counters.get("ws_recovery_total", 0.0)))
         ws_catchup_requests = int(round(counters.get("ws_catchup_req_total", 0.0)))
         spool_util_pct = float(ws_durable.get("spool_utilization_pct", 0.0))
@@ -1394,6 +1412,7 @@ class MetricsRegistry:
             overall_condition = "unavailable"
         elif (
             (redis_probe["configured"] and redis_probe["status"] != "healthy")
+            or not spool_durable
             or stale_workers > 0
             or warning_workers > 0
             or spool_util_pct >= float(settings.SPOOL_CRITICAL_PCT)
@@ -1403,6 +1422,7 @@ class MetricsRegistry:
             realtime_state = (
                 "degraded"
                 if (redis_probe["configured"] and redis_probe["status"] != "healthy")
+                or not spool_durable
                 or spool_util_pct >= float(settings.SPOOL_WARN_PCT)
                 or delivery_lag_seconds >= float(settings.WS_DELIVERY_LAG_WARN_SECONDS)
                 else "healthy"
@@ -1459,7 +1479,8 @@ class MetricsRegistry:
             workers_health_level = "unknown"
 
         if (
-            spool_util_pct >= float(settings.SPOOL_CRITICAL_PCT)
+            not spool_durable
+            or spool_util_pct >= float(settings.SPOOL_CRITICAL_PCT)
             or spool_dropped > 0
             or spool_overflows > 0
             or spool_write_failures > 0
@@ -1509,6 +1530,7 @@ class MetricsRegistry:
                     ),
                     "cluster_connections": cluster_ws_connections,
                     "queue_depth": ws_durable["queue_depth"],
+                    "pending_events": ws_durable["queue_depth"],
                     "unpromoted_events": ws_durable["unpromoted_events"],
                     "cursor_backlog_events": ws_durable["cursor_backlog_events"],
                     "active_consumers": ws_durable["active_consumers"],
@@ -1516,6 +1538,7 @@ class MetricsRegistry:
                     "min_cursor_seq": ws_durable["min_cursor_seq"],
                     "cursor_lag_events": ws_durable["cursor_lag_events"],
                     "oldest_pending_event_age_seconds": oldest_age_sec,
+                    "oldest_unacked_event_age_seconds": oldest_age_sec,
                     "events_published": int(round(counters.get("ws_pub_total", 0.0))),
                     "events_persisted": int(
                         round(counters.get("ws_persisted_total", 0.0))
@@ -1526,6 +1549,7 @@ class MetricsRegistry:
                     "events_delivered": int(round(counters.get("ws_deliv_total", 0.0))),
                     "events_deduped": int(round(counters.get("ws_dedup_total", 0.0))),
                     "events_retried": int(round(counters.get("ws_retry_total", 0.0))),
+                    "failed_retries": ws_failed_retries,
                     "events_acked": int(round(counters.get("ws_ack_total", 0.0))),
                     "duplicate_acks": int(round(counters.get("ws_ack_dup_total", 0.0))),
                     "catchup_sent": int(round(counters.get("ws_catchup_total", 0.0))),
@@ -1536,6 +1560,8 @@ class MetricsRegistry:
                     "spool_dropped": spool_dropped,
                     "spool_overflow_count": spool_overflows,
                     "spool_write_failures": spool_write_failures,
+                    "spool_durable": spool_durable,
+                    "spool_last_error": ws_durable.get("spool_last_error"),
                     "spool_replay_success": spool_replay_success,
                     "spool_replay_failures": spool_replay_failures,
                     "spooled_queue_depth": ws_durable["spooled_queue_depth"],
@@ -1735,6 +1761,19 @@ class MetricsRegistry:
             )
         else:
             alert_manager.resolve_alert("spool:capacity")
+
+        if not bool(rt_info.get("spool_durable", True)):
+            alert_manager.emit_alert(
+                alert_key="spool:write_failure",
+                severity="critical",
+                component="spool",
+                event_type="spool_write_failure",
+                message="WebSocket disk-outage WAL spool is non-durable or unwritable.",
+                details={
+                    "spool_last_error": rt_info.get("spool_last_error") or "SpoolUnwritable",
+                    "spool_write_failures": int(rt_info.get("spool_write_failures", 0)),
+                },
+            )
 
         if int(rt_info.get("spool_dropped", 0)) > 0 or int(
             rt_info.get("spool_overflow_count", 0)
@@ -1972,9 +2011,30 @@ class MetricsRegistry:
                 "# HELP sentineltrace_websocket_spool_dropped_total Realtime events dropped after in-memory spool overflow",
                 "# TYPE sentineltrace_websocket_spool_dropped_total counter",
                 f'sentineltrace_websocket_spool_dropped_total {rt_info["spool_dropped"]}',
-                "# HELP sentineltrace_websocket_spool_depth Current volatile in-memory spooled event backlog",
+                "# HELP sentineltrace_websocket_spool_depth Current disk-outage spooled event backlog",
                 "# TYPE sentineltrace_websocket_spool_depth gauge",
                 f'sentineltrace_websocket_spool_depth {rt_info["spooled_queue_depth"]}',
+                "# HELP sentineltrace_websocket_spool_capacity Configured maximum disk WAL spool capacity",
+                "# TYPE sentineltrace_websocket_spool_capacity gauge",
+                f'sentineltrace_websocket_spool_capacity {rt_info["spool_capacity"]}',
+                "# HELP sentineltrace_websocket_spool_utilization_pct Percentage of disk WAL spool capacity currently used",
+                "# TYPE sentineltrace_websocket_spool_utilization_pct gauge",
+                f'sentineltrace_websocket_spool_utilization_pct {float(rt_info["spool_utilization_pct"]):.2f}',
+                "# HELP sentineltrace_websocket_spool_durable Whether disk WAL spool writes are healthy (1=durable, 0=degraded)",
+                "# TYPE sentineltrace_websocket_spool_durable gauge",
+                f'sentineltrace_websocket_spool_durable {1 if rt_info["spool_durable"] else 0}',
+                "# HELP sentineltrace_websocket_spool_write_failures_total Failed disk WAL spool write attempts",
+                "# TYPE sentineltrace_websocket_spool_write_failures_total counter",
+                f'sentineltrace_websocket_spool_write_failures_total {rt_info["spool_write_failures"]}',
+                "# HELP sentineltrace_websocket_pending_events Pending WebSocket events waiting for promotion, delivery, or acknowledgement",
+                "# TYPE sentineltrace_websocket_pending_events gauge",
+                f'sentineltrace_websocket_pending_events {rt_info["pending_events"]}',
+                "# HELP sentineltrace_websocket_oldest_unacked_age_seconds Age in seconds of oldest unacknowledged or pending WebSocket event",
+                "# TYPE sentineltrace_websocket_oldest_unacked_age_seconds gauge",
+                f'sentineltrace_websocket_oldest_unacked_age_seconds {float(rt_info["oldest_unacked_event_age_seconds"]):.4f}',
+                "# HELP sentineltrace_websocket_failed_retries_total WebSocket delivery retries that failed or exhausted attempts",
+                "# TYPE sentineltrace_websocket_failed_retries_total counter",
+                f'sentineltrace_websocket_failed_retries_total {rt_info["failed_retries"]}',
                 "# HELP sentineltrace_websocket_delivery_lag_ms Average ACK delivery lag in milliseconds",
                 "# TYPE sentineltrace_websocket_delivery_lag_ms gauge",
                 f'sentineltrace_websocket_delivery_lag_ms {float(rt_info["avg_delivery_lag_ms"]):.2f}',
@@ -2148,25 +2208,51 @@ def prune_old_realtime_events(
     *,
     max_age_hours: Optional[int] = None,
     batch_size: Optional[int] = None,
+    min_recovery_hours: Optional[int] = None,
 ) -> int:
     """
     Deletes expired rows from ``realtime_events``, ``realtime_event_acks``,
     ``realtime_event_deliveries``, and stale ``realtime_consumer_cursors`` in bounded
-    batches so retention stays configurable and lock-safe.
+    batches without silently removing events before the configured recovery requirement
+    or unacknowledged active consumer recovery horizon (including higher-seq ACKs needed
+    for contiguous cursor advancement).
     """
+    if min_recovery_hours is None:
+        raw_min_rec = os.getenv("REALTIME_MIN_RECOVERY_HOURS")
+        if raw_min_rec is not None:
+            try:
+                eff_min_recovery = max(1, int(raw_min_rec))
+            except ValueError:
+                eff_min_recovery = settings.REALTIME_MIN_RECOVERY_HOURS
+        else:
+            eff_min_recovery = (
+                int(max_age_hours)
+                if max_age_hours is not None
+                else max(1, int(settings.REALTIME_MIN_RECOVERY_HOURS))
+            )
+    else:
+        eff_min_recovery = max(1, int(min_recovery_hours))
+
     if max_age_hours is None:
         try:
-            retention_hours = int(
+            configured_retention = int(
                 os.getenv(
                     "REALTIME_EVENT_RETENTION_HOURS",
                     str(settings.REALTIME_EVENT_RETENTION_HOURS),
                 )
             )
         except ValueError:
-            retention_hours = settings.REALTIME_EVENT_RETENTION_HOURS
+            configured_retention = settings.REALTIME_EVENT_RETENTION_HOURS
     else:
-        retention_hours = int(max_age_hours)
-    retention_hours = max(1, retention_hours)
+        configured_retention = int(max_age_hours)
+
+    retention_hours = max(1, configured_retention, eff_min_recovery)
+    if configured_retention < eff_min_recovery and max_age_hours is None:
+        obs_logger.info(
+            "realtime_retention_clamped configured_hours=%d min_recovery_hours=%d",
+            configured_retention,
+            eff_min_recovery,
+        )
 
     if batch_size is None:
         try:
@@ -2187,30 +2273,77 @@ def prune_old_realtime_events(
 
     now = _utcnow()
     cutoff = now - timedelta(hours=retention_hours)
-    cursor_cutoff = now - timedelta(hours=max(retention_hours * 3, 72))
+    cursor_cutoff = now - timedelta(
+        hours=max(retention_hours * 3, int(settings.WS_ACTIVE_RECOVERY_WINDOW_HOURS))
+    )
+    active_recovery_cutoff = now - timedelta(
+        hours=max(1, int(settings.WS_ACTIVE_RECOVERY_WINDOW_HOURS))
+    )
 
     db = db_module.SessionLocal()
     try:
+        active_min_acked = (
+            db.query(func.min(RealtimeConsumerCursor.last_acked_cursor))
+            .filter(RealtimeConsumerCursor.last_seen_at >= active_recovery_cutoff)
+            .scalar()
+        )
+        base_event_expiry = (
+            (RealtimeEventRecord.created_at < cutoff)
+            & (
+                RealtimeEventRecord.expires_at.is_(None)
+                | (RealtimeEventRecord.expires_at < now)
+            )
+        )
+        # Protect per-consumer out-of-order ACKs and delivery receipts above that
+        # active consumer's cursor without blocking cleanup for unrelated consumers.
+        ack_protected = exists().where(
+            (RealtimeConsumerCursor.consumer_key == RealtimeEventAck.consumer_key)
+            & (RealtimeConsumerCursor.last_seen_at >= active_recovery_cutoff)
+            & (
+                RealtimeEventAck.event_cursor
+                > RealtimeConsumerCursor.last_acked_cursor
+            )
+        )
+        delivery_protected = exists().where(
+            (
+                RealtimeConsumerCursor.consumer_key
+                == RealtimeEventDelivery.consumer_key
+            )
+            & (RealtimeConsumerCursor.last_seen_at >= active_recovery_cutoff)
+            & (
+                RealtimeEventDelivery.event_cursor
+                > RealtimeConsumerCursor.last_acked_cursor
+            )
+        )
+        ack_filter = (RealtimeEventAck.acked_at < cutoff) & (~ack_protected)
+        delivery_filter = (RealtimeEventDelivery.delivered_at < cutoff) & (
+            ~delivery_protected
+        )
+        if active_min_acked is not None:
+            min_acked_val = int(active_min_acked)
+            event_filter = base_event_expiry & (
+                RealtimeEventRecord.commit_seq.is_(None)
+                | (RealtimeEventRecord.commit_seq <= min_acked_val)
+            )
+        else:
+            event_filter = base_event_expiry
+
         deleted_events = _prune_table_in_batches(
             db,
             RealtimeEventRecord,
-            (
-                RealtimeEventRecord.expires_at.isnot(None)
-                & (RealtimeEventRecord.expires_at < now)
-            )
-            | (RealtimeEventRecord.created_at < cutoff),
+            event_filter,
             limit_n,
         )
         deleted_acks = _prune_table_in_batches(
             db,
             RealtimeEventAck,
-            RealtimeEventAck.acked_at < cutoff,
+            ack_filter,
             limit_n,
         )
         deleted_deliveries = _prune_table_in_batches(
             db,
             RealtimeEventDelivery,
-            RealtimeEventDelivery.delivered_at < cutoff,
+            delivery_filter,
             limit_n,
         )
         deleted_cursors = _prune_table_in_batches(

@@ -119,7 +119,7 @@ python scripts/db_ops.py restore --backup backups/sentinel.db --yes  # Verified 
 
 ### Production Observability & Security Operations
 
-See [OPERATIONS.md](./OPERATIONS.md) for full production setup instructions covering monitoring credentials (`/metrics`, `/readyz`), alert thresholds, worker heartbeat debugging, WebSocket queue/delivery-lag inspection, disk-spool overflow recovery, and Railway persistent volume deployment.
+See [OPERATIONS.md](./OPERATIONS.md) for full production setup instructions covering monitoring credentials (`/metrics`, `/readyz`), alert thresholds, worker heartbeat debugging, WebSocket queue/delivery-lag inspection, disk-spool overflow recovery, Railway persistent volume deployment (`WS_DB_SPOOL_DIR=/data/spool`, `WS_DB_SPOOL_MAX_SIZE=4096`, `ENFORCE_SUPER_ADMIN_MFA=true`, `REALTIME_MIN_RECOVERY_HOURS=24`), and safe rollback steps.
 
 ---
 

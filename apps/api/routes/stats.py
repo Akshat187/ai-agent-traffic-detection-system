@@ -95,7 +95,7 @@ def get_overview_stats(
     recent = base_query.order_by(SessionRecord.created_at.desc()).limit(10).all()
     recent_summaries = [build_session_summary(s) for s in recent]
 
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
 
     # Timeline buckets (real activity over rolling time windows)
     bucket_labels = ["T-5", "T-4", "T-3", "T-2", "T-1", "Now"]
@@ -105,7 +105,7 @@ def get_overview_stats(
     ]
 
     if total > 0:
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         min_time = base_query.with_entities(func.min(SessionRecord.created_at)).scalar()
         if min_time:
             span_seconds = max((now - min_time).total_seconds(), 300.0)

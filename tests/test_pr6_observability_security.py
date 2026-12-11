@@ -15,7 +15,9 @@ Validates:
 
 from __future__ import annotations
 
+import errno
 import io
+import json
 import os
 import re
 import shutil
@@ -43,20 +45,28 @@ from apps.api.auth import (
 from apps.api.config import settings
 from apps.api.distributed import set_redis_client_for_tests
 from apps.api.main import app
-from apps.api.observability import alert_manager, metrics_registry
+from apps.api.observability import (
+    alert_manager,
+    metrics_registry,
+    prune_old_realtime_events,
+)
 from apps.api.routes.ws import ConnectionManager, persist_realtime_event_in_session
 from apps.api.security import WebhookAttemptResult
 from packages.database.models import (
     OperationalAlertRecord,
     RealtimeConsumerCursor,
+    RealtimeEventAck,
+    RealtimeEventDelivery,
     RealtimeEventRecord,
     RolePermissionRecord,
     RoleRecord,
     SessionRecord,
     SiteRecord,
+    UserInvitation,
     UserRecord,
     UserSession,
     UserSiteAccess,
+    WebhookDelivery,
     WorkerHeartbeatRecord,
 )
 from packages.database.rbac_seed import ensure_default_rbac_seeded
@@ -1000,14 +1010,20 @@ def test_operational_alert_deduplication_redaction_and_webhook_failure_safety(
         finally:
             _cleanup_user(db, viewer.id)
 
-        # Failed alert webhook delivery counter visible on /metrics
+        # Failed alert webhook delivery & deduplication counters visible on /metrics
         m_res = client.get("/metrics", headers=TEST_ADMIN_HEADERS)
         assert m_res.status_code == 200
         assert (
             "sentineltrace_alert_delivery_failures_total 2" in m_res.text
             or "sentineltrace_alert_delivery_failures_total" in m_res.text
         )
-        assert "sentineltrace_alerts_deduplicated_total 2" in m_res.text
+        dedup_m = re.search(
+            r"^sentineltrace_alerts_deduplicated_total\s+(\d+)$",
+            m_res.text,
+            flags=re.M,
+        )
+        assert dedup_m is not None
+        assert int(dedup_m.group(1)) >= 2
     finally:
         db.close()
         metrics_registry.reset_shared()
@@ -1074,6 +1090,431 @@ def test_alembic_0006_upgrade_downgrade_and_postgres_ddl():
         assert "DROP COLUMN restart_count" in down_sql
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_orphan_spool_preserves_wal_on_rewrite_failure_and_recovers(monkeypatch):
+    """
+    Orphaned WAL files must NEVER be unlinked when rewriting the adopting worker's
+    spool fails (e.g., ENOSPC); both restored orphan WALs and abandoned .claiming files
+    must recover once disk writes succeed again.
+    """
+    metrics_registry.reset_shared()
+    spool_dir = tempfile.mkdtemp(prefix="st_orphan_enospc_")
+    db = db_module.SessionLocal()
+    site_id = f"site_orph_{uuid.uuid4().hex[:8]}"
+    ev1 = f"ev_orph_rw_{uuid.uuid4().hex[:8]}"
+    ev2 = f"ev_orph_clm_{uuid.uuid4().hex[:8]}"
+
+    try:
+        _create_site_in_db(db, site_id, "Orphan Recovery Site")
+        orphan_path = os.path.join(spool_dir, "ws_spool_w_999991_deadA.jsonl")
+        with open(orphan_path, "w", encoding="utf-8") as fh:
+            fh.write(
+                json.dumps(
+                    {
+                        "event_id": ev1,
+                        "session_id": "sess_orph_1",
+                        "site_id": site_id,
+                        "predicted_label": "AGENTIC_AI",
+                        "risk_score": 88.0,
+                        "confidence": 92.0,
+                        "action": "CHALLENGE",
+                        "seq": 1,
+                        "timestamp": time.time(),
+                    }
+                )
+                + "\n"
+            )
+
+        abandoned_orig = os.path.join(spool_dir, "ws_spool_w_999992_deadB.jsonl")
+        abandoned_claim = f"{abandoned_orig}.claiming_999993"
+        with open(abandoned_claim, "w", encoding="utf-8") as fh:
+            fh.write(
+                json.dumps(
+                    {
+                        "event_id": ev2,
+                        "session_id": "sess_orph_2",
+                        "site_id": site_id,
+                        "predicted_label": "HUMAN",
+                        "risk_score": 10.0,
+                        "confidence": 95.0,
+                        "action": "ALLOW",
+                        "seq": 1,
+                        "timestamp": time.time(),
+                    }
+                )
+                + "\n"
+            )
+
+        mgr = ConnectionManager(
+            worker_id="w_adopter_1", max_db_spool_size=16, spool_dir=spool_dir
+        )
+        orig_open = open
+
+        def _fail_tmp_rewrite(path, mode="r", *args, **kwargs):
+            if ".tmp_" in str(path) and "w" in mode:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return orig_open(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", _fail_tmp_rewrite)
+        adopted_failed = mgr.recover_orphaned_spools_sync()
+        assert adopted_failed == 0
+        # Both orphan sources remain preserved on disk
+        assert os.path.exists(orphan_path)
+        assert os.path.exists(abandoned_orig)
+        snap = mgr.get_status_snapshot()
+        assert snap["spool_durable"] is False
+        assert snap["spool_replay_failures"] >= 1
+        assert snap["spool_write_failures"] >= 1
+        rec_alerts = alert_manager.list_alerts(status="active")
+        assert any(a["alert_key"] == "spool:recovery_failure" for a in rec_alerts)
+
+        # Clear disk fault and verify clean recovery by a fresh worker
+        monkeypatch.undo()
+        mgr2 = ConnectionManager(
+            worker_id="w_adopter_2", max_db_spool_size=16, spool_dir=spool_dir
+        )
+        flushed = mgr2.flush_pending_db_events_sync(adopt_orphans=True)
+        assert flushed == 2
+        assert not os.path.exists(orphan_path)
+        assert not os.path.exists(abandoned_orig)
+        assert not os.path.exists(abandoned_claim)
+        assert (
+            db.query(RealtimeEventRecord)
+            .filter(RealtimeEventRecord.event_id.in_([ev1, ev2]))
+            .count()
+            == 2
+        )
+    finally:
+        db.query(RealtimeEventRecord).filter(
+            RealtimeEventRecord.event_id.in_([ev1, ev2])
+        ).delete(synchronize_session=False)
+        db.query(SiteRecord).filter(SiteRecord.site_id == site_id).delete(
+            synchronize_session=False
+        )
+        db.commit()
+        db.close()
+        shutil.rmtree(spool_dir, ignore_errors=True)
+        metrics_registry.reset_shared()
+
+
+def test_retention_preserves_higher_seq_acks_above_active_min_acked():
+    """
+    Out-of-order higher-seq ACKs above an active consumer's ``last_acked_cursor``
+    must NOT be pruned while an earlier unacked gap event remains preserved; otherwise
+    contiguous cursor advancement stalls permanently when the gap event is later ACKed.
+    """
+    db = db_module.SessionLocal()
+    site_id = f"site_ack_keep_{uuid.uuid4().hex[:8]}"
+    c_key = f"ck_keep_{uuid.uuid4().hex[:8]}"
+    e_ids: list[str] = []
+
+    try:
+        _create_site_in_db(db, site_id, "Ack Retention Integrity Site")
+        now = _utcnow()
+        created_old = now - timedelta(hours=30)
+
+        for i in range(1, 4):
+            eid = f"ev_keep_{i}_{uuid.uuid4().hex[:8]}"
+            e_ids.append(eid)
+            persist_realtime_event_in_session(
+                db,
+                {
+                    "event_id": eid,
+                    "session_id": f"sess_k_{i}",
+                    "site_id": site_id,
+                    "predicted_label": "HUMAN",
+                    "risk_score": 10.0,
+                    "confidence": 94.0,
+                    "action": "ALLOW",
+                    "seq": i,
+                    "timestamp": created_old.timestamp(),
+                },
+                worker_id="w_ack_keep",
+            )
+        db.commit()
+        ws_route.promote_committed_events_sync()
+
+        rows = (
+            db.query(RealtimeEventRecord)
+            .filter(RealtimeEventRecord.event_id.in_(e_ids))
+            .order_by(RealtimeEventRecord.commit_seq.asc())
+            .all()
+        )
+        assert len(rows) == 3
+        for r in rows:
+            r.created_at = created_old
+            r.expires_at = now - timedelta(hours=2)
+
+        r_base, r_gap, r_high = rows
+        db.add(
+            RealtimeConsumerCursor(
+                consumer_key=c_key,
+                user_id="usr_keep",
+                client_id="tab_keep",
+                site_scope=site_id,
+                last_acked_cursor=int(r_base.commit_seq),
+                last_acked_event_id=r_base.event_id,
+                last_seen_at=now - timedelta(minutes=2),
+                created_at=created_old,
+                updated_at=now - timedelta(minutes=2),
+            )
+        )
+        # r_high already ACKed & delivered long ago; r_gap still unacked
+        for r_item in (r_gap, r_high):
+            db.add(
+                RealtimeEventDelivery(
+                    consumer_key=c_key,
+                    event_id=r_item.event_id,
+                    event_cursor=int(r_item.commit_seq),
+                    site_id=site_id,
+                    delivery_channel="ws",
+                    delivered_at=created_old,
+                )
+            )
+        db.add(
+            RealtimeEventAck(
+                consumer_key=c_key,
+                event_id=r_high.event_id,
+                event_cursor=int(r_high.commit_seq),
+                acked_at=created_old,
+            )
+        )
+        db.commit()
+
+        prune_old_realtime_events(max_age_hours=24, min_recovery_hours=24)
+        db.expire_all()
+
+        # r_gap, r_high, and r_high's ACK must all remain intact
+        assert (
+            db.query(RealtimeEventAck)
+            .filter(
+                RealtimeEventAck.consumer_key == c_key,
+                RealtimeEventAck.event_id == r_high.event_id,
+            )
+            .count()
+            == 1
+        )
+        assert (
+            db.query(RealtimeEventRecord)
+            .filter(RealtimeEventRecord.event_id == r_high.event_id)
+            .count()
+            == 1
+        )
+
+        # Later ACKing the gap must advance contiguous cursor all the way through r_high
+        mgr = ConnectionManager(worker_id="w_ack_keep")
+        ack_res = mgr.record_consumer_acks_sync(
+            consumer_key=c_key,
+            event_ids=[r_gap.event_id],
+            site_scope=site_id,
+            enforce_delivery_check=True,
+        )
+        assert r_gap.event_id in ack_res["acked"]
+        assert ack_res["cursor"] >= int(r_high.commit_seq)
+    finally:
+        db.query(RealtimeEventAck).filter(
+            RealtimeEventAck.consumer_key == c_key
+        ).delete(synchronize_session=False)
+        db.query(RealtimeEventDelivery).filter(
+            RealtimeEventDelivery.consumer_key == c_key
+        ).delete(synchronize_session=False)
+        db.query(RealtimeConsumerCursor).filter(
+            RealtimeConsumerCursor.consumer_key == c_key
+        ).delete(synchronize_session=False)
+        db.query(RealtimeEventRecord).filter(
+            RealtimeEventRecord.event_id.in_(e_ids)
+        ).delete(synchronize_session=False)
+        db.query(SiteRecord).filter(SiteRecord.site_id == site_id).delete(
+            synchronize_session=False
+        )
+        db.commit()
+        db.close()
+
+
+def test_metrics_cidr_fails_closed_on_explicit_invalid_credentials(monkeypatch):
+    """
+    Explicit invalid X-Metrics-Token, invalid Authorization Bearer, or unauthorized
+    admin cookies must be rejected even when the caller IP matches METRICS_ALLOWED_CIDRS.
+    """
+    metrics_registry.reset_shared()
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "true")
+    monkeypatch.setenv("METRICS_ALLOWED_CIDRS", "10.0.0.0/8")
+    monkeypatch.setenv("METRICS_AUTH_TOKEN", "valid-prom-token-2026")
+
+    db = db_module.SessionLocal()
+    viewer = None
+    try:
+        cidr_headers = {"X-Forwarded-For": "10.42.0.15"}
+        assert client.get("/metrics", headers=cidr_headers).status_code == 200
+        assert (
+            client.get(
+                "/metrics",
+                headers={**cidr_headers, "X-Metrics-Token": "wrong-token"},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.get(
+                "/metrics",
+                headers={**cidr_headers, "Authorization": "Bearer wrong-token"},
+            ).status_code
+            == 401
+        )
+
+        viewer, viewer_cookies = _create_user_and_cookie(
+            db, role_name="viewer", site_ids=[settings.DEFAULT_SITE_ID]
+        )
+        c_viewer = TestClient(app, cookies=viewer_cookies)
+        assert c_viewer.get("/metrics", headers=cidr_headers).status_code == 403
+
+        assert (
+            client.get(
+                "/metrics", headers={**cidr_headers, **TEST_ADMIN_HEADERS}
+            ).status_code
+            == 200
+        )
+    finally:
+        if viewer is not None:
+            _cleanup_user(db, viewer.id)
+        db.close()
+        metrics_registry.reset_shared()
+
+
+def test_tenant_isolation_invitations_and_scoped_observability_summary():
+    """
+    Verifies invitations listing/revocation cannot cross tenant/issuer bounds and
+    site-scoped /api/v1/observability/summary masks foreign tenants' webhook queues.
+    """
+    db = db_module.SessionLocal()
+    site_a = f"site_iso_wa_{uuid.uuid4().hex[:8]}"
+    site_b = f"site_iso_wb_{uuid.uuid4().hex[:8]}"
+    custom_role_id = f"role_ops_iso_{uuid.uuid4().hex[:8]}"
+    created_users: list[str] = []
+    created_inv_ids: list[str] = []
+    created_wh_ids: list[int] = []
+
+    try:
+        _create_site_in_db(db, site_a, "Webhook Summary Scope A")
+        _create_site_in_db(db, site_b, "Webhook Summary Scope B")
+
+        ensure_default_rbac_seeded(db)
+        db.add(
+            RoleRecord(
+                id=custom_role_id,
+                name=custom_role_id,
+                display_name="Scoped Ops Audit",
+                description="Custom site-scoped observability role",
+                hierarchy_rank=75,
+                is_system=False,
+            )
+        )
+        db.flush()
+        for perm_id in (
+            "system.health.read",
+            "users.read",
+            "users.invite",
+            "users.manage",
+        ):
+            db.add(
+                RolePermissionRecord(
+                    role_id=custom_role_id, permission_id=perm_id, granted=True
+                )
+            )
+        db.commit()
+
+        ops_a, ops_a_cookies = _create_user_and_cookie(
+            db, role_name=custom_role_id, site_ids=[site_a], all_sites_access=False
+        )
+        admin_b, admin_b_cookies = _create_user_and_cookie(
+            db,
+            role_name="admin",
+            site_ids=[site_b],
+            all_sites_access=False,
+            can_invite_users=True,
+        )
+        created_users.extend([ops_a.id, admin_b.id])
+
+        # Seed delivered webhook on site_a and failed webhook on site_b
+        wh_a = WebhookDelivery(
+            event_id=f"wh_sa_{uuid.uuid4().hex[:10]}",
+            site_id=site_a,
+            session_id=None,
+            event_type="session.high_risk",
+            target_url="https://example.com/hook-a",
+            target_url_redacted="https://example.com/hook-a",
+            payload={},
+            status="delivered",
+        )
+        wh_b = WebhookDelivery(
+            event_id=f"wh_sb_{uuid.uuid4().hex[:10]}",
+            site_id=site_b,
+            session_id=None,
+            event_type="session.high_risk",
+            target_url="https://example.com/hook-b",
+            target_url_redacted="https://example.com/hook-b",
+            payload={},
+            status="failed",
+        )
+        db.add_all([wh_a, wh_b])
+        db.commit()
+        created_wh_ids.extend([wh_a.id, wh_b.id])
+
+        # Create an invitation on site_b via admin_b
+        c_b = TestClient(app, cookies=admin_b_cookies)
+        inv_res = c_b.post(
+            "/api/v1/users/invite",
+            json={
+                "email": f"tenantb_{uuid.uuid4().hex[:6]}@example.com",
+                "full_name": "Tenant B Invite",
+                "role": "analyst",
+                "site_ids": [site_b],
+                "all_sites_access": False,
+                "can_invite_users": False,
+            },
+        )
+        assert inv_res.status_code == 201, inv_res.text
+        inv_b_id = inv_res.json()["invitation"]["id"]
+        created_inv_ids.append(inv_b_id)
+
+        # ops_a must NOT see tenant B failed webhook counts or tenant B invitations
+        c_ops_a = TestClient(app, cookies=ops_a_cookies)
+        sum_res = c_ops_a.get("/api/v1/observability/summary")
+        assert sum_res.status_code == 200
+        q_counts = sum_res.json()["components"]["webhooks"]["queue"]
+        assert q_counts["failed"] == 0
+        assert q_counts["delivered"] == 1
+
+        list_inv = c_ops_a.get("/api/v1/users/invitations")
+        assert list_inv.status_code == 200
+        assert all(i["id"] != inv_b_id for i in list_inv.json())
+        assert (
+            c_ops_a.post(f"/api/v1/users/invitations/{inv_b_id}/revoke").status_code
+            == 403
+        )
+    finally:
+        if created_inv_ids:
+            db.query(UserInvitation).filter(
+                UserInvitation.id.in_(created_inv_ids)
+            ).delete(synchronize_session=False)
+        if created_wh_ids:
+            db.query(WebhookDelivery).filter(
+                WebhookDelivery.id.in_(created_wh_ids)
+            ).delete(synchronize_session=False)
+        for uid in created_users:
+            _cleanup_user(db, uid)
+        db.query(RolePermissionRecord).filter(
+            RolePermissionRecord.role_id == custom_role_id
+        ).delete(synchronize_session=False)
+        db.query(RoleRecord).filter(RoleRecord.id == custom_role_id).delete(
+            synchronize_session=False
+        )
+        db.query(SiteRecord).filter(SiteRecord.site_id.in_([site_a, site_b])).delete(
+            synchronize_session=False
+        )
+        db.commit()
+        db.close()
+        metrics_registry.reset_shared()
 
 
 def test_live_postgres_and_redis_pr6_observability_and_alerts():

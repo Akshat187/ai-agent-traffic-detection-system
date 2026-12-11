@@ -10,7 +10,7 @@ SessionRecord verdicts, SessionFeatures aggregated metrics, and VerdictHistory.
 import argparse
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -23,7 +23,7 @@ from packages.database.models import SessionRecord, RawTelemetry, TelemetryChunk
 def prune_expired_telemetry(ttl_days: int = 14, dry_run: bool = False) -> dict:
     """Strips raw coordinate & keystroke telemetry older than ttl_days."""
     init_db()
-    cutoff = datetime.utcnow() - timedelta(days=ttl_days)
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=ttl_days)
     db = SessionLocal()
     pruned_raw = 0
     pruned_chunks = 0

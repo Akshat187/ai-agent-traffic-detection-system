@@ -569,35 +569,59 @@ def _authorize_monitoring_request(
         if hmac.compare_digest(supplied_token, configured_token):
             return True, None
 
+    if metrics_hdr_token:
+        # Explicit X-Metrics-Token header did not match METRICS_AUTH_TOKEN: fail closed even inside CIDR.
+        if require_auth:
+            metrics_registry.record_auth_failure("monitoring_invalid_token")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid monitoring token.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return False, None
+
+    allow_admin = _resolve_dynamic_bool(
+        "METRICS_ALLOW_ADMIN_AUTH", settings.METRICS_ALLOW_ADMIN_AUTH
+    )
+    principal: Optional[AdminPrincipal] = None
+    if allow_admin:
+        principal = authenticate_connection(request, allow_mfa_pending=True)
+
+    if bearer_token and principal is None:
+        # Explicit Bearer credential matched neither METRICS_AUTH_TOKEN nor admin API key.
+        if require_auth:
+            metrics_registry.record_auth_failure("monitoring_invalid_token")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid monitoring token.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return False, None
+
+    if principal is not None:
+        if principal.is_mfa_pending:
+            if require_auth:
+                metrics_registry.record_auth_failure("monitoring_mfa_pending")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Multi-factor authentication verification required.",
+                )
+            return False, None
+        if not principal.has_permission("system.health.read"):
+            if require_auth:
+                metrics_registry.record_auth_failure("monitoring_forbidden")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Insufficient permissions for monitoring endpoint.",
+                )
+            return False, None
+        return True, principal
+
     cidrs_csv = (
         os.environ.get("METRICS_ALLOWED_CIDRS", settings.METRICS_ALLOWED_CIDRS) or ""
     ).strip()
     if cidrs_csv and _client_ip_in_allowed_cidrs(request, cidrs_csv):
         return True, None
-
-    allow_admin = _resolve_dynamic_bool(
-        "METRICS_ALLOW_ADMIN_AUTH", settings.METRICS_ALLOW_ADMIN_AUTH
-    )
-    if allow_admin:
-        principal = authenticate_connection(request, allow_mfa_pending=True)
-        if principal is not None:
-            if principal.is_mfa_pending:
-                if require_auth:
-                    metrics_registry.record_auth_failure("monitoring_mfa_pending")
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Multi-factor authentication verification required.",
-                    )
-                return False, None
-            if not principal.has_permission("system.health.read"):
-                if require_auth:
-                    metrics_registry.record_auth_failure("monitoring_forbidden")
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Insufficient permissions for monitoring endpoint.",
-                    )
-                return False, None
-            return True, principal
 
     if require_auth:
         metrics_registry.record_auth_failure("monitoring_unauthenticated")
@@ -849,6 +873,9 @@ def observability_summary(
     """Admin-authenticated cross-worker operational telemetry & health summary."""
     from apps.api.dependencies import detection_engine
 
+    all_sites = bool(admin.all_sites_access or admin.is_super_admin)
+    allowed_sites = set(admin.allowed_site_ids)
+    scoped_wh_queue: Optional[dict] = None
     db = None
     try:
         db = db_module.SessionLocal()
@@ -856,17 +883,27 @@ def observability_summary(
             db=db,
             ws_status=ws.ws_manager.get_status_snapshot(),
         )
+        if not all_sites:
+            scoped_wh_queue = summarize_webhook_counts(
+                db, allowed_site_ids=frozenset(allowed_sites)
+            )
     except Exception:
         snap = metrics_registry.build_operational_snapshot(
             db=None,
             ws_status=ws.ws_manager.get_status_snapshot(),
         )
+        if not all_sites:
+            scoped_wh_queue = {
+                "pending": 0,
+                "retrying": 0,
+                "delivering": 0,
+                "delivered": 0,
+                "failed": 0,
+            }
     finally:
         if db is not None:
             db.close()
 
-    all_sites = bool(admin.all_sites_access or admin.is_super_admin)
-    allowed_sites = set(admin.allowed_site_ids)
     recent_alerts = alert_manager.list_alerts(
         limit=25, allowed_site_ids=allowed_sites, all_sites=all_sites
     )
@@ -888,6 +925,8 @@ def observability_summary(
     replay_capacity = int(getattr(detection_engine.replay, "max_history_size", 25))
 
     comps = dict(snap["components"])
+    if scoped_wh_queue is not None and "webhooks" in comps:
+        comps["webhooks"] = {**comps["webhooks"], "queue": scoped_wh_queue}
     redis_raw = dict(comps.get("redis", {}))
     comps["redis"] = {
         "configured": bool(redis_raw.get("configured")),

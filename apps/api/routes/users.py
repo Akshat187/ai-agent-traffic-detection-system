@@ -252,7 +252,9 @@ def list_invitations(
 ):
     """Lists team invitations (Super Admin sees all; Admin sees invitations they issued)."""
     q = db.query(UserInvitation).options(joinedload(UserInvitation.role))
-    if not principal.is_super_admin and principal.user_id:
+    if not principal.is_super_admin:
+        if not principal.user_id:
+            return []
         q = q.filter(UserInvitation.invited_by_user_id == principal.user_id)
     rows = q.order_by(UserInvitation.created_at.desc()).limit(100).all()
     return [_serialize_invitation(inv) for inv in rows]
@@ -415,7 +417,9 @@ def revoke_invitation(
     inv = db.query(UserInvitation).filter(UserInvitation.id == invitation_id).first()
     if not inv:
         raise HTTPException(status_code=404, detail="Invitation not found.")
-    if not principal.is_super_admin and inv.invited_by_user_id != principal.user_id:
+    if not principal.is_super_admin and (
+        not principal.user_id or inv.invited_by_user_id != principal.user_id
+    ):
         raise HTTPException(
             status_code=403, detail="You can only revoke invitations you issued."
         )
@@ -692,19 +696,22 @@ def update_user(
         new_sites = set(clean_sites)
         if old_sites - new_sites:
             should_revoke_sessions = True
-        db.query(UserSiteAccess).filter(UserSiteAccess.user_id == user.id).delete(
-            synchronize_session=False
-        )
+        existing_by_site = {sa.site_id: sa for sa in list(user.site_access or [])}
+        for sid, sa_obj in existing_by_site.items():
+            if sid not in new_sites:
+                user.site_access.remove(sa_obj)
+                db.delete(sa_obj)
         now = _utcnow()
         for sid in clean_sites:
-            db.add(
-                UserSiteAccess(
-                    user_id=user.id,
-                    site_id=sid,
-                    granted_by_user_id=principal.user_id,
-                    created_at=now,
+            if sid not in existing_by_site:
+                db.add(
+                    UserSiteAccess(
+                        user_id=user.id,
+                        site_id=sid,
+                        granted_by_user_id=principal.user_id,
+                        created_at=now,
+                    )
                 )
-            )
         changed["site_ids"] = clean_sites
 
     user.updated_at = _utcnow()

@@ -25,6 +25,7 @@ from apps.api.auth import (
     _login_failure_limiter,
     _mfa_verify_limiter,
     _password_reset_limiter,
+    _strict_super_admin_mfa,
     admin_auth_configured,
     authenticate_connection,
     authenticate_user_credentials,
@@ -303,6 +304,7 @@ def admin_login(
             "all_sites_access": principal.all_sites_access,
             "allowed_site_ids": sorted(principal.allowed_site_ids),
             "mfa_setup_required": principal.mfa_setup_required,
+            "mfa_enforced": _strict_super_admin_mfa(),
             "auth_method": "cookie",
             "expires_at": exp_ts,
         }
@@ -461,6 +463,11 @@ def initiate_mfa_setup(
     user = db.query(UserRecord).filter(UserRecord.id == principal.user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
+    if user.mfa_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="MFA is already enabled on this account. Disable existing MFA before re-enrolling.",
+        )
 
     secret = generate_mfa_secret()
     user.mfa_secret_encrypted = encrypt_mfa_secret(secret)
@@ -706,6 +713,7 @@ def admin_me(
         "mfa_required": principal.mfa_required,
         "mfa_verified": principal.mfa_verified,
         "mfa_setup_required": principal.mfa_setup_required,
+        "mfa_enforced": _strict_super_admin_mfa(),
         "is_system_owner": principal.is_system_owner,
         "session_id": principal.session_id,
         "auth_method": principal.auth_method,

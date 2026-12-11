@@ -127,7 +127,13 @@ PR #5 stores events in a bounded disk WAL (`WS_DB_SPOOL_DIR`, max entries `WS_DB
    alembic upgrade head
    ```
 4. **Configure Security & Monitoring Secrets**:
-   - Set strong `ADMIN_SESSION_SECRET`, `ADMIN_API_KEY` (only if machine key needed), `METRICS_AUTH_TOKEN`, `ENFORCE_SUPER_ADMIN_MFA=true`, `COOKIE_SECURE=true`, `TRUST_PROXY_HEADERS=true`.
+   - Set `APP_ENV=production` (or rely on Railway's `RAILWAY_ENVIRONMENT=production`) and `ENFORCE_SUPER_ADMIN_MFA=true`.
+   - Set `REALTIME_EVENT_RETENTION_HOURS=24`, `REALTIME_MIN_RECOVERY_HOURS=24`, `WS_ACTIVE_RECOVERY_WINDOW_HOURS=72`.
+   - Set strong `ADMIN_SESSION_SECRET`, `ADMIN_API_KEY` (only if machine key needed), `METRICS_AUTH_TOKEN`, `COOKIE_SECURE=true`, `TRUST_PROXY_HEADERS=true`.
    - Set `REQUIRE_ACTIVE_WORKER=true` if running dedicated worker availability gating on `/readyz`.
    - Optionally set `OPERATIONAL_ALERT_WEBHOOK_URL` and `OPERATIONAL_ALERT_WEBHOOK_SECRET` (HTTPS endpoint).
 5. **Healthcheck Path**: Configure Railway HTTP healthcheck to `GET /healthz` for liveness or `GET /readyz` for readiness gating (`PROTECT_READYZ=false` allows Railway edge probes while keeping DB/Redis internals hidden from unauthenticated callers).
+6. **Rollback Procedure**:
+   - Revert to the previous working Railway deployment revision without modifying or truncating production PostgreSQL tables or the `/data/spool` persistent volume.
+   - Keep schema at head unless explicitly rolling back on a non-production database (`alembic downgrade 0004_multi_user_rbac` or `alembic downgrade 0001_initial_schema`).
+   - Re-verify `GET /healthz`, `GET /readyz`, and `GET /metrics` (`sentineltrace_ws_spool_durable 1`).
