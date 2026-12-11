@@ -1314,7 +1314,9 @@ class ConnectionManager:
                 db.query(RealtimeEventAck.event_id)
                 .filter(
                     RealtimeEventAck.consumer_key == consumer_key,
-                    RealtimeEventAck.event_cursor > after_cursor,
+                    # >=, not >: the event AT the checkpoint cursor is acked
+                    # too and must suppress lagging live redelivery.
+                    RealtimeEventAck.event_cursor >= after_cursor,
                 )
                 .order_by(RealtimeEventAck.event_cursor.desc())
                 .limit(_MAX_SOCKET_SEEN_IDS)
@@ -1644,7 +1646,10 @@ class ConnectionManager:
     ) -> int:
         """
         Delivers a sanitized event payload to matching, authorized local WebSocket clients.
-        Deduplicates by worker LRU ``event_id`` and per-socket history.
+        Deduplicates by worker LRU ``event_id`` and per-socket history, and
+        never live-delivers an event the consumer has already ACKed (durable
+        ACK ledger) -- a lagging DB-poll/pubsub sweep must not redeliver
+        REST-acked events to a returning consumer as fresh attempt-1 frames.
         """
         clean = sanitize_ws_event(payload, worker_id=self.worker_id)
         event_id = clean["event_id"]
@@ -1678,7 +1683,38 @@ class ConnectionManager:
         ws_deliveries: List[Tuple[str, str, int, Optional[str]]] = []
         cursor_val = clean.get("cursor")
         is_durable = bool(clean.get("durable", True) and isinstance(cursor_val, int))
+
+        # Durable ACK-ledger suppression: per-socket sent/acked rings only
+        # know this connection, so a consumer who ACKed via REST (or on a
+        # previous socket) would otherwise get the event again when a
+        # lagging DB-poll or delayed pub/sub frame live-delivers it.
+        # Fail-open on DB error (lookup returns {}): at-least-once is
+        # preserved and the in-memory dedupe layers still apply.
+        acked_consumers: set[str] = set()
+        if is_durable:
+            with self._delivery_state_lock:
+                candidate_consumers = {
+                    ck
+                    for ws in candidates
+                    if (ck := self._ws_consumers.get(id(ws)))
+                }
+            if candidate_consumers:
+                acked_map = await asyncio.to_thread(
+                    self._lookup_already_acked_sync,
+                    [(ck, [event_id]) for ck in candidate_consumers],
+                )
+                acked_consumers = {
+                    ck for ck, ids in acked_map.items() if event_id in ids
+                }
+
         for ws in candidates:
+            if acked_consumers:
+                with self._delivery_state_lock:
+                    ck = self._ws_consumers.get(id(ws))
+                if ck and ck in acked_consumers:
+                    self._remember_socket_ack(id(ws), event_id)
+                    metrics_registry.record_ws_event(deduped=1)
+                    continue
             if await self._send_ws_frame(ws, clean, is_catchup=False, attempt=1):
                 sent += 1
                 if is_durable:
