@@ -301,6 +301,10 @@ async def lifespan(app: FastAPI):
                 await asyncio.wait_for(bg_task, timeout=2.5)
             except asyncio.TimeoutError:
                 bg_task.cancel()
+                try:
+                    await bg_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             except Exception:
                 pass
         try:

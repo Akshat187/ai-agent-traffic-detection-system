@@ -63,13 +63,32 @@ ALL_SUBTYPES = {
 
 
 def _save_artifact(artifact: Any, output_path: Path) -> None:
+    """Atomically writes the model artifact (tmp file + os.replace).
+
+    A crash or concurrent reader must never observe a torn artifact, and a
+    failed dump must leave the previous artifact intact.
+    """
+    import os
+    import threading
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(
+        f".{output_path.name}.tmp_{os.getpid()}_{threading.get_ident()}"
+    )
     try:
-        import joblib
-        joblib.dump(artifact, output_path)
-    except ImportError:
-        with open(output_path, "wb") as fp:
-            pickle.dump(artifact, fp)
+        try:
+            import joblib
+            joblib.dump(artifact, tmp_path)
+        except ImportError:
+            with open(tmp_path, "wb") as fp:
+                pickle.dump(artifact, fp)
+        os.replace(tmp_path, output_path)
+    finally:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
 
 
 def load_labeled_dataset_with_subtypes(
