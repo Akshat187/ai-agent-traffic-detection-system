@@ -441,7 +441,7 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
         p1 = subprocess.Popen(cmd1, cwd=str(BASE_DIR), env=env)
         p2 = subprocess.Popen(cmd2, cwd=str(BASE_DIR), env=env)
 
-        with httpx.Client(timeout=5.0) as hc:
+        with httpx.Client(timeout=5.0, trust_env=False) as hc:
             deadline = time.time() + 30.0
             r1 = r2 = False
             while time.time() < deadline and not (r1 and r2):

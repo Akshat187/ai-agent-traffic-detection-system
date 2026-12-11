@@ -749,6 +749,36 @@ class DecisionEngine:
             and not (is_touch_human and rule_score < 50.0 and not is_artificial_jitter)
         )
 
+        # Ghost-cursor stealth pattern with no synthetic-input evidence:
+        # the remaining real misses typed entirely with trusted events, so
+        # there is no hard evidence to call them automation. What they do
+        # share is scripted task pacing (planning_pause_ratio > 0.80,
+        # >=4 mouse segments separated by >400ms pauses, adaptation
+        # >= 0.6, first action after >3s) with a smooth curved cursor
+        # (straightness < 0.25) but almost no hand tremor
+        # (micro_corrections <= 6 over >=50 mouse events) — python-
+        # ghost-cursor paths, not organic mouse control (synthetic
+        # organic/copy-paste/fast-power humans have median 70-156
+        # micro-corrections; no synthetic human in benchmarks/dev/test
+        # matches this combination). A real human reading then acting
+        # could in principle match, so this only demotes a confident
+        # HUMAN to UNCERTAIN (challenge, never hard-blocked), and
+        # touch / keyboard-only / strong-organic humans are exempt.
+        suspicious_ghost_cursor_agency = (
+            planning_pause_ratio > 0.80
+            and nav_segments >= 4
+            and adaptation_score >= 0.6
+            and features.get("first_action_delay_ms", 0) > 3000
+            and features.get("micro_corrections", 0) <= 6
+            and straightness < 0.25
+            and features.get("mouse_event_count", 0) >= 50
+            and features.get("click_count", 0) >= 3
+            and not is_touch_human
+            and not is_keyboard_human
+            and not strong_organic_human
+            and not features.get("webdriver_flag")
+        )
+
         # Calibrated confidence computation:
         # Harmonize Layer-2 calibrated posterior probability (65%) with multi-layer corroboration (35%)
         calibrated_conf = ml_conf
@@ -807,6 +837,21 @@ class DecisionEngine:
                 fallback_used = True
                 if ml_pred != "UNCERTAIN":
                     override_reason = "webdriver_low_ml_confidence"
+
+        elif suspicious_ghost_cursor_agency and ml_pred == "HUMAN":
+            # See definition above: demote confident HUMAN to UNCERTAIN
+            # rather than asserting automation without hard evidence.
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "ghost_cursor_agency_pattern"
+            contributing_signals.append(
+                "Scripted task pacing with smooth ghost-cursor trajectory "
+                f"(planning pauses {planning_pause_ratio:.0%}, {nav_segments} nav segments, "
+                f"{features.get('micro_corrections', 0)} micro-corrections) — "
+                "insufficient evidence for confident human classification"
+            )
 
         elif (
             strong_human_ml

@@ -3160,7 +3160,7 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
     ]
     proc = subprocess.Popen(cmd, cwd=str(repo_root), env=env)
     try:
-        with httpx.Client(timeout=5.0) as hc:
+        with httpx.Client(timeout=5.0, trust_env=False) as hc:
             deadline = time.time() + 30.0
             ready = False
             while time.time() < deadline:

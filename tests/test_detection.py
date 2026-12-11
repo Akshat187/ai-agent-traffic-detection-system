@@ -378,3 +378,109 @@ def test_bootstrap_from_persistent_benchmark():
     assert engine.ml.is_trained
     assert engine.ml.is_calibrated
     assert "accuracy" in engine.ml.metrics
+
+
+def _humanised_features(**overrides):
+    """Feature dict mimicking a stealth humanizer: curved mouse, organic
+    typing, long dwell — mitigations would normally clamp risk to 0."""
+    feats = {
+        "webdriver_flag": 0.0,
+        "pointer_type": "mouse",
+        "straightness_ratio": 0.19,
+        "path_length": 900.0,
+        "micro_corrections": 7,
+        "click_count": 4,
+        "mouse_event_count": 91,
+        "key_event_count": 87,
+        "key_latency_cv": 0.31,
+        "key_mean_hold_time": 60.0,
+        "duration_ms": 13000.0,
+        "pause_count": 4,
+        "total_event_count": 185,
+        "first_action_delay_ms": 3400.0,
+        "planning_pause_ratio": 0.95,
+        "nav_segment_count": 4,
+        "target_approach_deceleration_ratio": 0.03,
+        "velocity_autocorrelation": 0.2,
+        "untrusted_event_count": 0,
+        "untrusted_event_ratio": 0.0,
+        "programmatic_input_count": 0,
+        "programmatic_input_ratio": 0.0,
+    }
+    feats.update(overrides)
+    return feats
+
+
+def test_diluted_synthetic_injection_not_erased_by_mitigations():
+    """1 untrusted+programmatic event among 87 keys (ratio 0.011) is
+    script-set input; human mitigations must not clamp it to 0."""
+    score, flags, _ = RuleEngine().evaluate(_humanised_features(
+        untrusted_event_count=1, untrusted_event_ratio=0.011,
+        programmatic_input_count=1, programmatic_input_ratio=0.0115,
+    ))
+    assert "DILUTED_SYNTHETIC_INPUT_INJECTION" in flags
+    assert "UNTRUSTED_SYNTHETIC_EVENTS" in flags
+    assert "PROGRAMMATIC_INPUT_INJECTION" in flags
+    assert score >= 35.0
+
+
+def test_trusted_programmatic_input_is_supporting_only():
+    """A single trusted multi-char insert (autofill/password manager)
+    must not be flagged as injection or floored to automation level."""
+    score, flags, _ = RuleEngine().evaluate(_humanised_features(
+        programmatic_input_count=1, programmatic_input_ratio=0.0115,
+    ))
+    assert "PROGRAMMATIC_INPUT_INJECTION" not in flags
+    assert "DILUTED_SYNTHETIC_INPUT_INJECTION" not in flags
+    assert "SINGLE_PROGRAMMATIC_INPUT" in flags
+    assert score < 35.0
+
+
+def test_single_untrusted_click_is_supporting_only():
+    """Site JS dispatching one synthetic click is not, alone, injection."""
+    score, flags, _ = RuleEngine().evaluate(_humanised_features(
+        untrusted_event_count=1, untrusted_event_ratio=0.011,
+    ))
+    assert "UNTRUSTED_SYNTHETIC_EVENTS" not in flags
+    assert "SINGLE_UNTRUSTED_EVENT" in flags
+    assert score < 35.0
+
+
+def test_programmatic_input_count_feature_exposed():
+    session = {
+        "session_id": "prog_count_001", "task": "general", "duration_ms": 5000.0,
+        "browser_signals": {"webdriver": False, "pointer_type": "mouse"},
+        "mouse_events": [], "click_events": [], "scroll_events": [], "task_actions": [],
+        "keyboard_events": [
+            {"t": 100, "interval": 0, "hold": 0, "is_paste": False,
+             "is_trusted": False, "is_programmatic": True},
+        ] + [
+            {"t": 200 + i * 90, "interval": 90, "hold": 60, "is_paste": False,
+             "is_trusted": True, "is_programmatic": False}
+            for i in range(86)
+        ],
+    }
+    feats = extract_all_features(session)
+    assert feats["programmatic_input_count"] == 1
+    assert feats["untrusted_event_count"] == 1
+    assert feats["programmatic_input_ratio"] < 0.02
+
+
+def test_ghost_cursor_agency_demotes_human_to_uncertain():
+    """Scripted pacing + smooth curved cursor + almost no tremor, with
+    no synthetic-input evidence, is UNCERTAIN — not confident HUMAN,
+    and not hard automation either."""
+    engine = DecisionEngine()
+    session = generate_synthetic_session(label="HUMAN", task="shopping", seed=42)
+    feats = extract_all_features(session)
+    feats.update(
+        planning_pause_ratio=0.90, nav_segment_count=5, adaptation_score=0.8,
+        first_action_delay_ms=4500.0, micro_corrections=3,
+        straightness_ratio=0.04, mouse_event_count=120, click_count=5,
+        webdriver_flag=0.0, pointer_type="mouse",
+        untrusted_event_count=0, untrusted_event_ratio=0.0,
+        programmatic_input_count=0, programmatic_input_ratio=0.0,
+    )
+    verdict = engine.evaluate_session(session["session_id"], "shopping", session, feats)
+    assert verdict["final_verdict"] == "UNCERTAIN"
+    assert verdict["risk_score"] >= 35.0

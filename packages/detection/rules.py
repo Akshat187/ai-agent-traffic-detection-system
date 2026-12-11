@@ -108,14 +108,55 @@ class RuleEngine:
             flags.append("SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE")
 
         # 3b. Untrusted synthetic DOM events (isTrusted === false) or programmatic input injection
+        # Ratio thresholds alone are dilutable: a stealth humanizer that
+        # script-sets one field (1 untrusted/programmatic event) and then
+        # types 86 keys organically scores ratio 0.011 and evaded both
+        # rules (real dev/test misses, risk 0.0). Absolute counts close
+        # that hole, tiered by false-positive risk:
+        #  - untrusted AND programmatic (>=1 each): script-set input
+        #    (synthetic_value_set). Physical typing cannot produce an
+        #    isTrusted=false input event, so this is hard evidence.
+        #  - programmatic only, trusted: multi-char insert can be
+        #    autofill / password manager / IME / dictation, so it is
+        #    supporting evidence only and never floors the score.
+        #  - untrusted only: site JS may dispatch synthetic clicks, so
+        #    supporting evidence only.
         untrusted_ratio = features.get("untrusted_event_ratio", 0.0)
         prog_input_ratio = features.get("programmatic_input_ratio", 0.0)
+        untrusted_count = features.get(
+            "untrusted_event_count", 1 if untrusted_ratio > 0 else 0
+        )
+        prog_count = features.get(
+            "programmatic_input_count",
+            round(prog_input_ratio * key_count) if key_count else (1 if prog_input_ratio > 0 else 0),
+        )
+        diluted_synthetic_injection = (
+            untrusted_count >= 1
+            and prog_count >= 1
+            and untrusted_ratio <= 0.30
+            and prog_input_ratio <= 0.50
+        )
         if untrusted_ratio > 0.30:
             risk += 35.0
             flags.append("UNTRUSTED_SYNTHETIC_EVENTS")
+        elif diluted_synthetic_injection:
+            risk += 35.0
+            flags.append("UNTRUSTED_SYNTHETIC_EVENTS")
+            flags.append("DILUTED_SYNTHETIC_INPUT_INJECTION")
+        elif untrusted_count >= 1:
+            risk += 15.0
+            flags.append("SINGLE_UNTRUSTED_EVENT")
         if prog_input_ratio > 0.50:
             risk += 25.0
             flags.append("PROGRAMMATIC_INPUT_INJECTION")
+        elif diluted_synthetic_injection:
+            risk += 25.0
+            flags.append("PROGRAMMATIC_INPUT_INJECTION")
+        elif prog_count >= 1:
+            # Trusted programmatic insert (possible autofill): note it,
+            # add only supporting weight, do not flag as injection.
+            risk += 10.0
+            flags.append("SINGLE_PROGRAMMATIC_INPUT")
 
         # 4. Instantaneous task completion (<300ms with multiple events)
         duration_ms = features.get("duration_ms", 1000.0)
@@ -193,6 +234,16 @@ class RuleEngine:
             mitigations.append("NATURAL_COGNITIVE_DWELL_TIME")
 
         rule_score = max(0.0, min(100.0, risk))
+        if diluted_synthetic_injection:
+            # Human mitigations above (ghost-cursor micro-jitter, organic
+            # keystroke variation, dwell) can subtract ~85 points and
+            # clamp hard synthetic evidence back to 0 — exactly how the
+            # stealth humanizer scored risk 0.0. Curved mouse paths do
+            # not explain away a script-set input event, so floor the
+            # score at the engine's medium automation threshold. The
+            # engine still lets a strong calibrated HUMAN ML prediction
+            # override this, protecting e.g. password-manager users.
+            rule_score = max(rule_score, 35.0)
         return round(rule_score, 2), flags, mitigations
 
 

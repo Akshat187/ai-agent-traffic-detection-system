@@ -379,7 +379,7 @@ def test_real_multiprocess_uvicorn_workers_share_state():
         p1 = subprocess.Popen(cmd1, cwd=str(BASE_DIR), env=env)
         p2 = subprocess.Popen(cmd2, cwd=str(BASE_DIR), env=env)
 
-        with httpx.Client(timeout=5.0) as hc:
+        with httpx.Client(timeout=5.0, trust_env=False) as hc:
             deadline = time.time() + 30.0
             ready1 = ready2 = False
             while time.time() < deadline and not (ready1 and ready2):

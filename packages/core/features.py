@@ -608,6 +608,11 @@ def extract_all_features(session_data: Dict[str, Any]) -> Dict[str, Any]:
         "is_trusted": is_trusted_session,
         "untrusted_event_count": untrusted_count,
         "untrusted_event_ratio": untrusted_event_ratio,
+        # Absolute count alongside the ratio: a single synthetic_value_set
+        # among 87 typed keys is ratio 0.011, but it is still script-set
+        # input. Ratio-only thresholds let attackers dilute that evidence
+        # by typing the rest of the form "organically" (stealth humanizer).
+        "programmatic_input_count": prog_count,
         "programmatic_input_ratio": programmatic_input_ratio,
         # Expose both durations for dashboard display and diagnostics
         "active_duration_ms": round(effective_duration_ms, 2),
