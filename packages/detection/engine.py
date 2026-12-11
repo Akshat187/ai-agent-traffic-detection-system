@@ -22,6 +22,7 @@ Signal Hierarchy:
 
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -57,6 +58,13 @@ DEFAULT_THRESHOLDS: Dict[str, float] = {
     "human_max_risk_score": 30.0,
     "human_max_rule_score": 30.0,
 }
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
 def load_thresholds(thresholds_path: Optional[Path] = None) -> Dict[str, float]:
@@ -209,6 +217,7 @@ class DecisionEngine:
         thresholds: Optional[Dict[str, float]] = None,
         thresholds_path: Optional[Path] = None,
         skip_bootstrap: bool = False,
+        enable_ghost_cursor_heuristic: Optional[bool] = None,
     ):
         self.thresholds = dict(DEFAULT_THRESHOLDS)
         self.thresholds.update(load_thresholds(thresholds_path))
@@ -216,6 +225,11 @@ class DecisionEngine:
             for k, v in thresholds.items():
                 if k in self.thresholds:
                     self.thresholds[k] = float(v)
+        self._ghost_cursor_flag_explicit: Optional[bool] = (
+            None
+            if enable_ghost_cursor_heuristic is None
+            else bool(enable_ghost_cursor_heuristic)
+        )
         self.rules = RuleEngine()
         self.ml = BehavioralClassifier()
         self.anomaly = AnomalyDetector()
@@ -226,6 +240,23 @@ class DecisionEngine:
         self.ml_init_error: Optional[str] = None
         if not skip_bootstrap:
             self._bootstrap_ml()
+
+    @property
+    def enable_ghost_cursor_heuristic(self) -> bool:
+        """Feature flag for the ghost-cursor HUMAN->UNCERTAIN demotion heuristic.
+
+        Disabled by default (`ENABLE_GHOST_CURSOR_HEURISTIC=false`) until
+        representative real-human traces confirm acceptable false-positive rates
+        for trackpad reading pauses, password managers, assistive pointers, and
+        mobile compatibility events.
+        """
+        if self._ghost_cursor_flag_explicit is not None:
+            return self._ghost_cursor_flag_explicit
+        return _env_bool("ENABLE_GHOST_CURSOR_HEURISTIC", False)
+
+    @enable_ghost_cursor_heuristic.setter
+    def enable_ghost_cursor_heuristic(self, value: Optional[bool]) -> None:
+        self._ghost_cursor_flag_explicit = None if value is None else bool(value)
 
     def _bootstrap_ml(self):
         """Loads pre-trained behavioral classifier artifact if present, else trains on disjoint procedural seeds (NEVER dev or frozen test data)."""
@@ -765,7 +796,8 @@ class DecisionEngine:
         # HUMAN to UNCERTAIN (challenge, never hard-blocked), and
         # touch / keyboard-only / strong-organic humans are exempt.
         suspicious_ghost_cursor_agency = (
-            planning_pause_ratio > 0.80
+            self.enable_ghost_cursor_heuristic
+            and planning_pause_ratio > 0.80
             and nav_segments >= 4
             and adaptation_score >= 0.6
             and features.get("first_action_delay_ms", 0) > 3000

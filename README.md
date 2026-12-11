@@ -53,7 +53,7 @@ Evaluated across **600 persistent holdout traces** (200 per class, including har
 | **Mean Inference Latency** | **10.29 ms** | $\le 50.0\text{ ms}$ |
 | **P95 Inference Latency** | **12.94 ms** | $\le 100.0\text{ ms}$ |
 
-> Synthetic traces only. On collected real-browser automation traces the engine scores 97.83% (45/46) on dev and 93.33% (14/15) on test, with the remaining stealth-humanizer trace classified UNCERTAIN rather than HUMAN — see BENCHMARK.md §4. Latency is machine-dependent.
+> Synthetic traces only. On collected real-browser automation traces (`TRADITIONAL_AUTOMATION` only; 0 real `HUMAN` sessions in `data/real/`) the engine scores 97.83% (45/46) on dev and 93.33% (14/15) on test by default; the optional ghost-cursor heuristic (`ENABLE_GHOST_CURSOR_HEURISTIC=false` by default until validated against representative real-human traces) demotes the remaining stealth-humanizer trace to `UNCERTAIN` when enabled — see BENCHMARK.md §4. Latency is machine-dependent.
 
 ---
 

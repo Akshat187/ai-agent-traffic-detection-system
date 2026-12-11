@@ -125,6 +125,11 @@ class Settings(BaseModel):
     MODEL_PATH: str = os.getenv("MODEL_PATH", "")
     THRESHOLDS_PATH: str = os.getenv("THRESHOLDS_PATH", "")
 
+    # Optional detection heuristic feature flags (disabled by default until validated on real-human cohorts)
+    ENABLE_GHOST_CURSOR_HEURISTIC: bool = resolve_bool_setting(
+        "ENABLE_GHOST_CURSOR_HEURISTIC", False
+    )
+
     # Classification thresholds
     CONFIDENCE_THRESHOLD: float = 60.0  # Below this → UNCERTAIN
     STRAIGHTNESS_AUTOMATION_THRESHOLD: float = 0.95

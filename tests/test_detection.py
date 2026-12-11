@@ -466,11 +466,10 @@ def test_programmatic_input_count_feature_exposed():
     assert feats["programmatic_input_ratio"] < 0.02
 
 
-def test_ghost_cursor_agency_demotes_human_to_uncertain():
-    """Scripted pacing + smooth curved cursor + almost no tremor, with
-    no synthetic-input evidence, is UNCERTAIN — not confident HUMAN,
-    and not hard automation either."""
-    engine = DecisionEngine()
+def test_ghost_cursor_agency_demotes_human_to_uncertain(monkeypatch):
+    """Ghost-cursor agency heuristic is disabled by default and demotes HUMAN->UNCERTAIN when opted in."""
+    monkeypatch.delenv("ENABLE_GHOST_CURSOR_HEURISTIC", raising=False)
+
     session = generate_synthetic_session(label="HUMAN", task="shopping", seed=42)
     feats = extract_all_features(session)
     feats.update(
@@ -481,6 +480,104 @@ def test_ghost_cursor_agency_demotes_human_to_uncertain():
         untrusted_event_count=0, untrusted_event_ratio=0.0,
         programmatic_input_count=0, programmatic_input_ratio=0.0,
     )
-    verdict = engine.evaluate_session(session["session_id"], "shopping", session, feats)
-    assert verdict["final_verdict"] == "UNCERTAIN"
-    assert verdict["risk_score"] >= 35.0
+
+    # Default (feature flag OFF): preserve HUMAN rather than challenging unverified cohorts
+    default_engine = DecisionEngine()
+    assert default_engine.enable_ghost_cursor_heuristic is False
+    verdict_off = default_engine.evaluate_session(session["session_id"], "shopping", session, dict(feats), register_replay=False)
+    assert verdict_off["final_verdict"] == "HUMAN"
+
+    # Explicit opt-in via constructor flag: demotes ambiguous ghost-cursor pattern to UNCERTAIN
+    opted_in_engine = DecisionEngine(enable_ghost_cursor_heuristic=True)
+    assert opted_in_engine.enable_ghost_cursor_heuristic is True
+    verdict_on = opted_in_engine.evaluate_session(session["session_id"], "shopping", session, dict(feats), register_replay=False)
+    assert verdict_on["final_verdict"] == "UNCERTAIN"
+    assert verdict_on["risk_score"] >= 35.0
+    assert verdict_on["conflict_analysis"]["override_reason"] == "ghost_cursor_agency_pattern"
+
+    # Opt-in via ENABLE_GHOST_CURSOR_HEURISTIC environment variable
+    monkeypatch.setenv("ENABLE_GHOST_CURSOR_HEURISTIC", "true")
+    env_engine = DecisionEngine()
+    assert env_engine.enable_ghost_cursor_heuristic is True
+    verdict_env = env_engine.evaluate_session(session["session_id"], "shopping", session, dict(feats), register_replay=False)
+    assert verdict_env["final_verdict"] == "UNCERTAIN"
+
+
+def test_ghost_cursor_false_positive_protections_across_human_cohorts(monkeypatch):
+    """Disabled-by-default flag protects ordinary mouse, reading pauses, autofill, a11y, and touch users."""
+    monkeypatch.delenv("ENABLE_GHOST_CURSOR_HEURISTIC", raising=False)
+    from apps.api.config import settings
+    from apps.api.dependencies import get_detection_engine
+
+    assert settings.ENABLE_GHOST_CURSOR_HEURISTIC is False
+    default_engine = DecisionEngine()
+    enabled_engine = DecisionEngine(enable_ghost_cursor_heuristic=True)
+
+    # Verify dependency sync propagates ENABLE_GHOST_CURSOR_HEURISTIC safely
+    api_engine = get_detection_engine()
+    assert api_engine.enable_ghost_cursor_heuristic is False
+
+    base_session = generate_synthetic_session(label="HUMAN", task="shopping", seed=42)
+    base_feats = extract_all_features(base_session)
+
+    # 1. Ordinary human mouse with organic micro-corrections -> HUMAN under both OFF & ON
+    ord_feats = dict(base_feats)
+    ord_feats.update(
+        planning_pause_ratio=0.55,
+        first_action_delay_ms=1100.0,
+        micro_corrections=24,
+        straightness_ratio=0.22,
+        mouse_event_count=90,
+        click_count=4,
+    )
+    assert default_engine.evaluate_session("fp_ord_1", "shopping", base_session, dict(ord_feats), register_replay=False)["final_verdict"] == "HUMAN"
+    assert enabled_engine.evaluate_session("fp_ord_2", "shopping", base_session, dict(ord_feats), register_replay=False)["final_verdict"] == "HUMAN"
+
+    # 2. Reading pauses followed by smooth low-tremor cursor -> HUMAN by default (protected by flag)
+    read_smooth_feats = dict(base_feats)
+    read_smooth_feats.update(
+        planning_pause_ratio=0.88,
+        nav_segment_count=5,
+        adaptation_score=0.70,
+        first_action_delay_ms=4200.0,
+        micro_corrections=4,
+        straightness_ratio=0.15,
+        mouse_event_count=90,
+        click_count=4,
+    )
+    assert default_engine.evaluate_session("fp_read_1", "shopping", base_session, dict(read_smooth_feats), register_replay=False)["final_verdict"] == "HUMAN"
+    assert enabled_engine.evaluate_session("fp_read_2", "shopping", base_session, dict(read_smooth_feats), register_replay=False)["final_verdict"] == "UNCERTAIN"
+
+    # 3. Trusted password-manager / browser autofill + smooth reading pause -> HUMAN by default
+    pw_feats = dict(read_smooth_feats)
+    pw_feats.update(
+        programmatic_input_count=2,
+        programmatic_input_ratio=0.08,
+        untrusted_event_count=0,
+        untrusted_event_ratio=0.0,
+    )
+    assert default_engine.evaluate_session("fp_pw_1", "shopping", base_session, dict(pw_feats), register_replay=False)["final_verdict"] == "HUMAN"
+
+    # 4. Keyboard-only & assistive-pointer accessibility users
+    kbd_only_session = generate_synthetic_session(
+        label="HUMAN", task="forum", subtype="keyboard_focused", seed=99
+    )
+    kbd_feats = extract_all_features(kbd_only_session)
+    assert default_engine.evaluate_session("fp_kbd_1", "forum", kbd_only_session, dict(kbd_feats), register_replay=False)["final_verdict"] == "HUMAN"
+    assert enabled_engine.evaluate_session("fp_kbd_2", "forum", kbd_only_session, dict(kbd_feats), register_replay=False)["final_verdict"] == "HUMAN"
+
+    assistive_feats = dict(read_smooth_feats)
+    assistive_feats.update(path_length=450.0, key_event_count=18, key_latency_cv=0.35)
+    assert default_engine.evaluate_session("fp_a11y_1", "shopping", base_session, dict(assistive_feats), register_replay=False)["final_verdict"] == "HUMAN"
+
+    # 5. Touch/mobile users (both explicit pointer_type='touch' and mouse compatibility fallback)
+    touch_session = generate_synthetic_session(
+        label="HUMAN", task="shopping", subtype="mobile_touch", seed=77
+    )
+    touch_feats = extract_all_features(touch_session)
+    assert default_engine.evaluate_session("fp_touch_1", "shopping", touch_session, dict(touch_feats), register_replay=False)["final_verdict"] == "HUMAN"
+    assert enabled_engine.evaluate_session("fp_touch_2", "shopping", touch_session, dict(touch_feats), register_replay=False)["final_verdict"] == "HUMAN"
+
+    compat_touch_feats = dict(read_smooth_feats)
+    compat_touch_feats.update(pointer_type="mouse")
+    assert default_engine.evaluate_session("fp_touch_compat_1", "shopping", base_session, dict(compat_touch_feats), register_replay=False)["final_verdict"] == "HUMAN"
