@@ -53,6 +53,11 @@ from apps.api.auth import (
     _password_reset_limiter,
 )
 from apps.api.config import settings
+from tests.subprocess_helpers import (
+    popen_group_kwargs,
+    stop_subprocess,
+    subprocess_env_without_proxies,
+)
 from apps.api.distributed import (
     mark_redis_failover_recovery_for_tests,
     set_redis_client_for_tests,
@@ -3130,7 +3135,7 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
     base_url = f"http://127.0.0.1:{port}"
     admin_pwd = "BrowserE2E!Pass2026"
 
-    env = os.environ.copy()
+    env = subprocess_env_without_proxies()
     env["DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
     env["REDIS_URL"] = ""
     env["WS_DB_SPOOL_DIR"] = str(spool_dir)
@@ -3144,7 +3149,6 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
     env["CORS_ORIGINS"] = base_url
     env["PUBLIC_BASE_URL"] = base_url
     env["DEFAULT_SITE_ALLOWED_ORIGINS"] = base_url
-    env["NO_PROXY"] = "127.0.0.1,localhost"
 
     cmd = [
         sys.executable,
@@ -3158,11 +3162,11 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
         "--log-level",
         "warning",
     ]
-    proc = subprocess.Popen(cmd, cwd=str(repo_root), env=env)
+    proc = subprocess.Popen(cmd, cwd=str(repo_root), env=env, **popen_group_kwargs())
     try:
         with httpx.Client(timeout=5.0, trust_env=False) as hc:
             # Cold ML/joblib import in spawned subprocess takes ~25-36s on Windows NTFS
-            deadline = time.time() + 60.0
+            deadline = time.time() + 90.0
             ready = False
             while time.time() < deadline:
                 try:
@@ -3458,8 +3462,4 @@ async function ingestSession(siteId, apiKey, payloadKey) {
         ), f"Node browser E2E failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
         assert "BROWSER_JS_E2E_OK" in res.stdout
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except Exception:
-            proc.kill()
+        stop_subprocess(proc)

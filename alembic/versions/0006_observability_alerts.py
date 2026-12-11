@@ -26,6 +26,72 @@ def _table_index_names(bind, insp, table_name: str) -> set[str]:
     return {i["name"] for i in insp.get_indexes(table_name)}
 
 
+def _ensure_alert_columns(bind, insp) -> None:
+    """Add columns missing from a pre-existing operational_alerts table.
+
+    A table created outside Alembic (older create_all, manual DDL) may lack
+    columns the indexes and application expect; index creation would then
+    fail. Adding nullable/defaulted columns preserves existing rows.
+    """
+    existing_cols = {c["name"] for c in insp.get_columns("operational_alerts")}
+    column_specs = (
+        ("severity", sa.Column("severity", sa.String(length=24), nullable=False, server_default="warning")),
+        ("component", sa.Column("component", sa.String(length=64), nullable=True)),
+        ("event_type", sa.Column("event_type", sa.String(length=64), nullable=True)),
+        ("status", sa.Column("status", sa.String(length=24), nullable=False, server_default="active")),
+        ("site_id", sa.Column("site_id", sa.String(length=64), nullable=True)),
+        ("worker_id", sa.Column("worker_id", sa.String(length=80), nullable=True)),
+        ("message", sa.Column("message", sa.String(length=500), nullable=True)),
+        ("details", sa.Column("details", sa.JSON(), nullable=True)),
+        ("occurrence_count", sa.Column("occurrence_count", sa.Integer(), nullable=False, server_default="1")),
+        ("first_seen_at", sa.Column("first_seen_at", sa.DateTime(), nullable=True)),
+        ("last_seen_at", sa.Column("last_seen_at", sa.DateTime(), nullable=True)),
+        ("last_notified_at", sa.Column("last_notified_at", sa.DateTime(), nullable=True)),
+        ("notification_status", sa.Column("notification_status", sa.String(length=24), nullable=False, server_default="none")),
+        ("notification_error", sa.Column("notification_error", sa.String(length=300), nullable=True)),
+        ("acknowledged_by", sa.Column("acknowledged_by", sa.String(length=64), nullable=True)),
+        ("acknowledged_at", sa.Column("acknowledged_at", sa.DateTime(), nullable=True)),
+        ("resolved_at", sa.Column("resolved_at", sa.DateTime(), nullable=True)),
+    )
+    for col_name, column in column_specs:
+        if col_name not in existing_cols:
+            op.add_column("operational_alerts", column)
+
+
+def _resolve_duplicate_unresolved_alerts(bind) -> None:
+    """Resolve older duplicate unresolved rows so the scoped index can build.
+
+    Rows are preserved (never deleted): for each (site_id, alert_key) scope
+    the newest unresolved row stays active/acknowledged and older duplicates
+    are marked resolved. Without this, creating the partial unique index
+    fails on pre-existing duplicates and the migration is stuck.
+    """
+    rows = bind.execute(
+        sa.text(
+            "SELECT id, alert_key, site_id, last_seen_at, first_seen_at "
+            "FROM operational_alerts "
+            "WHERE status IN ('active', 'acknowledged') "
+            "ORDER BY COALESCE(site_id, ''), alert_key, "
+            "last_seen_at DESC, first_seen_at DESC, id DESC"
+        )
+    ).fetchall()
+    seen_scopes: set[tuple[str, str]] = set()
+    for row in rows:
+        scope = (row[2] or "", row[1])
+        if scope not in seen_scopes:
+            seen_scopes.add(scope)
+            continue
+        bind.execute(
+            sa.text(
+                "UPDATE operational_alerts "
+                "SET status = 'resolved', "
+                "resolved_at = COALESCE(resolved_at, :resolved_at) "
+                "WHERE id = :id"
+            ),
+            {"id": row[0], "resolved_at": row[3] or row[4]},
+        )
+
+
 def upgrade() -> None:
     is_offline = context.is_offline_mode()
     if is_offline:
@@ -126,6 +192,7 @@ def upgrade() -> None:
     elif is_offline:
         alert_indexes = set()
     else:
+        _ensure_alert_columns(bind, insp)
         alert_indexes = _table_index_names(bind, insp, "operational_alerts")
 
     if "uq_op_alerts_unresolved_key" in alert_indexes:
@@ -145,6 +212,9 @@ def upgrade() -> None:
     ):
         if idx_name not in alert_indexes:
             op.create_index(idx_name, "operational_alerts", cols)
+
+    if not is_offline and "uq_op_alerts_unresolved_scope_key" not in alert_indexes:
+        _resolve_duplicate_unresolved_alerts(bind)
 
     if "uq_op_alerts_unresolved_scope_key" not in alert_indexes:
         op.create_index(

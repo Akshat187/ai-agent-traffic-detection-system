@@ -3224,6 +3224,10 @@ class OperationalAlertManager:
                     or row.site_id not in (allowed_site_ids or set())
                 ):
                     return None
+                if row.status not in ("active", "acknowledged"):
+                    # Resolved alerts are not acknowledgeable; reporting
+                    # success would mislead operators and audit logs.
+                    return None
                 if row.status == "active":
                     row.status = "acknowledged"
                     row.acknowledged_by = (
@@ -3254,6 +3258,8 @@ class OperationalAlertManager:
                     if not all_sites and (
                         item_site is None or item_site not in (allowed_site_ids or set())
                     ):
+                        return None
+                    if item.get("status") not in ("active", "acknowledged"):
                         return None
                     if item.get("status") == "active":
                         item["status"] = "acknowledged"
