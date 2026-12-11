@@ -75,7 +75,7 @@ def apply_source_filter(query, source: Optional[str], *, exclude_synthetic_when_
       - DEMO → synthetic / demo traffic
       - any exact data_source value (e.g. realtime_sdk, chrome_extension)
     """
-    if not source or source == "ALL":
+    if not source or source.upper() == "ALL":
         if exclude_synthetic_when_unfiltered:
             return query.filter(
                 SessionRecord.is_synthetic.isnot(True),
