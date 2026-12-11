@@ -132,37 +132,71 @@ def _coerce_datetime(value) -> datetime | None:
     return None
 
 
-def _resolve_duplicate_unresolved_alerts(bind) -> None:
-    """Resolve older duplicate unresolved rows so the scoped index can build.
+def _index_definition(insp, table_name: str, index_name: str) -> dict | None:
+    """Capture an existing index definition so downgrade can restore it."""
+    for index in insp.get_indexes(table_name):
+        if index.get("name") != index_name:
+            continue
+        dialect_options = index.get("dialect_options") or {}
+        where = dialect_options.get("postgresql_where") or dialect_options.get(
+            "sqlite_where"
+        )
+        return {
+            "name": index_name,
+            "columns": [c for c in index.get("column_names") or [] if c],
+            "unique": bool(index.get("unique")),
+            "where": str(where) if where is not None else None,
+        }
+    return None
 
-    Rows are preserved (never deleted): for each (site_id, alert_key) scope
-    the newest unresolved row stays active/acknowledged and older duplicates
-    are marked resolved. Orders NULL timestamps last so PostgreSQL (NULLS FIRST
-    by default on DESC) and SQLite pick the newest non-null row identically, and
-    populates a non-null resolved_at fallback when both timestamps are NULL.
+
+def _resolve_duplicate_unresolved_alerts(bind, scope_by_site: bool = True) -> None:
+    """Resolve older duplicate unresolved rows so a unique index can build.
+
+    Rows are preserved (never deleted): for each scope — (site_id, alert_key)
+    on upgrade, alert_key alone when restoring the pre-0006 unscoped index on
+    downgrade — the newest unresolved row stays active/acknowledged and older
+    duplicates are marked resolved. Orders NULL timestamps last so PostgreSQL
+    (NULLS FIRST by default on DESC) and SQLite pick the newest non-null row
+    identically, and populates a non-null resolved_at fallback when both
+    timestamps are NULL.
     """
+    columns = {
+        c["name"] for c in sa.inspect(bind).get_columns("operational_alerts")
+    }
+    site_expr = "site_id" if "site_id" in columns else "NULL"
+    last_expr = "last_seen_at" if "last_seen_at" in columns else "NULL"
+    first_expr = "first_seen_at" if "first_seen_at" in columns else "NULL"
+    scope_order = (
+        f"COALESCE({site_expr}, ''), alert_key" if scope_by_site else "alert_key"
+    )
     rows = bind.execute(
         sa.text(
-            "SELECT id, alert_key, site_id, last_seen_at, first_seen_at "
+            f"SELECT id, alert_key, {site_expr}, {last_expr}, {first_expr} "
             "FROM operational_alerts "
             "WHERE status IN ('active', 'acknowledged') "
-            "ORDER BY COALESCE(site_id, ''), alert_key, "
-            "CASE WHEN last_seen_at IS NULL THEN 1 ELSE 0 END ASC, "
-            "last_seen_at DESC, "
-            "CASE WHEN first_seen_at IS NULL THEN 1 ELSE 0 END ASC, "
-            "first_seen_at DESC, id DESC"
+            f"ORDER BY {scope_order}, "
+            f"CASE WHEN {last_expr} IS NULL THEN 1 ELSE 0 END ASC, "
+            f"{last_expr} DESC, "
+            f"CASE WHEN {first_expr} IS NULL THEN 1 ELSE 0 END ASC, "
+            f"{first_expr} DESC, id DESC"
         )
     ).fetchall()
-    update_stmt = sa.text(
-        "UPDATE operational_alerts "
-        "SET status = 'resolved', "
-        "resolved_at = COALESCE(resolved_at, :resolved_at) "
-        "WHERE id = :id"
-    ).bindparams(sa.bindparam("resolved_at", type_=sa.DateTime()))
+    if "resolved_at" in columns:
+        update_stmt = sa.text(
+            "UPDATE operational_alerts "
+            "SET status = 'resolved', "
+            "resolved_at = COALESCE(resolved_at, :resolved_at) "
+            "WHERE id = :id"
+        ).bindparams(sa.bindparam("resolved_at", type_=sa.DateTime()))
+    else:
+        update_stmt = sa.text(
+            "UPDATE operational_alerts SET status = 'resolved' WHERE id = :id"
+        )
     fallback_resolved_at = datetime.now(timezone.utc).replace(tzinfo=None)
     seen_scopes: set[tuple[str, str]] = set()
     for row in rows:
-        scope = (row[2] or "", row[1])
+        scope = ((row[2] or "") if scope_by_site else "", row[1])
         if scope not in seen_scopes:
             seen_scopes.add(scope)
             continue
@@ -171,13 +205,10 @@ def _resolve_duplicate_unresolved_alerts(bind) -> None:
             or _coerce_datetime(row[4])
             or fallback_resolved_at
         )
-        bind.execute(
-            update_stmt,
-            {
-                "id": row[0],
-                "resolved_at": resolved_ts,
-            },
-        )
+        params = {"id": row[0]}
+        if "resolved_at" in columns:
+            params["resolved_at"] = resolved_ts
+        bind.execute(update_stmt, params)
 
 
 def _save_online_state(
@@ -187,6 +218,7 @@ def _save_online_state(
     added_alert_cols: list[str],
     added_alert_indexes: list[str],
     added_hb_cols: list[str],
+    dropped_old_unresolved_index: dict | None = None,
 ) -> None:
     if STATE_TABLE not in existing_tables:
         op.create_table(
@@ -218,6 +250,12 @@ def _save_online_state(
             "added_hb_cols": _merge_unique(
                 list(prior_state.get("added_hb_cols", [])), added_hb_cols
             ),
+            # A re-run after the old index was already dropped captures
+            # nothing; keep the definition recorded by the first upgrade.
+            "dropped_old_unresolved_index": (
+                prior_state.get("dropped_old_unresolved_index")
+                or dropped_old_unresolved_index
+            ),
         }
         bind.execute(
             sa.text(
@@ -232,6 +270,7 @@ def _save_online_state(
         "added_alert_cols": added_alert_cols,
         "added_alert_indexes": added_alert_indexes,
         "added_hb_cols": added_hb_cols,
+        "dropped_old_unresolved_index": dropped_old_unresolved_index,
     }
     bind.execute(
         sa.text(
@@ -246,6 +285,7 @@ def upgrade() -> None:
     added_hb_cols: list[str] = []
     added_alert_cols: list[str] = []
     added_alert_indexes: list[str] = []
+    dropped_old_unresolved_index: dict | None = None
     if is_offline:
         existing = {"worker_heartbeats"}
         hb_cols: set[str] = set()
@@ -319,6 +359,11 @@ def upgrade() -> None:
         alert_indexes = _table_index_names(bind, insp, "operational_alerts")
 
     if "uq_op_alerts_unresolved_key" in alert_indexes:
+        # Record the pre-existing definition so downgrade can restore the
+        # exact index instead of silently leaving the table without it.
+        dropped_old_unresolved_index = _index_definition(
+            insp, "operational_alerts", "uq_op_alerts_unresolved_key"
+        )
         op.drop_index("uq_op_alerts_unresolved_key", table_name="operational_alerts")
         alert_indexes.discard("uq_op_alerts_unresolved_key")
 
@@ -349,11 +394,22 @@ def upgrade() -> None:
             added_alert_cols=added_alert_cols,
             added_alert_indexes=added_alert_indexes,
             added_hb_cols=added_hb_cols,
+            dropped_old_unresolved_index=dropped_old_unresolved_index,
         )
 
 
 def downgrade() -> None:
     if context.is_offline_mode():
+        # Offline SQL cannot inspect pre-existing state, so this is the
+        # canonical downgrade for a table 0006 itself created. It is
+        # destructive: do not apply it to a database whose
+        # operational_alerts table (or heartbeat columns) pre-date 0006 —
+        # run the online downgrade instead, which preserves them.
+        op.execute(
+            "-- WARNING: offline 0006 downgrade drops operational_alerts and "
+            "the 0006 worker_heartbeats columns; only apply where 0006 "
+            "created them, otherwise use the online downgrade"
+        )
         for idx_name in (
             "uq_op_alerts_unresolved_scope_key",
             "ix_op_alerts_key_status",
@@ -392,6 +448,7 @@ def downgrade() -> None:
 
     if "operational_alerts" in existing:
         alert_idx = _table_index_names(bind, insp, "operational_alerts")
+        restore_old_index: dict | None = None
         if state is None:
             row_count = int(
                 bind.execute(
@@ -453,16 +510,45 @@ def downgrade() -> None:
                     for col_name in reversed(state.get("added_alert_cols", []))
                     if col_name in current_alert_cols
                 ]
+                restore_old_index = state.get("dropped_old_unresolved_index")
+
+        if (
+            restore_old_index
+            and restore_old_index.get("unique")
+            and restore_old_index.get("columns") == ["alert_key"]
+            and "uq_op_alerts_unresolved_key" not in alert_idx
+        ):
+            # The scoped index allowed the same unresolved key on several
+            # sites; the restored unscoped index does not. Resolve older
+            # cross-site duplicates (rows preserved) before recreating it,
+            # while resolved_at still exists.
+            _resolve_duplicate_unresolved_alerts(bind, scope_by_site=False)
 
         for idx_name in indexes_to_drop:
             op.drop_index(idx_name, table_name="operational_alerts")
 
         if not alerts_existed:
             op.drop_table("operational_alerts")
-        elif alert_cols_to_drop:
-            with op.batch_alter_table("operational_alerts") as batch_op:
-                for col_name in alert_cols_to_drop:
-                    batch_op.drop_column(col_name)
+        else:
+            if alert_cols_to_drop:
+                with op.batch_alter_table("operational_alerts") as batch_op:
+                    for col_name in alert_cols_to_drop:
+                        batch_op.drop_column(col_name)
+            if (
+                restore_old_index
+                and restore_old_index.get("columns")
+                and "uq_op_alerts_unresolved_key"
+                not in _table_index_names(bind, sa.inspect(bind), "operational_alerts")
+            ):
+                where = restore_old_index.get("where")
+                op.create_index(
+                    "uq_op_alerts_unresolved_key",
+                    "operational_alerts",
+                    list(restore_old_index["columns"]),
+                    unique=bool(restore_old_index.get("unique")),
+                    sqlite_where=sa.text(where) if where else None,
+                    postgresql_where=sa.text(where) if where else None,
+                )
 
     if "worker_heartbeats" in existing:
         insp = sa.inspect(bind)

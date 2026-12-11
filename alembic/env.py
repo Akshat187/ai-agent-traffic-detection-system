@@ -21,7 +21,10 @@ if config.config_file_name is not None:
 configured_url = (config.get_main_option("sqlalchemy.url") or "").strip()
 env_url = os.getenv("DATABASE_URL", "").strip()
 db_url = configured_url or env_url or DATABASE_URL
-config.set_main_option("sqlalchemy.url", db_url)
+# Alembic stores options in ConfigParser, where "%" starts interpolation.
+# Escape it for storage; get_main_option()/get_section() unescape back to
+# the actual URL (e.g. a "%3D" in a search_path option or password).
+config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 
