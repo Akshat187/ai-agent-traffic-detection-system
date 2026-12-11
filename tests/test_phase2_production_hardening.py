@@ -90,6 +90,31 @@ def test_migration_0006_preexisting_table_duplicates_old_index_and_missing_colum
                     "last_seen_at DATETIME NOT NULL)"
                 )
             )
+            # Pre-create one index before 0006 to confirm pre-existing indexes
+            # are preserved on downgrade while 0006-added indexes are dropped.
+            conn.execute(
+                text(
+                    "CREATE INDEX ix_operational_alerts_alert_key "
+                    "ON operational_alerts (alert_key)"
+                )
+            )
+            # Pre-add one worker_heartbeats column (worker_group) and a row
+            # before 0006 runs so downgrade must preserve pre-existing columns/data.
+            conn.execute(
+                text(
+                    "ALTER TABLE worker_heartbeats "
+                    "ADD COLUMN worker_group VARCHAR(64) NOT NULL DEFAULT 'api'"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO worker_heartbeats "
+                    "(worker_id, pid, hostname, status, redis_status, ws_connections, "
+                    "started_at, last_heartbeat_at, worker_group) "
+                    "VALUES ('wrk_pre_1', 1234, 'pre-host', 'healthy', 'healthy', 0, "
+                    "'2026-12-10 00:00:00', '2026-12-10 00:00:00', 'custom-pool')"
+                )
+            )
             rows = [
                 # duplicate unresolved pair for site_a (older must be resolved, not deleted)
                 ("alt_dup_old", "webhook:failure", "active", "site_a", 2,
@@ -155,7 +180,20 @@ def test_migration_0006_preexisting_table_duplicates_old_index_and_missing_colum
         ):
             assert expected in idx
 
+        # Check that worker_heartbeats kept pre-existing column/data and gained 0006 columns
+        hb_cols_up = {c["name"] for c in insp.get_columns("worker_heartbeats")}
+        assert {
+            "worker_group",
+            "restart_count",
+            "last_processed_at",
+            "processing_failures",
+        }.issubset(hb_cols_up)
+
         with eng.connect() as conn:
+            wg_val = conn.execute(
+                text("SELECT worker_group FROM worker_heartbeats WHERE worker_id = 'wrk_pre_1'")
+            ).scalar()
+            assert wg_val == "custom-pool"
             preserved = conn.execute(
                 text("SELECT id, status, occurrence_count FROM operational_alerts ORDER BY id")
             ).fetchall()
@@ -185,15 +223,171 @@ def test_migration_0006_preexisting_table_duplicates_old_index_and_missing_colum
                     )
         eng.dispose()
 
-        # Downgrade removes the 0006 schema; re-upgrade recreates it cleanly.
+        # Downgrade preserves pre-existing operational_alerts table, pre-existing
+        # worker_heartbeats columns, and all historical rows; removes only 0006 additions.
         alembic_command.downgrade(cfg, "0005_durable_ws_delivery")
         eng = create_engine(db_url)
-        assert "operational_alerts" not in inspect(eng).get_table_names()
+        insp_down = inspect(eng)
+        assert "operational_alerts" in insp_down.get_table_names()
+        assert "_alembic_0006_state" not in insp_down.get_table_names()
+
+        cols_down = {c["name"] for c in insp_down.get_columns("operational_alerts")}
+        assert {
+            "id",
+            "alert_key",
+            "severity",
+            "component",
+            "event_type",
+            "status",
+            "site_id",
+            "message",
+            "occurrence_count",
+            "first_seen_at",
+            "last_seen_at",
+        }.issubset(cols_down)
+        for added_col in (
+            "worker_id",
+            "details",
+            "last_notified_at",
+            "notification_status",
+            "notification_error",
+            "acknowledged_by",
+            "acknowledged_at",
+            "resolved_at",
+        ):
+            assert added_col not in cols_down, f"0006 column {added_col} leaked past downgrade"
+
+        idx_down = _alert_indexes(eng)
+        assert "ix_operational_alerts_alert_key" in idx_down
+        assert "uq_op_alerts_unresolved_scope_key" not in idx_down
+        assert "ix_operational_alerts_site_id" not in idx_down
+        assert "ix_op_alerts_key_status" not in idx_down
+
+        hb_cols_down = {c["name"] for c in insp_down.get_columns("worker_heartbeats")}
+        assert "worker_group" in hb_cols_down
+        for added_hb_col in ("restart_count", "last_processed_at", "processing_failures"):
+            assert added_hb_col not in hb_cols_down
+
+        with eng.connect() as conn:
+            down_rows = conn.execute(
+                text(
+                    "SELECT id, occurrence_count, message FROM operational_alerts ORDER BY id"
+                )
+            ).fetchall()
+            assert len(down_rows) == 6
+            assert {r[0]: (r[1], r[2]) for r in down_rows} == {
+                "alt_dup_old": (2, "preserved"),
+                "alt_dup_new": (5, "preserved"),
+                "alt_site_b": (1, "preserved"),
+                "alt_global": (1, "preserved"),
+                "alt_global_dup": (1, "preserved"),
+                "alt_global_new": (4, "preserved"),
+            }
+            wg_after_down = conn.execute(
+                text("SELECT worker_group FROM worker_heartbeats WHERE worker_id = 'wrk_pre_1'")
+            ).scalar()
+            assert wg_after_down == "custom-pool"
         eng.dispose()
+
+        # Re-upgrade restores 0006 columns and indexes without losing preserved data.
         alembic_command.upgrade(cfg, "0006_observability_alerts")
         eng = create_engine(db_url)
-        assert "operational_alerts" in inspect(eng).get_table_names()
+        insp_re = inspect(eng)
+        assert "operational_alerts" in insp_re.get_table_names()
         assert "uq_op_alerts_unresolved_scope_key" in _alert_indexes(eng)
+        assert {
+            "worker_id",
+            "details",
+            "resolved_at",
+        }.issubset({c["name"] for c in insp_re.get_columns("operational_alerts")})
+        assert {
+            "worker_group",
+            "restart_count",
+            "last_processed_at",
+            "processing_failures",
+        }.issubset({c["name"] for c in insp_re.get_columns("worker_heartbeats")})
+        with eng.connect() as conn:
+            re_count = conn.execute(text("SELECT COUNT(*) FROM operational_alerts")).scalar()
+            assert re_count == 6
+            assert conn.execute(
+                text("SELECT worker_group FROM worker_heartbeats WHERE worker_id = 'wrk_pre_1'")
+            ).scalar() == "custom-pool"
+        eng.dispose()
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_migration_0006_null_timestamps_duplicate_resolution_and_clean_downgrade():
+    """Verify NULL timestamps get non-null resolved_at and clean 0005->0006->0005 drops created tables."""
+    tmp_dir = Path(tempfile.mkdtemp(prefix="st_phase2_null_alembic_"))
+    db_path = tmp_dir / "migr_null.db"
+    db_url = f"sqlite:///{db_path.as_posix()}"
+    try:
+        cfg = AlembicConfig("alembic.ini")
+        cfg.set_main_option("sqlalchemy.url", db_url)
+        alembic_command.upgrade(cfg, "0005_durable_ws_delivery")
+
+        # Clean install (operational_alerts did NOT exist before 0006):
+        # downgrade must remove 0006-created table and 0006-added heartbeat columns.
+        alembic_command.upgrade(cfg, "0006_observability_alerts")
+        alembic_command.downgrade(cfg, "0005_durable_ws_delivery")
+        eng_clean = create_engine(db_url)
+        insp_clean = inspect(eng_clean)
+        assert "operational_alerts" not in insp_clean.get_table_names()
+        assert "_alembic_0006_state" not in insp_clean.get_table_names()
+        hb_clean = {c["name"] for c in insp_clean.get_columns("worker_heartbeats")}
+        assert "worker_group" not in hb_clean
+        assert "restart_count" not in hb_clean
+        eng_clean.dispose()
+
+        # Pre-existing operational_alerts with NULL timestamps on unresolved duplicates.
+        eng = create_engine(db_url)
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE operational_alerts ("
+                    "id VARCHAR(64) NOT NULL PRIMARY KEY, "
+                    "alert_key VARCHAR(160) NOT NULL, "
+                    "severity VARCHAR(24) NOT NULL DEFAULT 'warning', "
+                    "component VARCHAR(64) NOT NULL, "
+                    "event_type VARCHAR(64) NOT NULL, "
+                    "status VARCHAR(24) NOT NULL DEFAULT 'active', "
+                    "site_id VARCHAR(64), "
+                    "message VARCHAR(500) NOT NULL, "
+                    "occurrence_count INTEGER NOT NULL DEFAULT 1, "
+                    "first_seen_at DATETIME, "
+                    "last_seen_at DATETIME)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO operational_alerts "
+                    "(id, alert_key, component, event_type, status, site_id, message, occurrence_count, first_seen_at, last_seen_at) VALUES "
+                    "('null_ts_1', 'dup_both_null', 'worker', 'err', 'active', 'site_x', 'null 1', 1, NULL, NULL), "
+                    "('null_ts_2', 'dup_both_null', 'worker', 'err', 'active', 'site_x', 'null 2', 2, NULL, NULL), "
+                    "('mixed_null', 'dup_mixed', 'worker', 'err', 'active', 'site_x', 'mixed null', 1, NULL, NULL), "
+                    "('mixed_dated', 'dup_mixed', 'worker', 'err', 'active', 'site_x', 'mixed dated', 1, '2026-12-10 00:00:00', '2026-12-10 00:05:00')"
+                )
+            )
+        eng.dispose()
+
+        alembic_command.upgrade(cfg, "0006_observability_alerts")
+        eng = create_engine(db_url)
+        with eng.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, status, resolved_at FROM operational_alerts ORDER BY id"
+                )
+            ).fetchall()
+            by_id = {r[0]: (r[1], r[2]) for r in rows}
+            # Non-null timestamp row must win over NULL-timestamp row
+            assert by_id["mixed_dated"][0] == "active"
+            assert by_id["mixed_null"][0] == "resolved"
+            assert by_id["mixed_null"][1] is not None
+            # Dual-NULL duplicate pair: winner active (id DESC -> null_ts_2), loser resolved with non-null resolved_at
+            assert by_id["null_ts_2"][0] == "active"
+            assert by_id["null_ts_1"][0] == "resolved"
+            assert by_id["null_ts_1"][1] is not None
         eng.dispose()
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

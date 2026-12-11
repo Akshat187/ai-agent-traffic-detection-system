@@ -5,6 +5,9 @@ Revises: 0005_durable_ws_delivery
 Create Date: 2026-12-09
 """
 
+from datetime import datetime, timezone
+import json
+
 from alembic import context, op
 import sqlalchemy as sa
 
@@ -12,6 +15,62 @@ revision = "0006_observability_alerts"
 down_revision = "0005_durable_ws_delivery"
 branch_labels = None
 depends_on = None
+
+STATE_TABLE = "_alembic_0006_state"
+HB_COLUMN_SPECS = (
+    (
+        "worker_group",
+        sa.Column(
+            "worker_group",
+            sa.String(length=64),
+            nullable=False,
+            server_default="api",
+        ),
+    ),
+    (
+        "restart_count",
+        sa.Column(
+            "restart_count",
+            sa.Integer(),
+            nullable=False,
+            server_default="0",
+        ),
+    ),
+    (
+        "last_processed_at",
+        sa.Column("last_processed_at", sa.DateTime(), nullable=True),
+    ),
+    (
+        "processing_failures",
+        sa.Column(
+            "processing_failures",
+            sa.Integer(),
+            nullable=False,
+            server_default="0",
+        ),
+    ),
+)
+ALERT_INDEX_SPECS = (
+    ("ix_operational_alerts_alert_key", ["alert_key"]),
+    ("ix_operational_alerts_severity", ["severity"]),
+    ("ix_operational_alerts_component", ["component"]),
+    ("ix_operational_alerts_event_type", ["event_type"]),
+    ("ix_operational_alerts_status", ["status"]),
+    ("ix_operational_alerts_site_id", ["site_id"]),
+    ("ix_operational_alerts_last_seen_at", ["last_seen_at"]),
+    ("ix_op_alerts_status_last_seen", ["status", "last_seen_at"]),
+    ("ix_op_alerts_key_status", ["alert_key", "status"]),
+)
+
+
+def _merge_unique(existing_items: list[str], new_items: list[str]) -> list[str]:
+    merged = list(existing_items)
+    seen = set(merged)
+    for item in new_items:
+        if item not in seen:
+            seen.add(item)
+            merged.append(item)
+    return merged
 
 
 def _table_index_names(bind, insp, table_name: str) -> set[str]:
@@ -23,15 +82,17 @@ def _table_index_names(bind, insp, table_name: str) -> set[str]:
             {"t": table_name},
         ).fetchall()
         return {str(r[0]) for r in rows if r and r[0]}
-    return {i["name"] for i in insp.get_indexes(table_name)}
+    return {i["name"] for i in insp.get_indexes(table_name) if i.get("name")}
 
 
-def _ensure_alert_columns(bind, insp) -> None:
+def _ensure_alert_columns(bind, insp) -> list[str]:
     """Add columns missing from a pre-existing operational_alerts table.
 
     A table created outside Alembic (older create_all, manual DDL) may lack
     columns the indexes and application expect; index creation would then
     fail. Adding nullable/defaulted columns preserves existing rows.
+    Returns only column names added by this migration so downgrade can drop
+    only columns introduced by 0006.
     """
     existing_cols = {c["name"] for c in insp.get_columns("operational_alerts")}
     column_specs = (
@@ -53,9 +114,22 @@ def _ensure_alert_columns(bind, insp) -> None:
         ("acknowledged_at", sa.Column("acknowledged_at", sa.DateTime(), nullable=True)),
         ("resolved_at", sa.Column("resolved_at", sa.DateTime(), nullable=True)),
     )
+    added_cols: list[str] = []
     for col_name, column in column_specs:
         if col_name not in existing_cols:
             op.add_column("operational_alerts", column)
+            added_cols.append(col_name)
+    return added_cols
+
+
+def _coerce_datetime(value) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None) if value.tzinfo else value
+    if isinstance(value, str):
+        return datetime.fromisoformat(value)
+    return None
 
 
 def _resolve_duplicate_unresolved_alerts(bind) -> None:
@@ -63,8 +137,9 @@ def _resolve_duplicate_unresolved_alerts(bind) -> None:
 
     Rows are preserved (never deleted): for each (site_id, alert_key) scope
     the newest unresolved row stays active/acknowledged and older duplicates
-    are marked resolved. Without this, creating the partial unique index
-    fails on pre-existing duplicates and the migration is stuck.
+    are marked resolved. Orders NULL timestamps last so PostgreSQL (NULLS FIRST
+    by default on DESC) and SQLite pick the newest non-null row identically, and
+    populates a non-null resolved_at fallback when both timestamps are NULL.
     """
     rows = bind.execute(
         sa.text(
@@ -72,31 +147,109 @@ def _resolve_duplicate_unresolved_alerts(bind) -> None:
             "FROM operational_alerts "
             "WHERE status IN ('active', 'acknowledged') "
             "ORDER BY COALESCE(site_id, ''), alert_key, "
-            "last_seen_at DESC, first_seen_at DESC, id DESC"
+            "CASE WHEN last_seen_at IS NULL THEN 1 ELSE 0 END ASC, "
+            "last_seen_at DESC, "
+            "CASE WHEN first_seen_at IS NULL THEN 1 ELSE 0 END ASC, "
+            "first_seen_at DESC, id DESC"
         )
     ).fetchall()
+    update_stmt = sa.text(
+        "UPDATE operational_alerts "
+        "SET status = 'resolved', "
+        "resolved_at = COALESCE(resolved_at, :resolved_at) "
+        "WHERE id = :id"
+    ).bindparams(sa.bindparam("resolved_at", type_=sa.DateTime()))
+    fallback_resolved_at = datetime.now(timezone.utc).replace(tzinfo=None)
     seen_scopes: set[tuple[str, str]] = set()
     for row in rows:
         scope = (row[2] or "", row[1])
         if scope not in seen_scopes:
             seen_scopes.add(scope)
             continue
+        resolved_ts = (
+            _coerce_datetime(row[3])
+            or _coerce_datetime(row[4])
+            or fallback_resolved_at
+        )
+        bind.execute(
+            update_stmt,
+            {
+                "id": row[0],
+                "resolved_at": resolved_ts,
+            },
+        )
+
+
+def _save_online_state(
+    bind,
+    existing_tables: set[str],
+    alerts_existed: bool,
+    added_alert_cols: list[str],
+    added_alert_indexes: list[str],
+    added_hb_cols: list[str],
+) -> None:
+    if STATE_TABLE not in existing_tables:
+        op.create_table(
+            STATE_TABLE,
+            sa.Column("revision", sa.String(length=64), nullable=False),
+            sa.Column("state_json", sa.Text(), nullable=False),
+            sa.PrimaryKeyConstraint("revision"),
+        )
+        prior_row = None
+    else:
+        prior_row = bind.execute(
+            sa.text(f"SELECT state_json FROM {STATE_TABLE} WHERE revision = :rev"),
+            {"rev": revision},
+        ).fetchone()
+
+    if prior_row and prior_row[0]:
+        prior_state = json.loads(prior_row[0])
+        payload = {
+            "operational_alerts_existed": bool(
+                prior_state.get("operational_alerts_existed", alerts_existed)
+            ),
+            "added_alert_cols": _merge_unique(
+                list(prior_state.get("added_alert_cols", [])), added_alert_cols
+            ),
+            "added_alert_indexes": _merge_unique(
+                list(prior_state.get("added_alert_indexes", [])),
+                added_alert_indexes,
+            ),
+            "added_hb_cols": _merge_unique(
+                list(prior_state.get("added_hb_cols", [])), added_hb_cols
+            ),
+        }
         bind.execute(
             sa.text(
-                "UPDATE operational_alerts "
-                "SET status = 'resolved', "
-                "resolved_at = COALESCE(resolved_at, :resolved_at) "
-                "WHERE id = :id"
+                f"UPDATE {STATE_TABLE} SET state_json = :state_json WHERE revision = :rev"
             ),
-            {"id": row[0], "resolved_at": row[3] or row[4]},
+            {"rev": revision, "state_json": json.dumps(payload)},
         )
+        return
+
+    payload = {
+        "operational_alerts_existed": alerts_existed,
+        "added_alert_cols": added_alert_cols,
+        "added_alert_indexes": added_alert_indexes,
+        "added_hb_cols": added_hb_cols,
+    }
+    bind.execute(
+        sa.text(
+            f"INSERT INTO {STATE_TABLE} (revision, state_json) VALUES (:rev, :state_json)"
+        ),
+        {"rev": revision, "state_json": json.dumps(payload)},
+    )
 
 
 def upgrade() -> None:
     is_offline = context.is_offline_mode()
+    added_hb_cols: list[str] = []
+    added_alert_cols: list[str] = []
+    added_alert_indexes: list[str] = []
     if is_offline:
         existing = {"worker_heartbeats"}
         hb_cols: set[str] = set()
+        alerts_existed = False
     else:
         bind = op.get_bind()
         insp = sa.inspect(bind)
@@ -106,43 +259,13 @@ def upgrade() -> None:
             if "worker_heartbeats" in existing
             else set()
         )
+        alerts_existed = "operational_alerts" in existing
 
     if "worker_heartbeats" in existing:
-        if "worker_group" not in hb_cols:
-            op.add_column(
-                "worker_heartbeats",
-                sa.Column(
-                    "worker_group",
-                    sa.String(length=64),
-                    nullable=False,
-                    server_default="api",
-                ),
-            )
-        if "restart_count" not in hb_cols:
-            op.add_column(
-                "worker_heartbeats",
-                sa.Column(
-                    "restart_count",
-                    sa.Integer(),
-                    nullable=False,
-                    server_default="0",
-                ),
-            )
-        if "last_processed_at" not in hb_cols:
-            op.add_column(
-                "worker_heartbeats",
-                sa.Column("last_processed_at", sa.DateTime(), nullable=True),
-            )
-        if "processing_failures" not in hb_cols:
-            op.add_column(
-                "worker_heartbeats",
-                sa.Column(
-                    "processing_failures",
-                    sa.Integer(),
-                    nullable=False,
-                    server_default="0",
-                ),
-            )
+        for col_name, column in HB_COLUMN_SPECS:
+            if col_name not in hb_cols:
+                op.add_column("worker_heartbeats", column)
+                added_hb_cols.append(col_name)
 
     if "operational_alerts" not in existing:
         op.create_table(
@@ -192,26 +315,17 @@ def upgrade() -> None:
     elif is_offline:
         alert_indexes = set()
     else:
-        _ensure_alert_columns(bind, insp)
+        added_alert_cols = _ensure_alert_columns(bind, insp)
         alert_indexes = _table_index_names(bind, insp, "operational_alerts")
 
     if "uq_op_alerts_unresolved_key" in alert_indexes:
         op.drop_index("uq_op_alerts_unresolved_key", table_name="operational_alerts")
         alert_indexes.discard("uq_op_alerts_unresolved_key")
 
-    for idx_name, cols in (
-        ("ix_operational_alerts_alert_key", ["alert_key"]),
-        ("ix_operational_alerts_severity", ["severity"]),
-        ("ix_operational_alerts_component", ["component"]),
-        ("ix_operational_alerts_event_type", ["event_type"]),
-        ("ix_operational_alerts_status", ["status"]),
-        ("ix_operational_alerts_site_id", ["site_id"]),
-        ("ix_operational_alerts_last_seen_at", ["last_seen_at"]),
-        ("ix_op_alerts_status_last_seen", ["status", "last_seen_at"]),
-        ("ix_op_alerts_key_status", ["alert_key", "status"]),
-    ):
+    for idx_name, cols in ALERT_INDEX_SPECS:
         if idx_name not in alert_indexes:
             op.create_index(idx_name, "operational_alerts", cols)
+            added_alert_indexes.append(idx_name)
 
     if not is_offline and "uq_op_alerts_unresolved_scope_key" not in alert_indexes:
         _resolve_duplicate_unresolved_alerts(bind)
@@ -224,6 +338,17 @@ def upgrade() -> None:
             unique=True,
             sqlite_where=sa.text("status IN ('active', 'acknowledged')"),
             postgresql_where=sa.text("status IN ('active', 'acknowledged')"),
+        )
+        added_alert_indexes.append("uq_op_alerts_unresolved_scope_key")
+
+    if not is_offline:
+        _save_online_state(
+            bind=bind,
+            existing_tables=existing,
+            alerts_existed=alerts_existed,
+            added_alert_cols=added_alert_cols,
+            added_alert_indexes=added_alert_indexes,
+            added_hb_cols=added_hb_cols,
         )
 
 
@@ -256,33 +381,113 @@ def downgrade() -> None:
     insp = sa.inspect(bind)
     existing = set(insp.get_table_names())
 
+    state: dict | None = None
+    if STATE_TABLE in existing:
+        row = bind.execute(
+            sa.text(f"SELECT state_json FROM {STATE_TABLE} WHERE revision = :rev"),
+            {"rev": revision},
+        ).fetchone()
+        if row and row[0]:
+            state = json.loads(row[0])
+
     if "operational_alerts" in existing:
         alert_idx = _table_index_names(bind, insp, "operational_alerts")
-        for idx_name in (
-            "uq_op_alerts_unresolved_scope_key",
-            "uq_op_alerts_unresolved_key",
-            "ix_op_alerts_key_status",
-            "ix_op_alerts_status_last_seen",
-            "ix_operational_alerts_last_seen_at",
-            "ix_operational_alerts_site_id",
-            "ix_operational_alerts_status",
-            "ix_operational_alerts_event_type",
-            "ix_operational_alerts_component",
-            "ix_operational_alerts_severity",
-            "ix_operational_alerts_alert_key",
-        ):
-            if idx_name in alert_idx:
-                op.drop_index(idx_name, table_name="operational_alerts")
-        op.drop_table("operational_alerts")
+        if state is None:
+            row_count = int(
+                bind.execute(
+                    sa.text("SELECT COUNT(*) FROM operational_alerts")
+                ).scalar()
+                or 0
+            )
+            alerts_existed = row_count > 0
+            indexes_to_drop = [
+                idx_name
+                for idx_name in (
+                    "uq_op_alerts_unresolved_scope_key",
+                    "uq_op_alerts_unresolved_key",
+                    "ix_op_alerts_key_status",
+                    "ix_op_alerts_status_last_seen",
+                    "ix_operational_alerts_last_seen_at",
+                    "ix_operational_alerts_site_id",
+                    "ix_operational_alerts_status",
+                    "ix_operational_alerts_event_type",
+                    "ix_operational_alerts_component",
+                    "ix_operational_alerts_severity",
+                    "ix_operational_alerts_alert_key",
+                )
+                if idx_name in alert_idx
+            ]
+            alert_cols_to_drop: list[str] = []
+        else:
+            alerts_existed = bool(state.get("operational_alerts_existed", False))
+            if not alerts_existed:
+                indexes_to_drop = [
+                    idx_name
+                    for idx_name in (
+                        "uq_op_alerts_unresolved_scope_key",
+                        "uq_op_alerts_unresolved_key",
+                        "ix_op_alerts_key_status",
+                        "ix_op_alerts_status_last_seen",
+                        "ix_operational_alerts_last_seen_at",
+                        "ix_operational_alerts_site_id",
+                        "ix_operational_alerts_status",
+                        "ix_operational_alerts_event_type",
+                        "ix_operational_alerts_component",
+                        "ix_operational_alerts_severity",
+                        "ix_operational_alerts_alert_key",
+                    )
+                    if idx_name in alert_idx
+                ]
+                alert_cols_to_drop = []
+            else:
+                indexes_to_drop = [
+                    idx_name
+                    for idx_name in reversed(state.get("added_alert_indexes", []))
+                    if idx_name in alert_idx
+                ]
+                current_alert_cols = {
+                    c["name"] for c in insp.get_columns("operational_alerts")
+                }
+                alert_cols_to_drop = [
+                    col_name
+                    for col_name in reversed(state.get("added_alert_cols", []))
+                    if col_name in current_alert_cols
+                ]
+
+        for idx_name in indexes_to_drop:
+            op.drop_index(idx_name, table_name="operational_alerts")
+
+        if not alerts_existed:
+            op.drop_table("operational_alerts")
+        elif alert_cols_to_drop:
+            with op.batch_alter_table("operational_alerts") as batch_op:
+                for col_name in alert_cols_to_drop:
+                    batch_op.drop_column(col_name)
 
     if "worker_heartbeats" in existing:
+        insp = sa.inspect(bind)
         hb_cols = {c["name"] for c in insp.get_columns("worker_heartbeats")}
-        with op.batch_alter_table("worker_heartbeats") as batch_op:
-            for col_name in (
-                "processing_failures",
-                "last_processed_at",
-                "restart_count",
-                "worker_group",
-            ):
-                if col_name in hb_cols:
+        if state is None:
+            hb_cols_to_drop = [
+                col_name
+                for col_name in (
+                    "processing_failures",
+                    "last_processed_at",
+                    "restart_count",
+                    "worker_group",
+                )
+                if col_name in hb_cols
+            ]
+        else:
+            hb_cols_to_drop = [
+                col_name
+                for col_name in reversed(state.get("added_hb_cols", []))
+                if col_name in hb_cols
+            ]
+        if hb_cols_to_drop:
+            with op.batch_alter_table("worker_heartbeats") as batch_op:
+                for col_name in hb_cols_to_drop:
                     batch_op.drop_column(col_name)
+
+    if STATE_TABLE in existing:
+        op.drop_table(STATE_TABLE)

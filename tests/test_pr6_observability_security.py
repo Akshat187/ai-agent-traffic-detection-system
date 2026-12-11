@@ -1141,6 +1141,133 @@ def test_alembic_0006_upgrade_downgrade_and_postgres_ddl():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_live_postgres_migration_0006_preserves_preexisting_data_on_downgrade():
+    """Verify PostgreSQL 0006 upgrade/downgrade/re-upgrade preserves pre-existing alerts and heartbeat columns."""
+    pg_url = os.getenv("TEST_POSTGRES_URL", "").strip()
+    if not pg_url:
+        pytest.skip("TEST_POSTGRES_URL not configured in this environment.")
+
+    from sqlalchemy.engine.url import make_url
+
+    schema_name = f"st_mig0006_{uuid.uuid4().hex[:8]}"
+    admin_eng = create_engine(pg_url)
+    with admin_eng.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA "{schema_name}"'))
+
+    base_url = make_url(pg_url)
+    query_params = dict(base_url.query)
+    query_params["options"] = f"-csearch_path={schema_name}"
+    schema_url = base_url.set(query=query_params).render_as_string(hide_password=False)
+
+    try:
+        cfg = AlembicConfig("alembic.ini")
+        cfg.set_main_option("sqlalchemy.url", schema_url.replace("%", "%%"))
+        alembic_command.upgrade(cfg, "0005_durable_ws_delivery")
+
+        eng = create_engine(schema_url)
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE operational_alerts ("
+                    "id VARCHAR(64) NOT NULL PRIMARY KEY, "
+                    "alert_key VARCHAR(160) NOT NULL, "
+                    "severity VARCHAR(24) NOT NULL DEFAULT 'warning', "
+                    "component VARCHAR(64) NOT NULL, "
+                    "event_type VARCHAR(64) NOT NULL, "
+                    "status VARCHAR(24) NOT NULL DEFAULT 'active', "
+                    "site_id VARCHAR(64), "
+                    "message VARCHAR(500) NOT NULL, "
+                    "occurrence_count INTEGER NOT NULL DEFAULT 1, "
+                    "first_seen_at TIMESTAMP WITHOUT TIME ZONE, "
+                    "last_seen_at TIMESTAMP WITHOUT TIME ZONE)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX ix_operational_alerts_alert_key "
+                    "ON operational_alerts (alert_key)"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE worker_heartbeats "
+                    "ADD COLUMN worker_group VARCHAR(64) NOT NULL DEFAULT 'api'"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO worker_heartbeats "
+                    "(worker_id, pid, hostname, status, redis_status, ws_connections, "
+                    "started_at, last_heartbeat_at, worker_group) "
+                    "VALUES ('wrk_pg_pre', 2222, 'pg-host', 'healthy', 'healthy', 0, "
+                    "'2026-12-10 00:00:00', '2026-12-10 00:00:00', 'pg-pool')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO operational_alerts "
+                    "(id, alert_key, component, event_type, status, site_id, message, occurrence_count, first_seen_at, last_seen_at) VALUES "
+                    "('pg_null_dup', 'webhook:pg', 'webhooks', 'delivery_fail', 'active', 'site_pg', 'null dup', 1, NULL, NULL), "
+                    "('pg_dated_win', 'webhook:pg', 'webhooks', 'delivery_fail', 'active', 'site_pg', 'dated winner', 3, '2026-12-10 00:00:00', '2026-12-10 00:05:00')"
+                )
+            )
+        eng.dispose()
+
+        alembic_command.upgrade(cfg, "0006_observability_alerts")
+        eng = create_engine(schema_url)
+        insp_up = inspect(eng)
+        assert "uq_op_alerts_unresolved_scope_key" in {
+            i["name"] for i in insp_up.get_indexes("operational_alerts")
+        }
+        with eng.connect() as conn:
+            pg_rows = conn.execute(
+                text("SELECT id, status, resolved_at FROM operational_alerts ORDER BY id")
+            ).fetchall()
+            by_id = {r[0]: (r[1], r[2]) for r in pg_rows}
+            assert by_id["pg_dated_win"][0] == "active"
+            assert by_id["pg_null_dup"][0] == "resolved"
+            assert by_id["pg_null_dup"][1] is not None
+        eng.dispose()
+
+        alembic_command.downgrade(cfg, "0005_durable_ws_delivery")
+        eng = create_engine(schema_url)
+        insp_down = inspect(eng)
+        assert "operational_alerts" in insp_down.get_table_names()
+        assert "_alembic_0006_state" not in insp_down.get_table_names()
+        cols_down = {c["name"] for c in insp_down.get_columns("operational_alerts")}
+        assert "worker_id" not in cols_down
+        assert "resolved_at" not in cols_down
+        assert "message" in cols_down
+        idx_down = {i["name"] for i in insp_down.get_indexes("operational_alerts")}
+        assert "ix_operational_alerts_alert_key" in idx_down
+        assert "uq_op_alerts_unresolved_scope_key" not in idx_down
+        hb_down = {c["name"] for c in insp_down.get_columns("worker_heartbeats")}
+        assert "worker_group" in hb_down
+        assert "restart_count" not in hb_down
+        with eng.connect() as conn:
+            assert conn.execute(text("SELECT COUNT(*) FROM operational_alerts")).scalar() == 2
+            assert (
+                conn.execute(
+                    text("SELECT worker_group FROM worker_heartbeats WHERE worker_id = 'wrk_pg_pre'")
+                ).scalar()
+                == "pg-pool"
+            )
+        eng.dispose()
+
+        alembic_command.upgrade(cfg, "0006_observability_alerts")
+        eng = create_engine(schema_url)
+        assert "uq_op_alerts_unresolved_scope_key" in {
+            i["name"] for i in inspect(eng).get_indexes("operational_alerts")
+        }
+        eng.dispose()
+    finally:
+        try:
+            with admin_eng.begin() as conn:
+                conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE'))
+        finally:
+            admin_eng.dispose()
+
+
 def test_orphan_spool_preserves_wal_on_rewrite_failure_and_recovers(monkeypatch):
     """
     Orphaned WAL files must NEVER be unlinked when rewriting the adopting worker's
