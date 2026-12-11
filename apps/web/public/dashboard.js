@@ -14,6 +14,8 @@ let animationFrameId = null;
 
 let selectedSite = "ALL";
 let selectedSource = "ALL";
+let selectedRange = "24h";
+let overviewFetchToken = 0;
 let registeredSites = [];
 let selectedInstallSite = null;
 let oneTimeMintedSiteKeys = {};
@@ -246,6 +248,28 @@ document.addEventListener("DOMContentLoaded", async function () {
       setSourceFilter(e.target.value);
     });
   }
+
+  document.querySelectorAll("#overview-timerange-pills [data-range]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", btn.dataset.range === selectedRange ? "true" : "false");
+    btn.addEventListener("click", () => {
+      selectedRange = btn.dataset.range;
+      document.querySelectorAll("#overview-timerange-pills [data-range]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      fetchOverviewStats();
+    });
+  });
+  document.querySelectorAll("#overview-traffic-filters [data-traffic-filter]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", btn.classList.contains("active") ? "true" : "false");
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#overview-traffic-filters [data-traffic-filter]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      applyTrafficFilterToChart(btn.dataset.trafficFilter);
+    });
+  });
 
   const sessionSiteFilter = document.getElementById("session-filter-site");
   if (sessionSiteFilter) {
@@ -878,14 +902,34 @@ function openSitesTab() {
   document.getElementById("reg-site-name")?.focus();
 }
 
+function applyTrafficFilterToChart(filter) {
+  if (!timelineChart) return;
+  const wanted = { HUMAN: 0, TRADITIONAL_AUTOMATION: 1, AGENTIC_AI: 2, UNCERTAIN: 3 }[filter];
+  timelineChart.data.datasets.forEach((_, i) => {
+    timelineChart.setDatasetVisibility(i, wanted === undefined || i === wanted);
+  });
+  timelineChart.update();
+}
+
+function setOverviewStale(message) {
+  const el = document.getElementById("overview-stale-indicator");
+  if (!el) return;
+  el.textContent = message || "";
+  el.classList.toggle("hidden", !message);
+}
+
 // Fetch Overview Stats
 async function fetchOverviewStats() {
+  const token = ++overviewFetchToken;
   try {
-    const url = `/api/v1/stats/overview${buildFilterQuery()}`;
+    const url = `/api/v1/stats/overview${buildFilterQuery({ range: selectedRange })}`;
 
     const res = await apiFetch(url);
-    if (!res.ok) return;
+    if (token !== overviewFetchToken) return; // superseded by a newer request
+    if (!res.ok) { setOverviewStale(`Stats unavailable (HTTP ${res.status}) — showing last loaded values`); return; }
     const data = await res.json();
+    if (token !== overviewFetchToken) return;
+    setOverviewStale("");
 
     document.getElementById("stat-total").textContent = data.total_sessions || 0;
     const totalDeltaEl = document.getElementById("stat-total-delta");
@@ -912,9 +956,9 @@ async function fetchOverviewStats() {
         : "Demo seeding disabled in production (set ENABLE_DEMO_SEED=true or DEMO_MODE=true)";
     }
     document.getElementById("stat-human").textContent = `${data.human_count} (${data.human_pct.toFixed(1)}%)`;
-    document.getElementById("stat-bot").textContent = `${(data.automation_count ?? data.bot_count)} (${(data.automation_pct ?? data.bot_pct).toFixed(1)}%)`;
+    document.getElementById("stat-bot").textContent = `${data.high_risk_count ?? 0} high-risk · ${(data.automation_count ?? data.bot_count)} automation`;
     document.getElementById("stat-agent").textContent = `${(data.agentic_count ?? data.ai_agent_count)} (${(data.agentic_pct ?? data.ai_agent_pct).toFixed(1)}%)`;
-    document.getElementById("stat-conf").textContent = `${data.avg_confidence.toFixed(1)}%`;
+    document.getElementById("stat-conf").textContent = data.total_sessions > 0 ? `${data.avg_confidence.toFixed(1)}%` : "--%";
     document.getElementById("stat-risk").textContent = `Avg Risk: ${data.avg_risk_score.toFixed(0)} / 100`;
 
     document.getElementById("dist-human-val").textContent = `${data.human_pct.toFixed(0)}%`;
@@ -929,9 +973,13 @@ async function fetchOverviewStats() {
     const ph = document.getElementById("prop-bar-human");
     const pb = document.getElementById("prop-bar-bot");
     const pa = document.getElementById("prop-bar-agent");
+    const pu = document.getElementById("prop-bar-uncertain");
     if (ph) ph.style.width = `${hPct.toFixed(1)}%`;
     if (pb) pb.style.width = `${bPct.toFixed(1)}%`;
     if (pa) pa.style.width = `${aPct.toFixed(1)}%`;
+    if (pu) pu.style.width = `${Math.max(0, (data.uncertain_pct || 0) + (data.other_pct || 0)).toFixed(1)}%`;
+    const distUnc = document.getElementById("dist-uncertain-val");
+    if (distUnc) distUnc.textContent = `${((data.uncertain_pct || 0) + (data.other_pct || 0)).toFixed(0)}%`;
 
     if (distributionChart) {
       distributionChart.data.datasets[0].data = [
@@ -948,9 +996,12 @@ async function fetchOverviewStats() {
       timelineChart.data.datasets[0].data = data.detection_timeline.map(b => b.human || 0);
       timelineChart.data.datasets[1].data = data.detection_timeline.map(b => b.automation || 0);
       timelineChart.data.datasets[2].data = data.detection_timeline.map(b => b.agentic || 0);
+      if (timelineChart.data.datasets[3]) timelineChart.data.datasets[3].data = data.detection_timeline.map(b => (b.uncertain || 0) + (b.other || 0));
+      const winEl = document.getElementById("trend-window-val");
+      if (winEl && data.window_start) winEl.textContent = `${data.range} · bucket ${Math.round((data.bucket_seconds || 0) / 60)}m UTC`;
       const peakEl = document.getElementById("trend-peak-val");
       if (peakEl) {
-        const maxBucket = Math.max(...data.detection_timeline.map(b => (b.human || 0) + (b.automation || 0) + (b.agentic || 0)), 0);
+        const maxBucket = Math.max(...data.detection_timeline.map(b => (b.human || 0) + (b.automation || 0) + (b.agentic || 0) + (b.uncertain || 0) + (b.other || 0)), 0);
         peakEl.textContent = `${maxBucket}/bucket`;
       }
       timelineChart.update();
@@ -960,19 +1011,22 @@ async function fetchOverviewStats() {
     fetchFeedbackStats();
   } catch (err) {
     console.warn("Failed to fetch stats:", err);
+    if (token === overviewFetchToken) setOverviewStale("Stats refresh failed — showing last loaded values");
   }
 }
 
 async function fetchFeedbackStats() {
   try {
-    const res = await apiFetch("/api/v1/stats/feedback");
+    const res = await apiFetch(`/api/v1/stats/feedback?include_synthetic=false${selectedSite && selectedSite !== "ALL" ? `&site_id=${encodeURIComponent(selectedSite)}` : ""}`);
     if (!res.ok) return;
     const fb = await res.json();
     const el = document.getElementById("stat-live-accuracy");
     if (el) {
       const acc = fb.accuracy_pct !== null && fb.accuracy_pct !== undefined ? `${fb.accuracy_pct.toFixed(1)}%` : "--";
       const disputedSuffix = fb.disputed_count > 0 ? ` · ${fb.disputed_count} disputed` : "";
-      el.textContent = `Verified Accuracy: ${acc} (${fb.correct_count}/${fb.total_verified})${disputedSuffix}`;
+      const ciSuffix = Array.isArray(fb.accuracy_ci95) ? ` · 95% CI ${fb.accuracy_ci95[0]}–${fb.accuracy_ci95[1]}%` : "";
+      const smallSuffix = fb.small_sample ? " · small sample" : "";
+      el.textContent = `Verified Accuracy: ${acc} (${fb.correct_count}/${fb.scorable_count ?? fb.total_verified})${ciSuffix}${smallSuffix}${disputedSuffix}`;
     }
   } catch (_) {}
 }
@@ -1555,11 +1609,12 @@ function initCharts() {
     timelineChart = new Chart(ctxTimeline, {
       type: "line",
       data: {
-        labels: ["T-5", "T-4", "T-3", "T-2", "T-1", "Now"],
+        labels: [],
         datasets: [
-          { label: "Human", data: [4, 6, 8, 5, 9, 12], borderColor: "#10B981", backgroundColor: makeGrad("rgba(16, 185, 129, 0.34)", "rgba(16, 185, 129, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
-          { label: "Scripted Automation", data: [2, 3, 5, 2, 4, 3], borderColor: "#EF4444", backgroundColor: makeGrad("rgba(239, 68, 68, 0.30)", "rgba(239, 68, 68, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
-          { label: "AI Agents", data: [1, 2, 4, 3, 5, 7], borderColor: "#F59E0B", backgroundColor: makeGrad("rgba(245, 158, 11, 0.30)", "rgba(245, 158, 11, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 }
+          { label: "Human", data: [], borderColor: "#10B981", backgroundColor: makeGrad("rgba(16, 185, 129, 0.34)", "rgba(16, 185, 129, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
+          { label: "Scripted Automation", data: [], borderColor: "#EF4444", backgroundColor: makeGrad("rgba(239, 68, 68, 0.30)", "rgba(239, 68, 68, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
+          { label: "AI Agents", data: [], borderColor: "#F59E0B", backgroundColor: makeGrad("rgba(245, 158, 11, 0.30)", "rgba(245, 158, 11, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
+          { label: "Uncertain/Other", data: [], borderColor: "#64748B", backgroundColor: makeGrad("rgba(100, 116, 139, 0.30)", "rgba(100, 116, 139, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 }
         ]
       },
       options: {
@@ -1578,7 +1633,7 @@ function initCharts() {
         },
         scales: {
           x: { grid: { color: gridColor }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 11 } } },
-          y: { stacked: true, grid: { color: gridColor }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 11 }, stepSize: 1 } }
+          y: { stacked: true, beginAtZero: true, grid: { color: gridColor }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 11 }, stepSize: 1 } }
         }
       }
     });
@@ -1592,7 +1647,7 @@ function initCharts() {
       data: {
         labels: ["Human", "Automation", "Agentic AI", "Uncertain"],
         datasets: [{
-          data: [45, 30, 20, 5],
+          data: [0, 0, 0, 0],
           backgroundColor: ["#10B981", "#EF4444", "#F59E0B", "#64748B"],
           borderWidth: 3,
           borderColor: isLight ? "#ffffff" : "#1A2536"
@@ -1613,10 +1668,10 @@ function initCharts() {
     keystrokeChart = new Chart(ctxKey, {
       type: "bar",
       data: {
-        labels: ["K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8"],
+        labels: [],
         datasets: [{
           label: "Latency (ms)",
-          data: [120, 150, 110, 240, 130, 180, 95, 140],
+          data: [],
           backgroundColor: "#3B82F6",
           borderRadius: 6
         }]

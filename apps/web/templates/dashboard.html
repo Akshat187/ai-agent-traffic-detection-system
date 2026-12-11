@@ -38,7 +38,7 @@
             <div class="text-[10px] text-slate-400 font-medium">Behavioral Intelligence</div>
           </div>
         </div>
-        <button type="button" onclick="toggleMobileSidebar(false)" class="lg:hidden text-slate-400 hover:text-white p-1">
+        <button type="button" aria-label="Close navigation" onclick="toggleMobileSidebar(false)" class="lg:hidden text-slate-400 hover:text-white p-1">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -173,7 +173,7 @@
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 min-h-[3.5rem] py-2 flex flex-wrap items-center justify-between gap-2.5">
         <!-- Left: Mobile Menu + Global Search -->
         <div class="flex items-center gap-2.5 min-w-0">
-          <button type="button" onclick="toggleMobileSidebar(true)" class="lg:hidden p-1.5 rounded-lg bg-[#1A2536] border border-slate-700/60 text-slate-300 hover:text-white">
+          <button type="button" aria-label="Open navigation" onclick="toggleMobileSidebar(true)" class="lg:hidden p-1.5 rounded-lg bg-[#1A2536] border border-slate-700/60 text-slate-300 hover:text-white">
             <i data-lucide="menu" class="w-4 h-4"></i>
           </button>
 
@@ -320,9 +320,6 @@
                 <div class="text-2xl font-bold text-white font-mono tracking-tight" id="stat-total">0</div>
                 <div class="text-[11px] text-emerald-400 mt-1 font-medium" id="stat-total-delta">Live stream active</div>
               </div>
-              <svg class="w-20 h-8 text-blue-400/80" viewBox="0 0 80 32" fill="none">
-                <polyline points="2,24 14,20 26,22 38,14 50,16 64,8 78,6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
             </div>
           </div>
 
@@ -343,9 +340,6 @@
                 <div class="text-2xl font-bold text-amber-400 font-mono tracking-tight" id="stat-agent">0 (0%)</div>
                 <div class="text-[11px] text-slate-400 mt-1">Planning-pause cadence</div>
               </div>
-              <svg class="w-20 h-8 text-amber-400/80" viewBox="0 0 80 32" fill="none">
-                <polyline points="2,26 16,22 28,25 42,18 54,12 66,15 78,9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
             </div>
           </div>
 
@@ -366,9 +360,6 @@
                 <div class="text-2xl font-bold text-red-400 font-mono tracking-tight" id="stat-bot">0 (0%)</div>
                 <div class="text-[11px] text-slate-400 mt-1">Needs investigation</div>
               </div>
-              <svg class="w-20 h-8 text-red-400/80" viewBox="0 0 80 32" fill="none">
-                <polyline points="2,20 15,24 28,15 40,19 54,11 66,14 78,10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
             </div>
           </div>
 
@@ -390,9 +381,6 @@
                 <div class="text-[11px] text-slate-400 mt-1" id="stat-risk">Avg Risk: -- / 100</div>
                 <div class="text-[10px] text-emerald-400 font-mono mt-0.5" id="stat-live-accuracy">Verified: -- (0)</div>
               </div>
-              <svg class="w-20 h-8 text-emerald-400/80" viewBox="0 0 80 32" fill="none">
-                <polyline points="2,22 14,18 28,17 42,14 56,11 68,10 78,7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
             </div>
           </div>
         </div>
@@ -406,7 +394,7 @@
               <button type="button" class="filter-pill" data-traffic-filter="HUMAN">Human</button>
               <button type="button" class="filter-pill" data-traffic-filter="TRADITIONAL_AUTOMATION">Bots</button>
               <button type="button" class="filter-pill" data-traffic-filter="AGENTIC_AI">AI Agents</button>
-              <button type="button" class="filter-pill" data-traffic-filter="HIGH_RISK">High Risk</button>
+              <button type="button" class="filter-pill" data-traffic-filter="UNCERTAIN">Uncertain</button>
             </div>
             <div class="text-xs text-slate-400 font-mono">
               Human: <span id="stat-human" class="text-emerald-400 font-semibold">0 (0%)</span>
@@ -419,15 +407,16 @@
               <div class="flex items-center justify-between flex-wrap gap-2">
                 <div>
                   <h2 class="text-sm font-semibold text-white">Traffic classification over time</h2>
-                  <p class="text-xs text-slate-400">Stacked volume: Human vs Scripted automation vs AI agents</p>
+                  <p class="text-xs text-slate-400">Stacked volume by verdict class, equal UTC buckets over the selected range</p>
+                  <p id="overview-stale-indicator" class="hidden text-[11px] text-amber-400 font-medium" role="status"></p>
                 </div>
                 <div class="flex items-center gap-2 text-[11px] font-mono">
                   <span class="px-2.5 py-1 rounded-md bg-[#111a2b] text-blue-400 border border-slate-700/50">Peak: <strong id="trend-peak-val">—</strong></span>
-                  <span class="px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">Live Window</span>
+                  <span id="trend-window-val" class="px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">24h · UTC</span>
                 </div>
               </div>
               <div class="h-64 analytics-chart-well p-3">
-                <canvas id="chart-timeline"></canvas>
+                <canvas id="chart-timeline" role="img" aria-label="Traffic classification over time chart"></canvas>
               </div>
             </div>
 
@@ -441,7 +430,7 @@
                 <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-[#111a2b] text-slate-300 border border-slate-700/50">SHARE %</span>
               </div>
               <div class="relative h-44 my-1 flex items-center justify-center">
-                <canvas id="chart-distribution"></canvas>
+                <canvas id="chart-distribution" role="img" aria-label="Traffic breakdown by verdict class chart"></canvas>
                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                   <span class="text-[10px] font-mono uppercase text-slate-400">Total</span>
                   <span id="donut-total-count" class="text-lg font-bold font-mono text-white">0</span>
@@ -449,11 +438,12 @@
               </div>
               <!-- Proportional Stacked Bar -->
               <div class="w-full h-2 rounded-full bg-[#111a2b] overflow-hidden flex">
-                <div id="prop-bar-human" class="h-full bg-emerald-500 transition-all duration-300" style="width: 34%;"></div>
-                <div id="prop-bar-bot" class="h-full bg-red-500 transition-all duration-300" style="width: 33%;"></div>
-                <div id="prop-bar-agent" class="h-full bg-amber-500 transition-all duration-300" style="width: 33%;"></div>
+                <div id="prop-bar-human" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%;"></div>
+                <div id="prop-bar-bot" class="h-full bg-red-500 transition-all duration-300" style="width: 0%;"></div>
+                <div id="prop-bar-agent" class="h-full bg-amber-500 transition-all duration-300" style="width: 0%;"></div>
+                <div id="prop-bar-uncertain" class="h-full bg-slate-500 transition-all duration-300" style="width: 0%;"></div>
               </div>
-              <div class="pt-2 border-t border-slate-700/50 grid grid-cols-3 gap-2 text-center text-xs">
+              <div class="pt-2 border-t border-slate-700/50 grid grid-cols-4 gap-2 text-center text-xs">
                 <div>
                   <div class="text-emerald-400 font-bold font-mono" id="dist-human-val">0%</div>
                   <div class="text-slate-400 text-[10px]">Human</div>
@@ -465,6 +455,10 @@
                 <div>
                   <div class="text-amber-400 font-bold font-mono" id="dist-agent-val">0%</div>
                   <div class="text-slate-400 text-[10px]">AI Agents</div>
+                </div>
+                <div>
+                  <div class="text-slate-300 font-bold font-mono" id="dist-uncertain-val">0%</div>
+                  <div class="text-slate-400 text-[10px]">Uncertain</div>
                 </div>
               </div>
             </div>
