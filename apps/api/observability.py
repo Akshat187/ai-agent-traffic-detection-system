@@ -3336,7 +3336,9 @@ class OperationalAlertManager:
         allowed = allowed_site_ids or set()
         for item in items:
             item_site = item.get("site_id")
-            if not all_sites and item_site is not None and item_site not in allowed:
+            # Global alerts (site_id IS NULL) are platform-scope: only
+            # all-sites principals may see them, mirroring acknowledge_alert.
+            if not all_sites and (item_site is None or item_site not in allowed):
                 continue
             if status and str(item.get("status", "")).lower() != status.lower():
                 continue

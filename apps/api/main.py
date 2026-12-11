@@ -615,6 +615,18 @@ def _authorize_monitoring_request(
                     detail="Insufficient permissions for monitoring endpoint.",
                 )
             return False, None
+        if not (principal.all_sites_access or principal.is_super_admin):
+            # /metrics and the detailed /readyz payload are platform-global
+            # (cross-tenant aggregates, global alert counts); a site-scoped
+            # health reader gets the scoped summary endpoint instead.
+            # Operator-configured token/CIDR auth above/below is unaffected.
+            if require_auth:
+                metrics_registry.record_auth_failure("monitoring_forbidden")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Platform monitoring requires all-sites access.",
+                )
+            return False, None
         return True, principal
 
     cidrs_csv = (
@@ -946,17 +958,71 @@ def observability_summary(
         "error_count": int(redis_raw.get("error_count", 0)),
     }
 
+    if not all_sites:
+        # Site-scoped principals keep the response shape and coarse
+        # status/health enums (the point of system.health.read, and no more
+        # than public /readyz discloses), but every platform-global quantity
+        # -- cross-tenant traffic, queue depths, worker counts, latencies,
+        # schema/model identifiers -- is zeroed/nulled. Only own-site data
+        # (alerts above, webhook queue) carries real values.
+        def _scrub_global(mapping: dict, keep: set) -> dict:
+            scrubbed = {}
+            for key, value in mapping.items():
+                if key in keep:
+                    scrubbed[key] = value
+                elif isinstance(value, bool):
+                    scrubbed[key] = False
+                elif isinstance(value, (int, float)):
+                    scrubbed[key] = type(value)(0)
+                elif isinstance(value, dict):
+                    scrubbed[key] = {}
+                else:
+                    scrubbed[key] = None
+            return scrubbed
+
+        db_raw = dict(comps.get("database", {}))
+        comps["database"] = {
+            "status": db_raw.get("status", "unknown"),
+            "health": db_raw.get("health", "unknown"),
+            "backend": None,
+            "latency_ms": None,
+            "schema_version": None,
+        }
+        comps["redis"] = {
+            **comps["redis"],
+            "latency_ms": None,
+            "error_count": 0,
+        }
+        if "realtime" in comps:
+            comps["realtime"] = _scrub_global(
+                dict(comps["realtime"]),
+                keep={"status", "backend", "pubsub_status", "spool_write_healthy"},
+            )
+        if "webhooks" in comps:
+            wh_scrubbed = _scrub_global(dict(comps["webhooks"]), keep={"queue"})
+            queue = wh_scrubbed.get("queue") or {}
+            wh_scrubbed["status"] = (
+                "degraded"
+                if (queue.get("failed", 0) > 0 and queue.get("delivered", 0) == 0)
+                else "healthy"
+            )
+            comps["webhooks"] = wh_scrubbed
+
     return {
         "condition": snap["condition"],
         "health_indicators": snap.get("health_indicators", {}),
         "worker_id": snap["worker_id"] if all_sites else "scoped",
-        "workers_active": snap["workers_active"],
-        "workers_warning": snap.get("workers_warning", 0),
-        "workers_stale": snap.get("workers_stale", 0),
-        "workers_total_registered": snap.get("workers_total_registered", 0),
-        "worker_restarts_total": snap.get("worker_restarts_total", 0),
-        "worker_processing_failures_total": snap.get(
-            "worker_processing_failures_total", 0
+        "workers_active": snap["workers_active"] if all_sites else 0,
+        "workers_warning": snap.get("workers_warning", 0) if all_sites else 0,
+        "workers_stale": snap.get("workers_stale", 0) if all_sites else 0,
+        "workers_total_registered": (
+            snap.get("workers_total_registered", 0) if all_sites else 0
+        ),
+        "worker_restarts_total": (
+            snap.get("worker_restarts_total", 0) if all_sites else 0
+        ),
+        "worker_processing_failures_total": (
+            snap.get("worker_processing_failures_total", 0) if all_sites else 0
         ),
         "workers": snap["workers"] if all_sites else [],
         "alerts_summary": alerts_summary,
@@ -966,33 +1032,55 @@ def observability_summary(
             "ml_engine": {
                 "status": "healthy" if ml_trained else "degraded",
                 "model_trained": ml_trained,
-                "model_name": ml_name,
-                "model_version": settings.MODEL_VERSION,
-                "init_status": getattr(detection_engine, "ml_init_status", "unknown"),
+                "model_name": ml_name if all_sites else None,
+                "model_version": settings.MODEL_VERSION if all_sites else None,
+                "init_status": (
+                    getattr(detection_engine, "ml_init_status", "unknown")
+                    if all_sites
+                    else None
+                ),
             },
         },
         "http": {
-            "requests_total": snap["http"]["requests_total"],
-            "errors_total": snap["http"]["errors_total"],
-            "error_rate_pct": snap["http"]["error_rate_pct"],
-            "recent_requests": snap["http"].get("recent_requests", 0),
-            "recent_5xx_errors": snap["http"].get("recent_5xx_errors", 0),
-            "recent_5xx_rate_pct": snap["http"].get("recent_5xx_rate_pct", 0.0),
-            "avg_latency_ms": snap["http"]["avg_latency_ms"],
-            "p50_latency_ms": snap["http"]["p50_latency_ms"],
-            "p95_latency_ms": snap["http"]["p95_latency_ms"],
+            "requests_total": snap["http"]["requests_total"] if all_sites else 0,
+            "errors_total": snap["http"]["errors_total"] if all_sites else 0,
+            "error_rate_pct": snap["http"]["error_rate_pct"] if all_sites else 0.0,
+            "recent_requests": (
+                snap["http"].get("recent_requests", 0) if all_sites else 0
+            ),
+            "recent_5xx_errors": (
+                snap["http"].get("recent_5xx_errors", 0) if all_sites else 0
+            ),
+            "recent_5xx_rate_pct": (
+                snap["http"].get("recent_5xx_rate_pct", 0.0) if all_sites else 0.0
+            ),
+            "avg_latency_ms": snap["http"]["avg_latency_ms"] if all_sites else 0.0,
+            "p50_latency_ms": snap["http"]["p50_latency_ms"] if all_sites else 0.0,
+            "p95_latency_ms": snap["http"]["p95_latency_ms"] if all_sites else 0.0,
         },
-        "auth": snap.get("auth", {"failures_total": 0}),
+        "auth": snap.get("auth", {"failures_total": 0})
+        if all_sites
+        else {"failures_total": 0},
         "detection": {
-            "classifications": snap["detection"]["classifications"],
-            "total_classified": snap["detection"]["total_classified"],
-            "avg_latency_ms": snap["detection"]["avg_latency_ms"],
-            "layer_avg_ms": snap["detection"]["layer_avg_ms"],
+            "classifications": (
+                snap["detection"]["classifications"] if all_sites else {}
+            ),
+            "total_classified": (
+                snap["detection"]["total_classified"] if all_sites else 0
+            ),
+            "avg_latency_ms": (
+                snap["detection"]["avg_latency_ms"] if all_sites else 0.0
+            ),
+            "layer_avg_ms": snap["detection"]["layer_avg_ms"] if all_sites else {},
         },
         "replay_cache": {
-            "backend": getattr(detection_engine.replay, "backend_name", "memory"),
-            "count": replay_count,
-            "capacity": replay_capacity,
+            "backend": (
+                getattr(detection_engine.replay, "backend_name", "memory")
+                if all_sites
+                else None
+            ),
+            "count": replay_count if all_sites else 0,
+            "capacity": replay_capacity if all_sites else 0,
         },
         "collector_throttle_ms": 25,
     }
@@ -1025,9 +1113,14 @@ def list_operational_alerts(
 def acknowledge_operational_alert(
     alert_id: str,
     request: Request,
-    admin: AdminPrincipal = Depends(require_permission("system.health.read")),
+    admin: AdminPrincipal = Depends(require_permission("system.health.write")),
 ):
-    """Acknowledges an active operational alert within the caller's authorized scope."""
+    """Acknowledges an active operational alert within the caller's authorized scope.
+
+    Acknowledgement mutates alert state and suppresses re-notification, so it
+    requires ``system.health.write``; ``system.health.read`` alone (read-only
+    monitoring) is rejected with 403 before any alert lookup.
+    """
     all_sites = bool(admin.all_sites_access or admin.is_super_admin)
     allowed_sites = set(admin.allowed_site_ids)
     updated = alert_manager.acknowledge_alert(

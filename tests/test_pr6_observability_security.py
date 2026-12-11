@@ -671,7 +671,9 @@ def test_multi_tenant_isolation_comprehensive():
         _create_site_in_db(db, site_a, "Tenant Alpha")
         key_b = _create_site_in_db(db, site_b, "Tenant Beta")
 
-        # Create a custom site-scoped role with system.health.read + users.read + users.manage
+        # Create a custom site-scoped role with system.health.read/write +
+        # users.read + users.manage (write so the foreign-ack 404 isolation
+        # assertion below exercises scope, not the read-only 403 gate)
         ensure_default_rbac_seeded(db)
         db.add(
             RoleRecord(
@@ -683,7 +685,12 @@ def test_multi_tenant_isolation_comprehensive():
             )
         )
         db.flush()
-        for perm_id in ("system.health.read", "users.read", "users.manage"):
+        for perm_id in (
+            "system.health.read",
+            "system.health.write",
+            "users.read",
+            "users.manage",
+        ):
             db.add(RolePermissionRecord(role_id=custom_role_id, permission_id=perm_id))
         db.commit()
         custom_role = (
@@ -2503,19 +2510,23 @@ def test_operational_alert_site_scoped_dedup_and_global_ack_restriction(monkeypa
                 id=custom_role_id,
                 name=f"site_ops_{uuid.uuid4().hex[:6]}",
                 display_name="Site Ops Alerts",
-                description="Custom role with site-scoped system.health.read",
+                description="Custom role with site-scoped system.health.read/write",
                 hierarchy_rank=60,
                 is_system=False,
             )
         )
         db.flush()
-        db.add(
-            RolePermissionRecord(
-                role_id=custom_role_id,
-                permission_id="system.health.read",
-                granted=True,
+        # write included: ack is gated on system.health.write (read-only
+        # denial is covered in test_pr5_alert_isolation_ack_permission.py);
+        # this test asserts scope isolation of the ack itself.
+        for perm_id in ("system.health.read", "system.health.write"):
+            db.add(
+                RolePermissionRecord(
+                    role_id=custom_role_id,
+                    permission_id=perm_id,
+                    granted=True,
+                )
             )
-        )
         db.commit()
         site_ops, site_ops_cookies = _create_user_and_cookie(
             db, role_name=db.query(RoleRecord).filter(RoleRecord.id == custom_role_id).first().name,

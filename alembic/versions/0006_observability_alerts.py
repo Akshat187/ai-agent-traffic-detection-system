@@ -7,6 +7,7 @@ Create Date: 2026-12-09
 
 from datetime import datetime, timezone
 import json
+import re
 
 from alembic import context, op
 import sqlalchemy as sa
@@ -95,7 +96,17 @@ def _ensure_alert_columns(bind, insp) -> list[str]:
     only columns introduced by 0006.
     """
     existing_cols = {c["name"] for c in insp.get_columns("operational_alerts")}
-    column_specs = (
+    added_cols: list[str] = []
+    for col_name, column in _alert_column_specs():
+        if col_name not in existing_cols:
+            op.add_column("operational_alerts", column)
+            added_cols.append(col_name)
+    return added_cols
+
+
+def _alert_column_specs() -> tuple:
+    """Columns 0006 adds to a pre-existing operational_alerts table."""
+    return (
         ("severity", sa.Column("severity", sa.String(length=24), nullable=False, server_default="warning")),
         ("component", sa.Column("component", sa.String(length=64), nullable=True)),
         ("event_type", sa.Column("event_type", sa.String(length=64), nullable=True)),
@@ -114,12 +125,6 @@ def _ensure_alert_columns(bind, insp) -> list[str]:
         ("acknowledged_at", sa.Column("acknowledged_at", sa.DateTime(), nullable=True)),
         ("resolved_at", sa.Column("resolved_at", sa.DateTime(), nullable=True)),
     )
-    added_cols: list[str] = []
-    for col_name, column in column_specs:
-        if col_name not in existing_cols:
-            op.add_column("operational_alerts", column)
-            added_cols.append(col_name)
-    return added_cols
 
 
 def _coerce_datetime(value) -> datetime | None:
@@ -211,6 +216,168 @@ def _resolve_duplicate_unresolved_alerts(bind, scope_by_site: bool = True) -> No
         bind.execute(update_stmt, params)
 
 
+def _resolving_excludes_rows(where: str | None) -> bool:
+    """True if marking a row resolved removes it from the index predicate.
+
+    Only recognised unresolved-status predicates qualify (including the
+    PostgreSQL deparsed ``status = ANY (ARRAY['active', ...])`` form), and
+    only as a conjunction: an ``OR`` branch could keep a resolved row in
+    the index, so those predicates fail closed instead.
+    """
+    if not where:
+        return False
+    lowered = where.lower()
+    if re.search(r"\bor\b", lowered) or "status" not in lowered:
+        return False
+    if re.search(r"status[^)]*(?:not\s+in|<>|!=)\s*\(?\s*'resolved'", lowered):
+        return True
+    mentions_unresolved = bool(re.search(r"\b(?:active|acknowledged)\b", lowered))
+    mentions_resolved = bool(re.search(r"\bresolved\b", lowered))
+    return mentions_unresolved and not mentions_resolved
+
+
+def _restore_duplicate_groups(bind, columns: list[str], where: str | None):
+    """Duplicate key groups under the restored index definition.
+
+    Honours the captured columns and WHERE exactly, and excludes NULL keys
+    (a unique index permits any number of them on SQLite and PostgreSQL).
+    Grouping in SQL also honours column collation, unlike Python equality.
+    """
+    cols_sql = ", ".join(columns)
+    conditions = [f"{col} IS NOT NULL" for col in columns]
+    if where:
+        conditions.append(f"({where})")
+    return bind.execute(
+        sa.text(
+            f"SELECT {cols_sql}, COUNT(*) FROM operational_alerts "
+            f"WHERE {' AND '.join(conditions)} "
+            f"GROUP BY {cols_sql} HAVING COUNT(*) > 1"
+        )
+    ).fetchall()
+
+
+def _preflight_restore_old_index(
+    bind,
+    restore_old_index: dict,
+    alert_cols_to_drop: list[str],
+    current_alert_cols: set[str],
+) -> None:
+    """Validate (and if safely possible, prepare) old-index restoration.
+
+    Runs BEFORE any destructive downgrade step so a restore that cannot
+    succeed fails cleanly with the scoped index, columns, rows and version
+    stamp intact, instead of wedging the database half-downgraded.
+    Duplicate rows are preserved: where the captured predicate is an
+    unresolved-status filter, older duplicates are marked resolved
+    (newest wins), exactly as upgrade dedup does. Where resolving cannot
+    exclude rows from the restored index — e.g. a non-partial unique
+    index, under which resolved history rows are still indexed and
+    resolving them again changes nothing — downgrade refuses and the
+    operator must remove/rename the conflicting rows manually, then retry.
+    """
+    columns = restore_old_index.get("columns")
+    if not columns or not all(
+        isinstance(c, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", c)
+        for c in columns
+    ):
+        raise RuntimeError(
+            "Refusing 0006 downgrade before dropping anything: the captured "
+            "pre-0006 index uq_op_alerts_unresolved_key has no restorable "
+            f"column list (columns={columns!r}); it may be an expression "
+            "index. Restore it manually, then retry the downgrade."
+        )
+    remaining_cols = current_alert_cols - set(alert_cols_to_drop)
+    missing = [c for c in columns if c not in remaining_cols]
+    where = restore_old_index.get("where")
+    where_dropped = [
+        c
+        for c in alert_cols_to_drop
+        if where and re.search(rf"\b{re.escape(c)}\b", where)
+    ]
+    if missing or where_dropped:
+        raise RuntimeError(
+            "Refusing 0006 downgrade before dropping anything: restoring "
+            "uq_op_alerts_unresolved_key needs column(s) "
+            f"{missing + where_dropped} that would not exist after the "
+            "downgrade. Fix the recorded 0006 state manually, then retry."
+        )
+    if not restore_old_index.get("unique"):
+        return
+    groups = _restore_duplicate_groups(bind, list(columns), where)
+    if not groups:
+        return
+    if not _resolving_excludes_rows(where):
+        example = ", ".join(
+            f"{col}={value!r}" for col, value in zip(columns, groups[0][:-1])
+        )
+        raise RuntimeError(
+            "Refusing 0006 downgrade before dropping anything: restoring "
+            "the pre-0006 unique index uq_op_alerts_unresolved_key "
+            f"(columns={list(columns)}, where={where!r}) would fail because "
+            f"{len(groups)} duplicate key group(s) exist under that "
+            f"definition (e.g. {example}). Marking rows resolved cannot "
+            "exclude them from this index, and rows are never deleted by "
+            "this migration. Remove or rename the conflicting rows "
+            "manually, then retry the downgrade; the scoped index and all "
+            "data are untouched."
+        )
+    # Resolve older duplicates per duplicate group, newest wins. Equality
+    # on the group values uses column collation, matching the index.
+    last_expr = "last_seen_at" if "last_seen_at" in current_alert_cols else "NULL"
+    first_expr = "first_seen_at" if "first_seen_at" in current_alert_cols else "NULL"
+    fallback_resolved_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    for group in groups:
+        conditions = [f"{col} = :g{i}" for i, col in enumerate(columns)]
+        if where:
+            conditions.append(f"({where})")
+        rows = bind.execute(
+            sa.text(
+                f"SELECT id, {last_expr}, {first_expr} FROM operational_alerts "
+                f"WHERE {' AND '.join(conditions)} "
+                f"ORDER BY CASE WHEN {last_expr} IS NULL THEN 1 ELSE 0 END ASC, "
+                f"{last_expr} DESC, "
+                f"CASE WHEN {first_expr} IS NULL THEN 1 ELSE 0 END ASC, "
+                f"{first_expr} DESC, id DESC"
+            ),
+            {f"g{i}": value for i, value in enumerate(group[:-1])},
+        ).fetchall()
+        for row in rows[1:]:
+            try:
+                resolved_ts = (
+                    _coerce_datetime(row[1])
+                    or _coerce_datetime(row[2])
+                    or fallback_resolved_at
+                )
+            except (TypeError, ValueError):
+                resolved_ts = fallback_resolved_at
+            if "resolved_at" in current_alert_cols:
+                bind.execute(
+                    sa.text(
+                        "UPDATE operational_alerts SET status = 'resolved', "
+                        "resolved_at = COALESCE(resolved_at, :resolved_at) "
+                        "WHERE id = :id"
+                    ).bindparams(sa.bindparam("resolved_at", type_=sa.DateTime())),
+                    {"id": row[0], "resolved_at": resolved_ts},
+                )
+            else:
+                bind.execute(
+                    sa.text(
+                        "UPDATE operational_alerts SET status = 'resolved' "
+                        "WHERE id = :id"
+                    ),
+                    {"id": row[0]},
+                )
+    remaining = _restore_duplicate_groups(bind, list(columns), where)
+    if remaining:
+        raise RuntimeError(
+            "Refusing 0006 downgrade before dropping anything: duplicate "
+            "rows still violate the pre-0006 unique index "
+            "uq_op_alerts_unresolved_key after resolving older duplicates "
+            f"({len(remaining)} group(s) left). Remove or rename the "
+            "conflicting rows manually, then retry the downgrade."
+        )
+
+
 def _save_online_state(
     bind,
     existing_tables: set[str],
@@ -220,7 +387,9 @@ def _save_online_state(
     added_hb_cols: list[str],
     dropped_old_unresolved_index: dict | None = None,
 ) -> None:
-    if STATE_TABLE not in existing_tables:
+    # Inspect afresh: upgrade saves state before its DDL and again at the
+    # end, so the caller's table snapshot may predate the state table.
+    if STATE_TABLE not in sa.inspect(bind).get_table_names():
         op.create_table(
             STATE_TABLE,
             sa.Column("revision", sa.String(length=64), nullable=False),
@@ -300,6 +469,59 @@ def upgrade() -> None:
             else set()
         )
         alerts_existed = "operational_alerts" in existing
+
+    if not is_offline:
+        # Record rollback state BEFORE any destructive DDL. SQLite DDL is
+        # non-transactional, so a mid-upgrade failure (index-name collision,
+        # kill, disk full) persists whatever already ran; saving state only
+        # at the end lost both the captured old-index definition and the
+        # record of added columns/indexes, and the retry then recorded
+        # added_*=[] because they "already existed". The plan below is
+        # exactly what the steps after it add/drop; the final save merges
+        # the actually-added sets into it. On PostgreSQL this is inside
+        # the migration transaction and rolls back with everything else.
+        planned_hb_cols = (
+            [name for name, _ in HB_COLUMN_SPECS if name not in hb_cols]
+            if "worker_heartbeats" in existing
+            else []
+        )
+        if alerts_existed:
+            current_alert_cols = {
+                c["name"] for c in insp.get_columns("operational_alerts")
+            }
+            current_alert_indexes = _table_index_names(
+                bind, insp, "operational_alerts"
+            )
+            planned_alert_cols = [
+                name
+                for name, _ in _alert_column_specs()
+                if name not in current_alert_cols
+            ]
+            planned_alert_indexes = [
+                name
+                for name, _ in ALERT_INDEX_SPECS
+                if name not in current_alert_indexes
+            ]
+            if "uq_op_alerts_unresolved_scope_key" not in current_alert_indexes:
+                planned_alert_indexes.append("uq_op_alerts_unresolved_scope_key")
+            if "uq_op_alerts_unresolved_key" in current_alert_indexes:
+                dropped_old_unresolved_index = _index_definition(
+                    insp, "operational_alerts", "uq_op_alerts_unresolved_key"
+                )
+        else:
+            planned_alert_cols = []
+            planned_alert_indexes = [name for name, _ in ALERT_INDEX_SPECS] + [
+                "uq_op_alerts_unresolved_scope_key"
+            ]
+        _save_online_state(
+            bind=bind,
+            existing_tables=existing,
+            alerts_existed=alerts_existed,
+            added_alert_cols=planned_alert_cols,
+            added_alert_indexes=planned_alert_indexes,
+            added_hb_cols=planned_hb_cols,
+            dropped_old_unresolved_index=dropped_old_unresolved_index,
+        )
 
     if "worker_heartbeats" in existing:
         for col_name, column in HB_COLUMN_SPECS:
@@ -444,19 +666,83 @@ def downgrade() -> None:
             {"rev": revision},
         ).fetchone()
         if row and row[0]:
-            state = json.loads(row[0])
+            try:
+                state = json.loads(row[0])
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(
+                    "Refusing 0006 downgrade before dropping anything: "
+                    f"{STATE_TABLE} state is unreadable ({exc}); without it "
+                    "the downgrade cannot prove which objects 0006 added."
+                ) from exc
+            if not isinstance(state, dict) or not all(
+                isinstance(state.get(key, []), list)
+                and all(isinstance(item, str) for item in state.get(key, []))
+                for key in (
+                    "added_alert_cols",
+                    "added_alert_indexes",
+                    "added_hb_cols",
+                )
+            ) or not isinstance(
+                state.get("dropped_old_unresolved_index"), (dict, type(None))
+            ):
+                raise RuntimeError(
+                    "Refusing 0006 downgrade before dropping anything: "
+                    f"{STATE_TABLE} state has an unexpected shape; without "
+                    "trustworthy state the downgrade cannot prove which "
+                    "objects 0006 added."
+                )
 
+    hb_cols = (
+        {c["name"] for c in insp.get_columns("worker_heartbeats")}
+        if "worker_heartbeats" in existing
+        else set()
+    )
+    hb_0006_cols_present = [
+        name for name, _ in HB_COLUMN_SPECS if name in hb_cols
+    ]
+
+    if state is None:
+        # Fail closed. Without recorded state there is no proof which
+        # objects 0006 added and which pre-date it: guessing destroyed
+        # pre-existing heartbeat columns/data and half-downgraded schemas
+        # upgraded offline (offline upgrade writes no state). Refuse
+        # while anything that could be pre-existing is present; only a
+        # database with no 0006 objects at all downgrades as a no-op.
+        blockers: list[str] = []
+        if "operational_alerts" in existing:
+            blockers.append("operational_alerts table")
+        if hb_0006_cols_present:
+            blockers.append(
+                "worker_heartbeats column(s) " + ", ".join(hb_0006_cols_present)
+            )
+        if blockers:
+            raise RuntimeError(
+                "Refusing 0006 downgrade before dropping anything: "
+                f"{STATE_TABLE} state is absent, so it cannot be proven "
+                "which objects 0006 added, and the following could "
+                f"pre-date 0006: {'; '.join(blockers)}. This happens after "
+                "an offline upgrade (which writes no state) or if the "
+                "state table was removed. Restore/reconstruct the state "
+                "or downgrade manually; nothing has been dropped."
+            )
+        if STATE_TABLE in existing:
+            op.drop_table(STATE_TABLE)
+        return
+
+    # Plan the whole downgrade, preflight the old-index restore, and only
+    # then drop anything, so an impossible restore cannot wedge the DB.
+    alerts_existed = bool(state.get("operational_alerts_existed", False))
+    alert_idx: set[str] = set()
+    indexes_to_drop: list[str] = []
+    alert_cols_to_drop: list[str] = []
+    restore_old_index: dict | None = None
+    current_alert_cols: set[str] = set()
     if "operational_alerts" in existing:
         alert_idx = _table_index_names(bind, insp, "operational_alerts")
-        restore_old_index: dict | None = None
-        if state is None:
-            row_count = int(
-                bind.execute(
-                    sa.text("SELECT COUNT(*) FROM operational_alerts")
-                ).scalar()
-                or 0
-            )
-            alerts_existed = row_count > 0
+        current_alert_cols = {
+            c["name"] for c in insp.get_columns("operational_alerts")
+        }
+        if not alerts_existed:
             indexes_to_drop = [
                 idx_name
                 for idx_name in (
@@ -474,56 +760,35 @@ def downgrade() -> None:
                 )
                 if idx_name in alert_idx
             ]
-            alert_cols_to_drop: list[str] = []
         else:
-            alerts_existed = bool(state.get("operational_alerts_existed", False))
-            if not alerts_existed:
-                indexes_to_drop = [
-                    idx_name
-                    for idx_name in (
-                        "uq_op_alerts_unresolved_scope_key",
-                        "uq_op_alerts_unresolved_key",
-                        "ix_op_alerts_key_status",
-                        "ix_op_alerts_status_last_seen",
-                        "ix_operational_alerts_last_seen_at",
-                        "ix_operational_alerts_site_id",
-                        "ix_operational_alerts_status",
-                        "ix_operational_alerts_event_type",
-                        "ix_operational_alerts_component",
-                        "ix_operational_alerts_severity",
-                        "ix_operational_alerts_alert_key",
-                    )
-                    if idx_name in alert_idx
-                ]
-                alert_cols_to_drop = []
-            else:
-                indexes_to_drop = [
-                    idx_name
-                    for idx_name in reversed(state.get("added_alert_indexes", []))
-                    if idx_name in alert_idx
-                ]
-                current_alert_cols = {
-                    c["name"] for c in insp.get_columns("operational_alerts")
-                }
-                alert_cols_to_drop = [
-                    col_name
-                    for col_name in reversed(state.get("added_alert_cols", []))
-                    if col_name in current_alert_cols
-                ]
-                restore_old_index = state.get("dropped_old_unresolved_index")
+            indexes_to_drop = [
+                idx_name
+                for idx_name in reversed(state.get("added_alert_indexes", []))
+                if idx_name in alert_idx
+            ]
+            alert_cols_to_drop = [
+                col_name
+                for col_name in reversed(state.get("added_alert_cols", []))
+                if col_name in current_alert_cols
+            ]
+            restore_old_index = state.get("dropped_old_unresolved_index")
 
-        if (
-            restore_old_index
-            and restore_old_index.get("unique")
-            and restore_old_index.get("columns") == ["alert_key"]
-            and "uq_op_alerts_unresolved_key" not in alert_idx
-        ):
-            # The scoped index allowed the same unresolved key on several
-            # sites; the restored unscoped index does not. Resolve older
-            # cross-site duplicates (rows preserved) before recreating it,
-            # while resolved_at still exists.
-            _resolve_duplicate_unresolved_alerts(bind, scope_by_site=False)
+    hb_cols_to_drop = [
+        col_name
+        for col_name in reversed(state.get("added_hb_cols", []))
+        if col_name in hb_cols
+    ]
 
+    if (
+        restore_old_index
+        and "operational_alerts" in existing
+        and "uq_op_alerts_unresolved_key" not in alert_idx
+    ):
+        _preflight_restore_old_index(
+            bind, restore_old_index, alert_cols_to_drop, current_alert_cols
+        )
+
+    if "operational_alerts" in existing:
         for idx_name in indexes_to_drop:
             op.drop_index(idx_name, table_name="operational_alerts")
 
@@ -550,30 +815,10 @@ def downgrade() -> None:
                     postgresql_where=sa.text(where) if where else None,
                 )
 
-    if "worker_heartbeats" in existing:
-        insp = sa.inspect(bind)
-        hb_cols = {c["name"] for c in insp.get_columns("worker_heartbeats")}
-        if state is None:
-            hb_cols_to_drop = [
-                col_name
-                for col_name in (
-                    "processing_failures",
-                    "last_processed_at",
-                    "restart_count",
-                    "worker_group",
-                )
-                if col_name in hb_cols
-            ]
-        else:
-            hb_cols_to_drop = [
-                col_name
-                for col_name in reversed(state.get("added_hb_cols", []))
-                if col_name in hb_cols
-            ]
-        if hb_cols_to_drop:
-            with op.batch_alter_table("worker_heartbeats") as batch_op:
-                for col_name in hb_cols_to_drop:
-                    batch_op.drop_column(col_name)
+    if hb_cols_to_drop:
+        with op.batch_alter_table("worker_heartbeats") as batch_op:
+            for col_name in hb_cols_to_drop:
+                batch_op.drop_column(col_name)
 
     if STATE_TABLE in existing:
         op.drop_table(STATE_TABLE)

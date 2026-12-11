@@ -187,6 +187,12 @@ DEFAULT_PERMISSIONS: Tuple[Tuple[str, str, str, str], ...] = (
         "View system health",
         "Inspect cluster worker, Redis, and DB telemetry.",
     ),
+    (
+        "system.health.write",
+        "platform",
+        "Manage system health alerts",
+        "Acknowledge operational alerts within the caller's authorized site scope.",
+    ),
 )
 
 ALL_PERMISSION_IDS: FrozenSet[str] = frozenset(p[0] for p in DEFAULT_PERMISSIONS)
@@ -194,6 +200,13 @@ ALL_PERMISSION_IDS: FrozenSet[str] = frozenset(p[0] for p in DEFAULT_PERMISSIONS
 # Permissions that cannot be revoked from Super Admin
 LOCKED_SUPER_ADMIN_PERMISSIONS: FrozenSet[str] = ALL_PERMISSION_IDS
 
+# system.health.read/write are super-admin-only among built-in roles (admin,
+# analyst, and viewer intentionally have no health access). Custom ops roles
+# must be granted read and/or write explicitly; a read-only monitoring role
+# cannot acknowledge alerts. ensure_default_rbac_seeded() inserts any missing
+# permission/role-permission rows on startup, so existing databases gain the
+# new permission (super-admin granted, other built-ins ungranted) without a
+# migration, and custom roles stay ungranted until an admin toggles it on.
 DEFAULT_ROLE_GRANTS: Dict[str, FrozenSet[str]] = {
     ROLE_SUPER_ADMIN: ALL_PERMISSION_IDS,
     ROLE_ADMIN: frozenset(
