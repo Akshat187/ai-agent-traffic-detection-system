@@ -36,7 +36,7 @@ import pytest
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 import apps.api.routes.ws as ws_route
@@ -1074,7 +1074,42 @@ def test_alembic_0006_upgrade_downgrade_and_postgres_ddl():
 
         alembic_command.upgrade(cfg, "0006_observability_alerts")
         eng3 = create_engine(db_url)
-        assert "operational_alerts" in inspect(eng3).get_table_names()
+        insp3 = inspect(eng3)
+        assert "operational_alerts" in insp3.get_table_names()
+
+        def _sqlite_alert_indexes(engine_obj):
+            with engine_obj.connect() as c:
+                rows = c.execute(
+                    text(
+                        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'operational_alerts'"
+                    )
+                ).fetchall()
+            return {str(r[0]) for r in rows if r and r[0]}
+
+        idx3 = _sqlite_alert_indexes(eng3)
+        assert "uq_op_alerts_unresolved_scope_key" in idx3
+
+        # Existing-table / missing-index idempotent upgrade must preserve alert data
+        with eng3.begin() as conn:
+            conn.execute(text("DROP INDEX IF EXISTS uq_op_alerts_unresolved_scope_key"))
+            conn.execute(
+                text(
+                    "INSERT INTO operational_alerts "
+                    "(id, alert_key, severity, component, event_type, status, site_id, message, occurrence_count, first_seen_at, last_seen_at, notification_status) "
+                    "VALUES ('alt_preserve_1', 'webhook:failure', 'warning', 'webhooks', 'delivery_fail', 'active', 'site_keep', 'Preserved row', 3, '2026-12-10 00:00:00', '2026-12-10 00:05:00', 'none')"
+                )
+            )
+        alembic_command.stamp(cfg, "0005_durable_ws_delivery")
+        alembic_command.upgrade(cfg, "0006_observability_alerts")
+        idx4 = _sqlite_alert_indexes(eng3)
+        assert "uq_op_alerts_unresolved_scope_key" in idx4
+        with eng3.connect() as conn:
+            row_count = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM operational_alerts WHERE id = 'alt_preserve_1' AND occurrence_count = 3"
+                )
+            ).scalar()
+            assert row_count == 1
         eng3.dispose()
 
         # Verify offline PostgreSQL DDL generation for 0006
@@ -1090,7 +1125,7 @@ def test_alembic_0006_upgrade_downgrade_and_postgres_ddl():
         )
         up_sql = up_buf.getvalue()
         assert "CREATE TABLE operational_alerts" in up_sql
-        assert "uq_op_alerts_unresolved_key" in up_sql
+        assert "uq_op_alerts_unresolved_scope_key" in up_sql
         assert "ADD COLUMN restart_count" in up_sql
 
         down_buf = io.StringIO()
@@ -1100,7 +1135,7 @@ def test_alembic_0006_upgrade_downgrade_and_postgres_ddl():
         )
         down_sql = down_buf.getvalue()
         assert "DROP TABLE operational_alerts" in down_sql
-        assert "uq_op_alerts_unresolved_key" in down_sql
+        assert "uq_op_alerts_unresolved_scope_key" in down_sql
         assert "DROP COLUMN restart_count" in down_sql
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -1653,9 +1688,33 @@ def test_live_postgres_and_redis_pr6_observability_and_alerts():
             assert esc_res["severity"] == "critical"
             assert esc_res["deduplicated"] is False
             assert esc_res["occurrence_count"] == n_workers + 2
+
+            # Identical alert_key across two tenants co-exists without collision on PostgreSQL
+            shared_k = f"shared_pg_{uuid.uuid4().hex[:8]}"
+            t_a = managers[0].emit_alert(
+                alert_key=shared_k,
+                severity="warning",
+                component="webhooks",
+                event_type="site_hook_fail",
+                message="Site A webhook issue",
+                site_id="site_pg_a",
+                db=pg_db,
+            )
+            t_b = managers[1].emit_alert(
+                alert_key=shared_k,
+                severity="warning",
+                component="webhooks",
+                event_type="site_hook_fail",
+                message="Site B webhook issue",
+                site_id="site_pg_b",
+                db=pg_db,
+            )
+            assert t_a["id"] != t_b["id"]
+            assert t_a["site_id"] == "site_pg_a"
+            assert t_b["site_id"] == "site_pg_b"
         finally:
             pg_db.query(OperationalAlertRecord).filter(
-                OperationalAlertRecord.alert_key.in_([key, pg_race_key])
+                OperationalAlertRecord.alert_key.in_([key, pg_race_key, shared_k])
             ).delete(synchronize_session=False)
             pg_db.commit()
             pg_db.close()
@@ -2175,3 +2234,394 @@ def test_distributed_alert_deduplication_concurrency_ack_and_escalation(monkeypa
         db.commit()
         db.close()
         metrics_registry.reset_shared()
+
+
+def test_operational_alert_site_scoped_dedup_and_global_ack_restriction(monkeypatch):
+    """
+    P2: Verifies identical alert_keys across distinct site_ids and global scope never
+    collide in DB, Redis, or memory fallback, resolve independently, and global alerts
+    cannot be acknowledged by site-scoped principals lacking all_sites_access.
+    """
+    metrics_registry.reset_shared()
+    db = db_module.SessionLocal()
+    site_a = f"site_al_a_{uuid.uuid4().hex[:6]}"
+    site_b = f"site_al_b_{uuid.uuid4().hex[:6]}"
+    shared_key = f"webhook:delivery_failure:{uuid.uuid4().hex[:6]}"
+    fallback_key = f"fallback:shared:{uuid.uuid4().hex[:6]}"
+    custom_role_id = f"role_al_ops_{uuid.uuid4().hex[:6]}"
+    created_users: list[str] = []
+
+    class _MiniHashRedis:
+        def __init__(self):
+            self.hashes: dict[str, dict[str, str]] = {}
+
+        def hset(self, name: str, key: str, value: str):
+            self.hashes.setdefault(name, {})[key] = value
+            return 1
+
+        def hgetall(self, name: str):
+            return dict(self.hashes.get(name, {}))
+
+        def expire(self, name: str, ttl: int):
+            return True
+
+        def delete(self, *names: str):
+            for n in names:
+                self.hashes.pop(n, None)
+            return len(names)
+
+    try:
+        _create_site_in_db(db, site_a, "Alert Tenant A")
+        _create_site_in_db(db, site_b, "Alert Tenant B")
+        ensure_default_rbac_seeded(db)
+
+        # 1. Identical alert_key on site_a, site_b, and global (site_id=None) create 3 distinct records
+        a1 = alert_manager.emit_alert(
+            alert_key=shared_key,
+            severity="warning",
+            component="webhooks",
+            event_type="webhook_fail",
+            message="Site A webhook timeout",
+            site_id=site_a,
+            notify=False,
+            db=db,
+        )
+        b1 = alert_manager.emit_alert(
+            alert_key=shared_key,
+            severity="warning",
+            component="webhooks",
+            event_type="webhook_fail",
+            message="Site B webhook 500",
+            site_id=site_b,
+            notify=False,
+            db=db,
+        )
+        g1 = alert_manager.emit_alert(
+            alert_key=shared_key,
+            severity="critical",
+            component="webhooks",
+            event_type="webhook_fail",
+            message="Global webhook worker error",
+            site_id=None,
+            notify=False,
+            db=db,
+        )
+        assert len({a1["id"], b1["id"], g1["id"]}) == 3
+        assert a1["deduplicated"] is False
+        assert b1["deduplicated"] is False
+        assert g1["deduplicated"] is False
+
+        # Repeating for site_b only increments site_b
+        b2 = alert_manager.emit_alert(
+            alert_key=shared_key,
+            severity="warning",
+            component="webhooks",
+            event_type="webhook_fail",
+            message="Site B webhook 500 again",
+            site_id=site_b,
+            notify=False,
+            db=db,
+        )
+        assert b2["id"] == b1["id"]
+        assert b2["deduplicated"] is True
+        assert b2["occurrence_count"] == 2
+        row_a = (
+            db.query(OperationalAlertRecord)
+            .filter(OperationalAlertRecord.id == a1["id"])
+            .first()
+        )
+        assert row_a is not None and row_a.occurrence_count == 1
+
+        # Resolving site_a resolves ONLY site_a; global & site_b stay active
+        assert alert_manager.resolve_alert(shared_key, site_id=site_a, db=db) is True
+        db.expire_all()
+        assert (
+            db.query(OperationalAlertRecord)
+            .filter(OperationalAlertRecord.id == a1["id"])
+            .first()
+            .status
+            == "resolved"
+        )
+        assert (
+            db.query(OperationalAlertRecord)
+            .filter(OperationalAlertRecord.id == b1["id"])
+            .first()
+            .status
+            == "active"
+        )
+        assert (
+            db.query(OperationalAlertRecord)
+            .filter(OperationalAlertRecord.id == g1["id"])
+            .first()
+            .status
+            == "active"
+        )
+
+        # Re-emitting site_a creates a fresh alert without disturbing site_b
+        a2 = alert_manager.emit_alert(
+            alert_key=shared_key,
+            severity="warning",
+            component="webhooks",
+            event_type="webhook_fail",
+            message="Site A fresh recurrence",
+            site_id=site_a,
+            notify=False,
+            db=db,
+        )
+        assert a2["id"] != a1["id"] and a2["occurrence_count"] == 1
+
+        # 2. Restrict acknowledgement of global (site_id=None) alerts to all-sites principals
+        db.add(
+            RoleRecord(
+                id=custom_role_id,
+                name=f"site_ops_{uuid.uuid4().hex[:6]}",
+                display_name="Site Ops Alerts",
+                description="Custom role with site-scoped system.health.read",
+                hierarchy_rank=60,
+                is_system=False,
+            )
+        )
+        db.flush()
+        db.add(
+            RolePermissionRecord(
+                role_id=custom_role_id,
+                permission_id="system.health.read",
+                granted=True,
+            )
+        )
+        db.commit()
+        site_ops, site_ops_cookies = _create_user_and_cookie(
+            db, role_name=db.query(RoleRecord).filter(RoleRecord.id == custom_role_id).first().name,
+            site_ids=[site_a],
+            all_sites_access=False,
+        )
+        created_users.append(site_ops.id)
+
+        c_site_ops = TestClient(app, cookies=site_ops_cookies)
+        # Site-scoped user CANNOT acknowledge global alert (g1) or foreign site alert (b1)
+        assert (
+            c_site_ops.post(
+                f"/api/v1/observability/alerts/{g1['id']}/acknowledge"
+            ).status_code
+            == 404
+        )
+        assert (
+            c_site_ops.post(
+                f"/api/v1/observability/alerts/{b1['id']}/acknowledge"
+            ).status_code
+            == 404
+        )
+        assert (
+            alert_manager.acknowledge_alert(
+                g1["id"],
+                actor_user_id=site_ops.id,
+                allowed_site_ids={site_a},
+                all_sites=False,
+                db=db,
+            )
+            is None
+        )
+        # Site-scoped user CAN acknowledge their own site's alert (a2)
+        ack_own = c_site_ops.post(
+            f"/api/v1/observability/alerts/{a2['id']}/acknowledge"
+        )
+        assert ack_own.status_code == 200
+        assert ack_own.json()["alert"]["status"] == "acknowledged"
+
+        # All-sites / Super Admin CAN acknowledge global alert (g1)
+        ack_global = client.post(
+            f"/api/v1/observability/alerts/{g1['id']}/acknowledge",
+            headers=TEST_ADMIN_HEADERS,
+        )
+        assert ack_global.status_code == 200
+        assert ack_global.json()["alert"]["status"] == "acknowledged"
+
+        # 3. DB-outage memory + Redis fallback maintains (site_id, alert_key) separation
+        fake_redis = _MiniHashRedis()
+        set_redis_client_for_tests(fake_redis)
+        mgr_mem = OperationalAlertManager()
+
+        class _BrokenSession:
+            def query(self, *args, **kwargs):
+                raise RuntimeError("DB down")
+
+            def rollback(self):
+                pass
+
+            def close(self):
+                pass
+
+        ma = mgr_mem.emit_alert(
+            alert_key=fallback_key,
+            severity="warning",
+            component="webhooks",
+            event_type="mem_fail",
+            message="Mem Site A",
+            site_id=site_a,
+            notify=False,
+            db=_BrokenSession(),
+        )
+        mb = mgr_mem.emit_alert(
+            alert_key=fallback_key,
+            severity="warning",
+            component="webhooks",
+            event_type="mem_fail",
+            message="Mem Site B",
+            site_id=site_b,
+            notify=False,
+            db=_BrokenSession(),
+        )
+        mg = mgr_mem.emit_alert(
+            alert_key=fallback_key,
+            severity="critical",
+            component="webhooks",
+            event_type="mem_fail",
+            message="Mem Global",
+            site_id=None,
+            notify=False,
+            db=_BrokenSession(),
+        )
+        assert len({ma["id"], mb["id"], mg["id"]}) == 3
+        assert len(fake_redis.hgetall("st:alerts:operational")) == 3
+        assert (
+            mgr_mem.acknowledge_alert(
+                mg["id"],
+                actor_user_id=site_ops.id,
+                allowed_site_ids={site_a},
+                all_sites=False,
+                db=_BrokenSession(),
+            )
+            is None
+        )
+        assert mgr_mem.resolve_alert(fallback_key, site_id=site_a, db=_BrokenSession())
+        assert ma["id"] != mb["id"]
+    finally:
+        set_redis_client_for_tests(None)
+        for uid in created_users:
+            _cleanup_user(db, uid)
+        db.query(RolePermissionRecord).filter(
+            RolePermissionRecord.role_id == custom_role_id
+        ).delete(synchronize_session=False)
+        db.query(RoleRecord).filter(RoleRecord.id == custom_role_id).delete(
+            synchronize_session=False
+        )
+        db.query(OperationalAlertRecord).filter(
+            OperationalAlertRecord.alert_key.in_([shared_key, fallback_key])
+        ).delete(synchronize_session=False)
+        db.query(SiteRecord).filter(
+            SiteRecord.site_id.in_([site_a, site_b])
+        ).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+        metrics_registry.reset_shared()
+
+
+def test_users_site_id_existence_oracle_prevented():
+    """
+    P2: Site-scoped users.invite and users.manage callers must get identical 403
+    responses for ungranted existing site_ids and nonexistent site_ids so they
+    cannot enumerate foreign website IDs via 403 vs 422 responses.
+    """
+    db = db_module.SessionLocal()
+    site_a = f"site_ora_a_{uuid.uuid4().hex[:6]}"
+    site_b = f"site_ora_b_{uuid.uuid4().hex[:6]}"
+    nonexistent_site = f"site_nonexistent_{uuid.uuid4().hex[:8]}"
+    mgr_role_id = f"role_ora_mgr_{uuid.uuid4().hex[:6]}"
+    created_users: list[str] = []
+
+    try:
+        _create_site_in_db(db, site_a, "Oracle Site A")
+        _create_site_in_db(db, site_b, "Oracle Site B")
+        ensure_default_rbac_seeded(db)
+
+        mgr_role_name = f"site_mgr_{uuid.uuid4().hex[:6]}"
+        db.add(
+            RoleRecord(
+                id=mgr_role_id,
+                name=mgr_role_name,
+                display_name="Site User Manager",
+                description="Scoped admin managing users on assigned sites",
+                hierarchy_rank=70,
+                is_system=False,
+            )
+        )
+        db.flush()
+        for perm_id in ("users.read", "users.invite", "users.manage"):
+            db.add(
+                RolePermissionRecord(
+                    role_id=mgr_role_id, permission_id=perm_id, granted=True
+                )
+            )
+        db.commit()
+
+        mgr_user, mgr_cookies = _create_user_and_cookie(
+            db, role_name=mgr_role_name, site_ids=[site_a], all_sites_access=False
+        )
+        target_viewer, _ = _create_user_and_cookie(
+            db, role_name="viewer", site_ids=[site_a], all_sites_access=False
+        )
+        created_users.extend([mgr_user.id, target_viewer.id])
+
+        c_mgr = TestClient(app, cookies=mgr_cookies)
+
+        # POST /api/v1/users/invite must return identical 403 for foreign existing & nonexistent sites
+        r_inv_foreign = c_mgr.post(
+            "/api/v1/users/invite",
+            json={
+                "email": f"ora1_{uuid.uuid4().hex[:6]}@example.com",
+                "full_name": "Test One",
+                "role": "viewer",
+                "site_ids": [site_b],
+                "all_sites_access": False,
+                "can_invite_users": False,
+            },
+        )
+        r_inv_missing = c_mgr.post(
+            "/api/v1/users/invite",
+            json={
+                "email": f"ora2_{uuid.uuid4().hex[:6]}@example.com",
+                "full_name": "Test Two",
+                "role": "viewer",
+                "site_ids": [nonexistent_site],
+                "all_sites_access": False,
+                "can_invite_users": False,
+            },
+        )
+        assert r_inv_foreign.status_code == 403
+        assert r_inv_missing.status_code == 403
+        assert r_inv_foreign.json()["detail"] == r_inv_missing.json()["detail"]
+
+        # PATCH /api/v1/users/{id} must return identical 403 for foreign existing & nonexistent sites
+        r_upd_foreign = c_mgr.patch(
+            f"/api/v1/users/{target_viewer.id}",
+            json={"site_ids": [site_a, site_b]},
+        )
+        r_upd_missing = c_mgr.patch(
+            f"/api/v1/users/{target_viewer.id}",
+            json={"site_ids": [site_a, nonexistent_site]},
+        )
+        assert r_upd_foreign.status_code == 403
+        assert r_upd_missing.status_code == 403
+        assert r_upd_foreign.json()["detail"] == r_upd_missing.json()["detail"]
+
+        # All-sites / Super Admin still validates unknown sites cleanly with 422
+        r_super_missing = client.patch(
+            f"/api/v1/users/{target_viewer.id}",
+            json={"site_ids": [nonexistent_site]},
+            headers=TEST_ADMIN_HEADERS,
+        )
+        assert r_super_missing.status_code == 422
+    finally:
+        for uid in created_users:
+            _cleanup_user(db, uid)
+        db.query(RolePermissionRecord).filter(
+            RolePermissionRecord.role_id == mgr_role_id
+        ).delete(synchronize_session=False)
+        db.query(RoleRecord).filter(RoleRecord.id == mgr_role_id).delete(
+            synchronize_session=False
+        )
+        db.query(SiteRecord).filter(
+            SiteRecord.site_id.in_([site_a, site_b])
+        ).delete(synchronize_session=False)
+        db.commit()
+        db.close()

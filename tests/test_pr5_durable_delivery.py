@@ -3160,8 +3160,9 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
     ]
     proc = subprocess.Popen(cmd, cwd=str(repo_root), env=env)
     try:
-        with httpx.Client(timeout=5.0) as hc:
-            deadline = time.time() + 30.0
+        with httpx.Client(timeout=5.0, trust_env=False) as hc:
+            # Cold ML/joblib import in spawned subprocess takes ~25-36s on Windows NTFS
+            deadline = time.time() + 60.0
             ready = False
             while time.time() < deadline:
                 try:
@@ -3426,6 +3427,15 @@ async function ingestSession(siteId, apiKey, payloadKey) {
         node_script.write_text(node_driver, encoding="utf-8")
 
         node_env = os.environ.copy()
+        for proxy_key in (
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ):
+            node_env.pop(proxy_key, None)
         node_env["NO_PROXY"] = "127.0.0.1,localhost"
         node_env["E2E_BASE_URL"] = base_url
         node_env["E2E_COOKIE"] = f"st_admin_session={cookie_val}"

@@ -435,14 +435,16 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
         env["CORS_ORIGINS"] = f"{url1},{url2}"
         env["PUBLIC_BASE_URL"] = url1
         env["DEFAULT_SITE_ALLOWED_ORIGINS"] = f"{url1},{url2}"
+        env["NO_PROXY"] = "127.0.0.1,localhost"
 
         cmd1 = [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", str(port1), "--log-level", "warning"]
         cmd2 = [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", str(port2), "--log-level", "warning"]
         p1 = subprocess.Popen(cmd1, cwd=str(BASE_DIR), env=env)
         p2 = subprocess.Popen(cmd2, cwd=str(BASE_DIR), env=env)
 
-        with httpx.Client(timeout=5.0) as hc:
-            deadline = time.time() + 30.0
+        with httpx.Client(timeout=5.0, trust_env=False) as hc:
+            # Cold ML/joblib import across two parallel subprocesses takes ~25-36s on Windows NTFS
+            deadline = time.time() + 60.0
             r1 = r2 = False
             while time.time() < deadline and not (r1 and r2):
                 for base, idx in ((url1, 1), (url2, 2)):
@@ -467,6 +469,7 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
                 async with websockets.connect(
                     ws_url2,
                     additional_headers={"Cookie": f"st_admin_session={cookie_val}"},
+                    proxy=None,
                 ) as sock:
                     status_raw = await asyncio.wait_for(sock.recv(), timeout=5.0)
                     status_msg = json.loads(status_raw)

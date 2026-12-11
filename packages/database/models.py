@@ -18,6 +18,7 @@ from sqlalchemy import (
     Index,
     PrimaryKeyConstraint,
     UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.orm import relationship
@@ -756,7 +757,8 @@ class OperationalAlertRecord(Base):
         Index("ix_op_alerts_status_last_seen", "status", "last_seen_at"),
         Index("ix_op_alerts_key_status", "alert_key", "status"),
         Index(
-            "uq_op_alerts_unresolved_key",
+            "uq_op_alerts_unresolved_scope_key",
+            func.coalesce(site_id, ""),
             "alert_key",
             unique=True,
             sqlite_where=text("status IN ('active', 'acknowledged')"),

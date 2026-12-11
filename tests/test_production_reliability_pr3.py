@@ -374,14 +374,16 @@ def test_real_multiprocess_uvicorn_workers_share_state():
         env["PUBLIC_BASE_URL"] = url1
         env["DEFAULT_SITE_ALLOWED_ORIGINS"] = f"{url1},{url2}"
         env["INGEST_MAX_CHUNKS_PER_SESSION_PER_MIN"] = "2"
+        env["NO_PROXY"] = "127.0.0.1,localhost"
 
         cmd1 = [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", str(port1), "--log-level", "warning"]
         cmd2 = [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", str(port2), "--log-level", "warning"]
         p1 = subprocess.Popen(cmd1, cwd=str(BASE_DIR), env=env)
         p2 = subprocess.Popen(cmd2, cwd=str(BASE_DIR), env=env)
 
-        with httpx.Client(timeout=5.0) as hc:
-            deadline = time.time() + 30.0
+        with httpx.Client(timeout=5.0, trust_env=False) as hc:
+            # Cold ML/joblib import across two parallel subprocesses takes ~25-36s on Windows NTFS
+            deadline = time.time() + 60.0
             ready1 = ready2 = False
             while time.time() < deadline and not (ready1 and ready2):
                 for base, flag in ((url1, "r1"), (url2, "r2")):

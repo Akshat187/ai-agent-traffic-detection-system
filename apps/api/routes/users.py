@@ -316,6 +316,8 @@ def invite_user(
         {s.strip() for s in (payload.site_ids or []) if s and s.strip()}
     )
     if requested_sites:
+        for sid in requested_sites:
+            assert_site_access(principal, sid)
         existing_sites = {
             r[0]
             for r in db.query(SiteRecord.site_id)
@@ -327,8 +329,6 @@ def invite_user(
             raise HTTPException(
                 status_code=422, detail=f"Unknown site_id(s): {', '.join(missing)}"
             )
-        for sid in requested_sites:
-            assert_site_access(principal, sid)
 
     is_target_super = target_role.name == ROLE_SUPER_ADMIN
     all_sites = True if is_target_super else bool(payload.all_sites_access)
@@ -678,6 +678,8 @@ def update_user(
     if payload.site_ids is not None and current_role != ROLE_SUPER_ADMIN:
         clean_sites = sorted({s.strip() for s in payload.site_ids if s and s.strip()})
         if clean_sites:
+            for sid in clean_sites:
+                assert_site_access(principal, sid)
             existing_sites = {
                 r[0]
                 for r in db.query(SiteRecord.site_id)
@@ -689,8 +691,6 @@ def update_user(
                 raise HTTPException(
                     status_code=422, detail=f"Unknown site_id(s): {', '.join(missing)}"
                 )
-            for sid in clean_sites:
-                assert_site_access(principal, sid)
 
         old_sites = {sa.site_id for sa in (user.site_access or [])}
         new_sites = set(clean_sites)

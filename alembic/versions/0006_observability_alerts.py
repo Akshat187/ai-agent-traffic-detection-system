@@ -14,6 +14,18 @@ branch_labels = None
 depends_on = None
 
 
+def _table_index_names(bind, insp, table_name: str) -> set[str]:
+    if bind.dialect.name == "sqlite":
+        rows = bind.execute(
+            sa.text(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = :t"
+            ),
+            {"t": table_name},
+        ).fetchall()
+        return {str(r[0]) for r in rows if r and r[0]}
+    return {i["name"] for i in insp.get_indexes(table_name)}
+
+
 def upgrade() -> None:
     is_offline = context.is_offline_mode()
     if is_offline:
@@ -110,55 +122,35 @@ def upgrade() -> None:
             sa.Column("resolved_at", sa.DateTime(), nullable=True),
             sa.PrimaryKeyConstraint("id"),
         )
+        alert_indexes: set[str] = set()
+    elif is_offline:
+        alert_indexes = set()
+    else:
+        alert_indexes = _table_index_names(bind, insp, "operational_alerts")
+
+    if "uq_op_alerts_unresolved_key" in alert_indexes:
+        op.drop_index("uq_op_alerts_unresolved_key", table_name="operational_alerts")
+        alert_indexes.discard("uq_op_alerts_unresolved_key")
+
+    for idx_name, cols in (
+        ("ix_operational_alerts_alert_key", ["alert_key"]),
+        ("ix_operational_alerts_severity", ["severity"]),
+        ("ix_operational_alerts_component", ["component"]),
+        ("ix_operational_alerts_event_type", ["event_type"]),
+        ("ix_operational_alerts_status", ["status"]),
+        ("ix_operational_alerts_site_id", ["site_id"]),
+        ("ix_operational_alerts_last_seen_at", ["last_seen_at"]),
+        ("ix_op_alerts_status_last_seen", ["status", "last_seen_at"]),
+        ("ix_op_alerts_key_status", ["alert_key", "status"]),
+    ):
+        if idx_name not in alert_indexes:
+            op.create_index(idx_name, "operational_alerts", cols)
+
+    if "uq_op_alerts_unresolved_scope_key" not in alert_indexes:
         op.create_index(
-            "ix_operational_alerts_alert_key",
+            "uq_op_alerts_unresolved_scope_key",
             "operational_alerts",
-            ["alert_key"],
-        )
-        op.create_index(
-            "ix_operational_alerts_severity",
-            "operational_alerts",
-            ["severity"],
-        )
-        op.create_index(
-            "ix_operational_alerts_component",
-            "operational_alerts",
-            ["component"],
-        )
-        op.create_index(
-            "ix_operational_alerts_event_type",
-            "operational_alerts",
-            ["event_type"],
-        )
-        op.create_index(
-            "ix_operational_alerts_status",
-            "operational_alerts",
-            ["status"],
-        )
-        op.create_index(
-            "ix_operational_alerts_site_id",
-            "operational_alerts",
-            ["site_id"],
-        )
-        op.create_index(
-            "ix_operational_alerts_last_seen_at",
-            "operational_alerts",
-            ["last_seen_at"],
-        )
-        op.create_index(
-            "ix_op_alerts_status_last_seen",
-            "operational_alerts",
-            ["status", "last_seen_at"],
-        )
-        op.create_index(
-            "ix_op_alerts_key_status",
-            "operational_alerts",
-            ["alert_key", "status"],
-        )
-        op.create_index(
-            "uq_op_alerts_unresolved_key",
-            "operational_alerts",
-            ["alert_key"],
+            [sa.text("COALESCE(site_id, '')"), "alert_key"],
             unique=True,
             sqlite_where=sa.text("status IN ('active', 'acknowledged')"),
             postgresql_where=sa.text("status IN ('active', 'acknowledged')"),
@@ -168,7 +160,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     if context.is_offline_mode():
         for idx_name in (
-            "uq_op_alerts_unresolved_key",
+            "uq_op_alerts_unresolved_scope_key",
             "ix_op_alerts_key_status",
             "ix_op_alerts_status_last_seen",
             "ix_operational_alerts_last_seen_at",
@@ -195,8 +187,9 @@ def downgrade() -> None:
     existing = set(insp.get_table_names())
 
     if "operational_alerts" in existing:
-        alert_idx = {i["name"] for i in insp.get_indexes("operational_alerts")}
+        alert_idx = _table_index_names(bind, insp, "operational_alerts")
         for idx_name in (
+            "uq_op_alerts_unresolved_scope_key",
             "uq_op_alerts_unresolved_key",
             "ix_op_alerts_key_status",
             "ix_op_alerts_status_last_seen",

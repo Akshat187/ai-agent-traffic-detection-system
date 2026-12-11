@@ -2502,8 +2502,25 @@ def _dt_elapsed_seconds(now_dt: datetime, then_dt: Optional[datetime]) -> float:
     return max(0.0, (a - b).total_seconds())
 
 
-def _alert_pg_advisory_key(alert_key: str) -> int:
-    digest = hashlib.sha256(f"op_alert:{alert_key}".encode("utf-8")).digest()[:8]
+def _normalize_site_scope(site_id: Optional[str]) -> Optional[str]:
+    if not site_id:
+        return None
+    cleaned = str(site_id).strip()[:64]
+    return cleaned or None
+
+
+def _scoped_alert_cache_key(alert_key: str, site_id: Optional[str]) -> str:
+    clean_site = _normalize_site_scope(site_id)
+    if clean_site is None:
+        return f"global|{alert_key}"
+    return f"site:{clean_site}|{alert_key}"
+
+
+def _alert_pg_advisory_key(alert_key: str, site_id: Optional[str] = None) -> int:
+    clean_site = _normalize_site_scope(site_id) or ""
+    digest = hashlib.sha256(
+        f"op_alert:{clean_site}:{alert_key}".encode("utf-8")
+    ).digest()[:8]
     return int.from_bytes(digest, "big", signed=True)
 
 
@@ -2570,9 +2587,12 @@ class OperationalAlertManager:
         if client is None:
             return
         try:
+            field_key = _scoped_alert_cache_key(
+                str(record["alert_key"]), record.get("site_id")
+            )
             client.hset(
                 _ALERTS_REDIS_HASH,
-                str(record["alert_key"]),
+                field_key,
                 json.dumps(record, separators=(",", ":")),
             )
             client.expire(_ALERTS_REDIS_HASH, 86400)
@@ -2598,20 +2618,34 @@ class OperationalAlertManager:
         return ""
 
     @staticmethod
-    def _acquire_pg_advisory_lock(session: Any, alert_key: str) -> None:
+    def _acquire_pg_advisory_lock(
+        session: Any, alert_key: str, site_id: Optional[str] = None
+    ) -> None:
         session.execute(
             text("SELECT pg_advisory_xact_lock(:k)"),
-            {"k": _alert_pg_advisory_key(alert_key)},
+            {"k": _alert_pg_advisory_key(alert_key, site_id)},
         )
 
     @classmethod
     def _query_unresolved_row(
-        cls, session: Any, alert_key: str, *, for_update: bool = False
+        cls,
+        session: Any,
+        alert_key: str,
+        *,
+        site_id: Optional[str] = None,
+        for_update: bool = False,
     ) -> Optional[OperationalAlertRecord]:
+        clean_site = _normalize_site_scope(site_id)
+        site_cond = (
+            OperationalAlertRecord.site_id == clean_site
+            if clean_site is not None
+            else OperationalAlertRecord.site_id.is_(None)
+        )
         q = (
             session.query(OperationalAlertRecord)
             .filter(
                 OperationalAlertRecord.alert_key == alert_key,
+                site_cond,
                 OperationalAlertRecord.status.in_(["active", "acknowledged"]),
             )
             .order_by(OperationalAlertRecord.last_seen_at.desc())
@@ -2765,6 +2799,8 @@ class OperationalAlertManager:
             or "alert"
         )
         clean_key = str(alert_key or f"{clean_comp}:{clean_type}")[:160]
+        clean_site = _normalize_site_scope(site_id)
+        cache_key = _scoped_alert_cache_key(clean_key, clean_site)
         clean_msg = sanitize_alert_text(message, max_len=480) or clean_type
         clean_details = sanitize_alert_data(details)
         dedup_sec = max(
@@ -2807,10 +2843,13 @@ class OperationalAlertManager:
             try:
                 with lock_ctx:
                     if dialect_name == "postgresql":
-                        self._acquire_pg_advisory_lock(session, clean_key)
+                        self._acquire_pg_advisory_lock(
+                            session, clean_key, clean_site
+                        )
                     db_row = self._query_unresolved_row(
                         session,
                         clean_key,
+                        site_id=clean_site,
                         for_update=(dialect_name == "postgresql"),
                     )
                     if db_row is not None:
@@ -2837,7 +2876,7 @@ class OperationalAlertManager:
                             component=clean_comp,
                             event_type=clean_type,
                             status="active",
-                            site_id=site_id[:64] if site_id else None,
+                            site_id=clean_site,
                             worker_id=worker_id[:80] if worker_id else None,
                             message=clean_msg,
                             details=clean_details,
@@ -2857,10 +2896,13 @@ class OperationalAlertManager:
                     except IntegrityError:
                         session.rollback()
                         if dialect_name == "postgresql":
-                            self._acquire_pg_advisory_lock(session, clean_key)
+                            self._acquire_pg_advisory_lock(
+                                session, clean_key, clean_site
+                            )
                         db_row = self._query_unresolved_row(
                             session,
                             clean_key,
+                            site_id=clean_site,
                             for_update=(dialect_name == "postgresql"),
                         )
                         if db_row is None:
@@ -2884,10 +2926,13 @@ class OperationalAlertManager:
                     except IntegrityError:
                         session.rollback()
                         if dialect_name == "postgresql":
-                            self._acquire_pg_advisory_lock(session, clean_key)
+                            self._acquire_pg_advisory_lock(
+                                session, clean_key, clean_site
+                            )
                         db_row = self._query_unresolved_row(
                             session,
                             clean_key,
+                            site_id=clean_site,
                             for_update=(dialect_name == "postgresql"),
                         )
                         if db_row is None:
@@ -2930,7 +2975,7 @@ class OperationalAlertManager:
         if not db_ok or record_dict is None:
             # DB unavailable fallback: preserve state in memory + Redis
             with self._lock:
-                existing_mem = self._memory_alerts.get(clean_key)
+                existing_mem = self._memory_alerts.get(cache_key)
                 if existing_mem is not None and existing_mem.get("status") in {
                     "active",
                     "acknowledged",
@@ -2988,7 +3033,7 @@ class OperationalAlertManager:
                         "component": clean_comp,
                         "event_type": clean_type,
                         "status": "active",
-                        "site_id": site_id[:64] if site_id else None,
+                        "site_id": clean_site,
                         "worker_id": worker_id[:80] if worker_id else None,
                         "message": clean_msg,
                         "details": clean_details,
@@ -3004,7 +3049,7 @@ class OperationalAlertManager:
                         "acknowledged_at": None,
                         "resolved_at": None,
                     }
-                    self._memory_alerts[clean_key] = dict(record_dict)
+                    self._memory_alerts[cache_key] = dict(record_dict)
                     self._trim_memory_locked()
 
         if should_notify and has_webhook_target:
@@ -3051,14 +3096,14 @@ class OperationalAlertManager:
                         upd_sess.close()
 
         with self._lock:
-            cur_mem = self._memory_alerts.get(clean_key)
+            cur_mem = self._memory_alerts.get(cache_key)
             if (
                 cur_mem is None
                 or cur_mem.get("id") != record_dict.get("id")
                 or int(record_dict.get("occurrence_count", 1))
                 >= int(cur_mem.get("occurrence_count", 0))
             ):
-                self._memory_alerts[clean_key] = dict(record_dict)
+                self._memory_alerts[cache_key] = dict(record_dict)
             elif should_notify and has_webhook_target:
                 cur_mem["notification_status"] = record_dict["notification_status"]
                 cur_mem["notification_error"] = record_dict["notification_error"]
@@ -3085,13 +3130,21 @@ class OperationalAlertManager:
 
         return {**record_dict, "deduplicated": deduplicated}
 
-    def resolve_alert(self, alert_key: str, *, db: Optional[Any] = None) -> bool:
-        """Marks an active alert resolved when the condition clears."""
+    def resolve_alert(
+        self,
+        alert_key: str,
+        *,
+        site_id: Optional[str] = None,
+        db: Optional[Any] = None,
+    ) -> bool:
+        """Marks an unresolved alert matching ``(site_id, alert_key)`` resolved."""
         now = _utcnow()
         now_iso = now.isoformat()
+        clean_site = _normalize_site_scope(site_id)
+        cache_key = _scoped_alert_cache_key(alert_key, clean_site)
         resolved_any = False
         with self._lock:
-            mem = self._memory_alerts.get(alert_key)
+            mem = self._memory_alerts.get(cache_key)
             if mem and mem.get("status") in {"active", "acknowledged"}:
                 mem["status"] = "resolved"
                 mem["resolved_at"] = now_iso
@@ -3102,10 +3155,16 @@ class OperationalAlertManager:
         session = None
         try:
             session = db if db is not None else db_module.SessionLocal()
+            site_cond = (
+                OperationalAlertRecord.site_id == clean_site
+                if clean_site is not None
+                else OperationalAlertRecord.site_id.is_(None)
+            )
             rows = (
                 session.query(OperationalAlertRecord)
                 .filter(
                     OperationalAlertRecord.alert_key == alert_key,
+                    site_cond,
                     OperationalAlertRecord.status.in_(["active", "acknowledged"]),
                 )
                 .all()
@@ -3116,6 +3175,13 @@ class OperationalAlertManager:
                 resolved_any = True
             if rows:
                 session.commit()
+                for row in rows:
+                    serialized = self._serialize_row(row)
+                    with self._lock:
+                        self._memory_alerts[
+                            _scoped_alert_cache_key(row.alert_key, row.site_id)
+                        ] = dict(serialized)
+                    self._sync_redis_alert(serialized)
         except Exception:
             if session is not None:
                 try:
@@ -3137,7 +3203,10 @@ class OperationalAlertManager:
         all_sites: bool = True,
         db: Optional[Any] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Acknowledges an active alert if visible within the actor's tenant scope."""
+        """
+        Acknowledges an active alert if visible and mutable within caller scope.
+        Global alerts (``site_id IS NULL``) require ``all_sites=True``.
+        """
         now = _utcnow()
         now_iso = now.isoformat()
         owns_db = db is None
@@ -3150,10 +3219,9 @@ class OperationalAlertManager:
                 .first()
             )
             if row is not None:
-                if (
-                    not all_sites
-                    and row.site_id is not None
-                    and row.site_id not in (allowed_site_ids or set())
+                if not all_sites and (
+                    row.site_id is None
+                    or row.site_id not in (allowed_site_ids or set())
                 ):
                     return None
                 if row.status == "active":
@@ -3164,8 +3232,9 @@ class OperationalAlertManager:
                     row.acknowledged_at = now
                     session.commit()
                 serialized = self._serialize_row(row)
+                cache_key = _scoped_alert_cache_key(row.alert_key, row.site_id)
                 with self._lock:
-                    self._memory_alerts[row.alert_key] = dict(serialized)
+                    self._memory_alerts[cache_key] = dict(serialized)
                 self._sync_redis_alert(serialized)
                 return serialized
         except Exception:
@@ -3182,10 +3251,8 @@ class OperationalAlertManager:
             for item in self._memory_alerts.values():
                 if item.get("id") == alert_id:
                     item_site = item.get("site_id")
-                    if (
-                        not all_sites
-                        and item_site is not None
-                        and item_site not in (allowed_site_ids or set())
+                    if not all_sites and (
+                        item_site is None or item_site not in (allowed_site_ids or set())
                     ):
                         return None
                     if item.get("status") == "active":
