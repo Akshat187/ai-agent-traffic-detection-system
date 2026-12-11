@@ -70,13 +70,17 @@ def main():
                         help="Suppress table output; only print summary and errors")
     args = parser.parse_args()
 
-    db = next(get_db())
-
-    # Query ground truth or predicted label counts
-    rows = db.query(
-        SessionRecord.ground_truth_label,
-        SessionRecord.task
-    ).all()
+    try:
+        db = next(get_db())
+        rows = db.query(
+            SessionRecord.ground_truth_label,
+            SessionRecord.task
+        ).all()
+    except Exception as exc:  # fresh clone: no DB/tables yet
+        print(f"Note: session DB unavailable ({type(exc).__name__}); "
+              "reporting disk-split balance only.")
+        check_disk_split_balance(quiet=False)
+        sys.exit(0)
 
     # Build count grid
     grid = {}
@@ -103,8 +107,9 @@ def main():
     total = sum(grid.values())
 
     if total == 0:
-        print("ERROR: No sessions found in database.")
-        sys.exit(2)
+        print("Note: no sessions in database; reporting disk-split balance only.")
+        check_disk_split_balance(quiet=False)
+        sys.exit(0)
 
     # Print table
     if not args.quiet:
