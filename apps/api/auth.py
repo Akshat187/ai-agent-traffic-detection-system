@@ -366,15 +366,26 @@ def _env_login_max_attempts() -> int:
         return 10
 
 
+_TRUSTED_ENV_VARS = (
+    "APP_ENV",
+    "ENVIRONMENT",
+    "RAILWAY_ENVIRONMENT",
+    "RAILWAY_ENVIRONMENT_NAME",
+)
+_PRODUCTION_ENV_VALUES = frozenset({"production", "prod"})
+
+
 def _is_production_environment() -> bool:
-    raw_env = (
-        os.getenv("APP_ENV")
-        or os.getenv("ENVIRONMENT")
-        or os.getenv("RAILWAY_ENVIRONMENT")
-        or os.getenv("RAILWAY_ENVIRONMENT_NAME")
-        or ""
-    ).strip().lower()
-    return raw_env in {"production", "prod"}
+    """
+    Inspects all trusted runtime environment indicators independently.
+    If any indicator identifies production, production security rules apply
+    and conflicting development/non-production variables cannot override them.
+    """
+    for env_var in _TRUSTED_ENV_VARS:
+        val = (os.getenv(env_var) or "").strip().lower()
+        if val in _PRODUCTION_ENV_VALUES:
+            return True
+    return False
 
 
 def _strict_super_admin_mfa() -> bool:

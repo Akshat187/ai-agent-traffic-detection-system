@@ -155,11 +155,20 @@ def upgrade() -> None:
             "operational_alerts",
             ["alert_key", "status"],
         )
+        op.create_index(
+            "uq_op_alerts_unresolved_key",
+            "operational_alerts",
+            ["alert_key"],
+            unique=True,
+            sqlite_where=sa.text("status IN ('active', 'acknowledged')"),
+            postgresql_where=sa.text("status IN ('active', 'acknowledged')"),
+        )
 
 
 def downgrade() -> None:
     if context.is_offline_mode():
         for idx_name in (
+            "uq_op_alerts_unresolved_key",
             "ix_op_alerts_key_status",
             "ix_op_alerts_status_last_seen",
             "ix_operational_alerts_last_seen_at",
@@ -188,6 +197,7 @@ def downgrade() -> None:
     if "operational_alerts" in existing:
         alert_idx = {i["name"] for i in insp.get_indexes("operational_alerts")}
         for idx_name in (
+            "uq_op_alerts_unresolved_key",
             "ix_op_alerts_key_status",
             "ix_op_alerts_status_last_seen",
             "ix_operational_alerts_last_seen_at",

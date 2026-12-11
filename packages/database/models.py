@@ -755,6 +755,13 @@ class OperationalAlertRecord(Base):
     __table_args__ = (
         Index("ix_op_alerts_status_last_seen", "status", "last_seen_at"),
         Index("ix_op_alerts_key_status", "alert_key", "status"),
+        Index(
+            "uq_op_alerts_unresolved_key",
+            "alert_key",
+            unique=True,
+            sqlite_where=text("status IN ('active', 'acknowledged')"),
+            postgresql_where=text("status IN ('active', 'acknowledged')"),
+        ),
     )
 
 

@@ -53,6 +53,7 @@ from sqlalchemy.orm import Session
 import packages.database.db as db_module
 from apps.api.auth import (
     AdminPrincipal,
+    _is_production_environment,
     _strict_super_admin_mfa,
     assert_site_access,
     authenticate_connection,
@@ -190,15 +191,58 @@ def _resolve_max_db_spool_size(override: Optional[int] = None) -> int:
     return max(1, val)
 
 
-def _resolve_spool_dir(override: Optional[str] = None) -> str:
-    raw = (
-        override
-        if override is not None
-        else (os.getenv("WS_DB_SPOOL_DIR", "").strip() or settings.WS_DB_SPOOL_DIR)
+def _default_temp_spool_dir() -> str:
+    return os.path.abspath(
+        os.path.join(tempfile.gettempdir(), "sentineltrace_ws_spool")
     )
+
+
+def _system_temp_dir() -> str:
+    return os.path.abspath(tempfile.gettempdir())
+
+
+def _is_persistent_spool_path(path: str) -> bool:
+    """
+    Returns True only when ``path`` targets an explicitly configured directory
+    outside the shared system temp root and its automatic ``sentineltrace_ws_spool``
+    fallback directory.
+    """
+    if not path:
+        return False
+    norm = os.path.abspath(path)
+    return norm not in (_default_temp_spool_dir(), _system_temp_dir())
+
+
+def _resolve_raw_spool_dir_config(override: Optional[str] = None) -> str:
+    if override is not None:
+        return str(override).strip()
+    if "WS_DB_SPOOL_DIR" in os.environ:
+        return os.environ["WS_DB_SPOOL_DIR"].strip()
+    return (getattr(settings, "WS_DB_SPOOL_DIR", "") or "").strip()
+
+
+def _is_persistent_spool_required() -> bool:
+    """
+    Returns True when unconfigured ephemeral temp spooling must degrade readiness.
+    Respects ``REQUIRE_PERSISTENT_SPOOL`` overrides; defaults to True whenever
+    any production environment indicator is active.
+    """
+    if "REQUIRE_PERSISTENT_SPOOL" in os.environ:
+        raw = os.environ["REQUIRE_PERSISTENT_SPOOL"].strip().lower()
+        if raw in ("1", "true", "yes", "on"):
+            return True
+        if raw in ("0", "false", "no", "off"):
+            return False
+    if bool(getattr(settings, "REQUIRE_PERSISTENT_SPOOL", False)):
+        return True
+    return _is_production_environment()
+
+
+def _resolve_spool_dir(override: Optional[str] = None) -> str:
+    raw = _resolve_raw_spool_dir_config(override)
     if raw:
         return os.path.abspath(raw)
-    return os.path.join(tempfile.gettempdir(), "sentineltrace_ws_spool")
+    return _default_temp_spool_dir()
 
 
 def _is_pid_alive(pid: int) -> bool:
@@ -591,6 +635,9 @@ class ConnectionManager:
         self.worker_id: str = worker_id or WORKER_ID
         self._max_db_spool_size: int = _resolve_max_db_spool_size(max_db_spool_size)
         self._explicit_spool_path: bool = bool(spool_file_path)
+        self._explicit_spool_arg: bool = bool(spool_file_path) or (
+            spool_dir is not None and str(spool_dir).strip() != ""
+        )
         if spool_file_path:
             self._spool_path: str = os.path.abspath(spool_file_path)
             self._spool_dir: str = os.path.dirname(self._spool_path)
@@ -622,7 +669,7 @@ class ConnectionManager:
         self._bus_task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
         self._last_reported_condition: Optional[str] = None
-        self._spool_durable: bool = True
+        self._spool_write_healthy: bool = True
         self._spool_last_error: Optional[str] = None
         self._spool_overflow_count: int = 0
         self._spool_dropped_count: int = 0
@@ -845,9 +892,9 @@ class ConnectionManager:
         return loaded
 
     def _probe_spool_directory_locked(self) -> bool:
-        """Verifies WAL spool directory exists and accepts writes; marks durability false if unwritable."""
+        """Verifies WAL spool directory exists and accepts writes; marks write health false if unwritable."""
         if not self._spool_dir:
-            self._spool_durable = False
+            self._spool_write_healthy = False
             self._spool_last_error = "SpoolDirUnconfigured"
             return False
         probe_path = os.path.join(
@@ -860,7 +907,7 @@ class ConnectionManager:
                 fh.flush()
             if os.path.exists(probe_path):
                 os.unlink(probe_path)
-            self._spool_durable = True
+            self._spool_write_healthy = True
             self._spool_last_error = None
             return True
         except Exception as exc:
@@ -869,28 +916,40 @@ class ConnectionManager:
                     os.unlink(probe_path)
             except Exception:
                 pass
-            self._spool_durable = False
+            self._spool_write_healthy = False
             self._spool_last_error = type(exc).__name__
             self._spool_write_failures += 1
             metrics_registry.record_ws_event(spool_write_failures=1)
             logger.error(
-                "ws_disk_spool_write_failed op=probe dir=%s err=%s errno=%s durable=false",
+                "ws_disk_spool_write_failed op=probe dir=%s err=%s errno=%s write_healthy=false",
                 self._spool_dir,
                 type(exc).__name__,
                 getattr(exc, "errno", None),
             )
             return False
 
+    def is_persistent_spool_configured(self) -> bool:
+        """
+        True only when spool storage uses an explicitly configured persistent
+        directory rather than falling back to ephemeral OS temporary storage.
+        """
+        if self._explicit_spool_arg:
+            return _is_persistent_spool_path(self._spool_dir)
+        raw = _resolve_raw_spool_dir_config()
+        if not raw:
+            return False
+        return _is_persistent_spool_path(os.path.abspath(raw))
+
     def _record_spool_write_failure_locked(
         self, op: str, exc: Exception, *, message: str
     ) -> None:
-        self._spool_durable = False
+        self._spool_write_healthy = False
         self._spool_last_error = type(exc).__name__
         self._spool_write_failures += 1
         metrics_registry.record_ws_event(spool_write_failures=1)
         metrics_registry.record_worker_processing_failure(1)
         logger.error(
-            "ws_disk_spool_write_failed op=%s err=%s errno=%s durable=false",
+            "ws_disk_spool_write_failed op=%s err=%s errno=%s write_healthy=false",
             op,
             type(exc).__name__,
             getattr(exc, "errno", None),
@@ -917,7 +976,7 @@ class ConnectionManager:
                 fh.write(line)
                 fh.flush()
                 os.fsync(fh.fileno())
-            self._spool_durable = True
+            self._spool_write_healthy = True
             self._spool_last_error = None
             return True
         except Exception as exc:
@@ -934,7 +993,7 @@ class ConnectionManager:
             if not self._pending_db_spool:
                 if os.path.exists(self._spool_path):
                     os.unlink(self._spool_path)
-                self._spool_durable = True
+                self._spool_write_healthy = True
                 self._spool_last_error = None
                 return True
             if self._spool_dir:
@@ -945,7 +1004,7 @@ class ConnectionManager:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_path, self._spool_path)
-            self._spool_durable = True
+            self._spool_write_healthy = True
             self._spool_last_error = None
             return True
         except Exception as exc:
@@ -1187,7 +1246,7 @@ class ConnectionManager:
         now_ts = time.time()
         with self._spool_lock:
             spooled_len = len(self._pending_db_spool)
-            spool_durable = bool(self._spool_durable)
+            spool_write_healthy = bool(self._spool_write_healthy)
             last_spool_err = self._spool_last_error
             oldest_spool_age = 0.0
             if self._pending_db_spool:
@@ -1200,7 +1259,18 @@ class ConnectionManager:
             replay_ok = self._spool_replay_success
             replay_err = self._spool_replay_failures
 
-        if not spool_durable:
+        spool_persistent_configured = self.is_persistent_spool_configured()
+        spool_persistent_required = _is_persistent_spool_required()
+        spool_durable = bool(spool_write_healthy and spool_persistent_configured)
+        spool_storage_mode = (
+            "persistent_volume" if spool_persistent_configured else "ephemeral_temp"
+        )
+        raw_spool_cfg = _resolve_raw_spool_dir_config()
+        spool_dir_configured = bool(raw_spool_cfg) or bool(self._explicit_spool_arg)
+
+        if not spool_write_healthy or (
+            spool_persistent_required and not spool_persistent_configured
+        ):
             condition = "degraded"
         cap = max(1, int(self._max_db_spool_size))
         util_pct = round(min(100.0, (spooled_len / cap) * 100.0), 2)
@@ -1224,11 +1294,13 @@ class ConnectionManager:
             "spool_replay_success": replay_ok,
             "spool_replay_failures": replay_err,
             "oldest_spool_age_seconds": oldest_spool_age,
+            "spool_write_healthy": spool_write_healthy,
+            "spool_persistent_configured": spool_persistent_configured,
+            "spool_persistent_required": spool_persistent_required,
+            "spool_storage_mode": spool_storage_mode,
             "spool_durable": spool_durable,
             "spool_last_error": last_spool_err,
-            "spool_dir_configured": bool(
-                (os.getenv("WS_DB_SPOOL_DIR", "").strip() or settings.WS_DB_SPOOL_DIR)
-            ),
+            "spool_dir_configured": spool_dir_configured,
             "spool_backend": "disk_wal",
             "db_cursor": self._db_cursor,
             "worker_id": self.worker_id,

@@ -790,6 +790,14 @@ def readiness_check(request: Request):
         if not redis_info.get("configured")
         else ("healthy" if redis_info.get("status") == "healthy" else "degraded")
     )
+    spool_write_healthy = bool(rt_info.get("spool_write_healthy", True))
+    spool_persist_cfg = bool(rt_info.get("spool_persistent_configured", False))
+    spool_persist_req = bool(rt_info.get("spool_persistent_required", False))
+    spool_check_status = (
+        "degraded"
+        if (not spool_write_healthy or (spool_persist_req and not spool_persist_cfg))
+        else "healthy"
+    )
 
     if not is_authorized:
         # Strict public response: no DB backend, schema rev, worker IDs, Redis errors, or internals.
@@ -800,6 +808,7 @@ def readiness_check(request: Request):
                 "database": "healthy" if db_healthy else "unavailable",
                 "redis": redis_check_status,
                 "workers": worker_check_status,
+                "spool": spool_check_status,
             },
         }
         return JSONResponse(status_code=http_code, content=public_payload)
@@ -840,6 +849,7 @@ def readiness_check(request: Request):
             "database": "healthy" if db_healthy else "unavailable",
             "redis": redis_check_status,
             "workers": worker_check_status,
+            "spool": spool_check_status,
         },
         "worker_id": snap["worker_id"],
         "workers_active": snap["workers_active"],

@@ -11,7 +11,7 @@ SentinelTrace keeps process liveness separate from readiness and metrics telemet
 | Endpoint | Purpose | Access Control | Response Contents |
 | :--- | :--- | :--- | :--- |
 | `GET /healthz` | Process liveness probe | Public (no DB/Redis calls) | Service name, version, FastAPI & model version |
-| `GET /readyz` | Dependency readiness probe | Public minimal payload by default; optional full auth via `PROTECT_READYZ=true` | Public: `status`, `condition`, high-level `checks` (`database`, `redis`, `workers`). Authenticated: full component latency, schema rev, queue & worker stats |
+| `GET /readyz` | Dependency readiness probe | Public minimal payload by default; optional full auth via `PROTECT_READYZ=true` | Public: `status`, `condition`, high-level `checks` (`database`, `redis`, `workers`, `spool`). Authenticated: full component latency, schema rev, queue & worker stats |
 | `GET /metrics` | Prometheus metrics scrape | Required (`METRICS_AUTH_TOKEN`, `METRICS_ALLOWED_CIDRS`, or RBAC `system.health.read`) | Aggregated HTTP, detection, WebSocket, spool, worker, auth, and alert metrics (zero high-cardinality tenant/user/session labels) |
 | `GET /api/v1/observability/summary` | Dashboard System Health feed | Required RBAC (`system.health.read`) | Normalized component health, WS lag/queue/ACKs, spool utilization, worker summary, recent alerts |
 | `GET /api/v1/observability/alerts` | Operational alerts API | Required RBAC (`system.health.read`) | Deduplicated structured alert records scoped to caller site permissions |
@@ -46,6 +46,7 @@ Set one or both of the following in production:
   - **PostgreSQL / Database**: Essential dependency. Failure returns HTTP `503` (`status="unavailable"`).
   - **Workers**: If `REQUIRE_ACTIVE_WORKER=true`, fewer than `MIN_REQUIRED_WORKERS` active workers returns HTTP `503`. Even when `REQUIRE_ACTIVE_WORKER=false`, if registered workers exist in `worker_heartbeats` and all become stale (`age > WORKER_HEARTBEAT_CRITICAL_SECONDS`), `/readyz` returns HTTP `503` (`status="unavailable"`).
   - **Redis**: Non-essential acceleration dependency. Because rate limiters, nonces, replay caches, and WebSocket fan-out fall back cleanly to PostgreSQL/DB polling when Redis is unavailable, Redis outages return HTTP `200` with `status="degraded"` rather than taking down ingestion traffic.
+  - **Disk WAL Spool (`spool_write_healthy` vs `spool_persistent_configured`)**: Tracks local filesystem writeability separately from persistent-volume configuration. Ephemeral temporary storage (`WS_DB_SPOOL_DIR` unset or targeting OS temp) keeps `spool_durable=false` everywhere; in production (or when `REQUIRE_PERSISTENT_SPOOL=true`), missing persistent storage degrades readiness (`HTTP 200`, `status="degraded"`, `checks.spool="degraded"`) without failing local development. Any disk write failure (`ENOSPC`, `PermissionError`) always marks `spool_write_healthy=false` and degrades readiness.
 
 ---
 
@@ -58,6 +59,7 @@ All thresholds can be tuned via environment variables (see `.env.example`):
 | Worker heartbeat delay / staleness | `WORKER_HEARTBEAT_WARNING_SECONDS` (`30.0`) | `WORKER_HEARTBEAT_CRITICAL_SECONDS` (`45.0`) | `worker` / `worker:stale` |
 | Disk WAL spool utilization | `SPOOL_WARN_PCT` (`70.0`) | `SPOOL_CRITICAL_PCT` (`90.0`) | `spool` / `spool:capacity` |
 | Disk spool overflow / dropped events | — | Always `critical` | `spool` / `spool:overflow` |
+| Disk spool ephemeral temp storage (prod) | `REQUIRE_PERSISTENT_SPOOL=true` (auto in prod) | — | `spool` / `spool:ephemeral_storage` |
 | Disk spool WAL write / replay error | — | Always `critical` | `spool` / `spool:write_failure`, `spool:recovery_failure` |
 | WebSocket delivery lag | `WS_DELIVERY_LAG_WARN_SECONDS` (`5.0`) | `WS_DELIVERY_LAG_CRITICAL_SECONDS` (`15.0`) | `websocket` / `websocket:delivery_lag` |
 | API HTTP 5xx server error rate | `API_ERROR_RATE_WARN_PCT` (`5.0`) | `API_ERROR_RATE_CRITICAL_PCT` (`15.0`) (min `API_ERROR_RATE_MIN_REQUESTS=20`) | `api` / `api:error_rate` |
@@ -66,9 +68,9 @@ All thresholds can be tuned via environment variables (see `.env.example`):
 
 ### Alert Deduplication & Failure-Safe Resilience
 
-- Identical active alerts sharing an `alert_key` are deduplicated within `ALERT_DEDUP_WINDOW_SECONDS` (default `300`s): `occurrence_count` and `last_seen_at` increment without duplicating rows or flooding webhooks unless severity escalates (`warning` -> `critical`).
+- Identical active alerts sharing an `alert_key` are deduplicated across workers using database coordination (PostgreSQL `pg_advisory_xact_lock`, `SELECT ... FOR UPDATE`, and partial unique index `uq_op_alerts_unresolved_key` on `status IN ('active', 'acknowledged')`) within `ALERT_DEDUP_WINDOW_SECONDS` (default `300`s): `occurrence_count` and `last_seen_at` increment without duplicating rows or flooding webhooks. Operator acknowledgements remain intact for non-escalating repeats and automatically reopen to `active` if severity escalates (`warning` -> `critical`).
 - When PostgreSQL itself is down, alerts are still recorded in thread-safe memory and Redis (`st:alerts:operational`), emitted to structured JSON logs, and visible in `/api/v1/observability/summary`.
-- If `OPERATIONAL_ALERT_WEBHOOK_URL` is configured, SSRF-guarded HMAC webhooks (`deliver_safe_webhook`) are sent on new/escalated alerts. Failures never crash the API and increment `sentineltrace_alert_delivery_failures_total`.
+- If `OPERATIONAL_ALERT_WEBHOOK_URL` is configured, `OPERATIONAL_ALERT_WEBHOOK_SECRET` **must** also be configured. Missing or blank signing secrets fail safely (recording `notification_status="failed"` and incrementing `sentineltrace_alert_delivery_failures_total`) and **never** transmit unsigned or fallback-signed operational alerts. SSRF-guarded HMAC webhooks (`deliver_safe_webhook`) are dispatched outside DB locks so transient webhook timeouts cannot block workers or crash the API.
 
 ---
 
@@ -94,7 +96,7 @@ All thresholds can be tuned via environment variables (see `.env.example`):
 
 PR #5 stores events in a bounded disk WAL (`WS_DB_SPOOL_DIR`, max entries `WS_DB_SPOOL_MAX_SIZE`) whenever database writes fail.
 
-1. Watch `sentineltrace_ws_spool_utilization_ratio`, `sentineltrace_ws_spool_overflow_total`, `sentineltrace_ws_spool_dropped_total`, and `sentineltrace_ws_spool_write_failures_total`.
+1. Watch `sentineltrace_ws_spool_utilization_ratio`, `sentineltrace_ws_spool_overflow_total`, `sentineltrace_ws_spool_dropped_total`, `sentineltrace_ws_spool_write_failures_total`, `sentineltrace_ws_spool_write_healthy`, `sentineltrace_ws_spool_persistent_configured`, and `sentineltrace_ws_spool_durable` (alongside their `sentineltrace_websocket_spool_*` aliases).
 2. Spool capacity alerts trigger at 70% (`warning`) and 90% (`critical`). If capacity hits 100%, oldest events are evicted (`ws_db_spool_overflow`), `sentineltrace_ws_spool_dropped_total` increments, and a persistent `critical` alert (`spool:overflow`) fires — SentinelTrace never claims clean recovery when events were dropped.
 3. **Recovery actions**:
    - Restore PostgreSQL connectivity and verify disk space + write permissions on `WS_DB_SPOOL_DIR`.
@@ -127,13 +129,13 @@ PR #5 stores events in a bounded disk WAL (`WS_DB_SPOOL_DIR`, max entries `WS_DB
    alembic upgrade head
    ```
 4. **Configure Security & Monitoring Secrets**:
-   - Set `APP_ENV=production` (or rely on Railway's `RAILWAY_ENVIRONMENT=production`) and `ENFORCE_SUPER_ADMIN_MFA=true`.
+   - Set `APP_ENV=production` (or rely on Railway's `RAILWAY_ENVIRONMENT=production` / `RAILWAY_ENVIRONMENT_NAME=production`). All environment variables (`APP_ENV`, `ENVIRONMENT`, `RAILWAY_ENVIRONMENT`, `RAILWAY_ENVIRONMENT_NAME`) are inspected independently so any production indicator automatically enforces mandatory Super Admin MFA (`ENFORCE_SUPER_ADMIN_MFA=true`) and `REQUIRE_PERSISTENT_SPOOL=true` even if conflicting dev flags exist.
    - Set `REALTIME_EVENT_RETENTION_HOURS=24`, `REALTIME_MIN_RECOVERY_HOURS=24`, `WS_ACTIVE_RECOVERY_WINDOW_HOURS=72`.
    - Set strong `ADMIN_SESSION_SECRET`, `ADMIN_API_KEY` (only if machine key needed), `METRICS_AUTH_TOKEN`, `COOKIE_SECURE=true`, `TRUST_PROXY_HEADERS=true`.
    - Set `REQUIRE_ACTIVE_WORKER=true` if running dedicated worker availability gating on `/readyz`.
-   - Optionally set `OPERATIONAL_ALERT_WEBHOOK_URL` and `OPERATIONAL_ALERT_WEBHOOK_SECRET` (HTTPS endpoint).
+   - Optionally set `OPERATIONAL_ALERT_WEBHOOK_URL` (HTTPS endpoint) together with a strong `OPERATIONAL_ALERT_WEBHOOK_SECRET` (required whenever webhook URL is set).
 5. **Healthcheck Path**: Configure Railway HTTP healthcheck to `GET /healthz` for liveness or `GET /readyz` for readiness gating (`PROTECT_READYZ=false` allows Railway edge probes while keeping DB/Redis internals hidden from unauthenticated callers).
-6. **Rollback Procedure**:
-   - Revert to the previous working Railway deployment revision without modifying or truncating production PostgreSQL tables or the `/data/spool` persistent volume.
-   - Keep schema at head unless explicitly rolling back on a non-production database (`alembic downgrade 0004_multi_user_rbac` or `alembic downgrade 0001_initial_schema`).
-   - Re-verify `GET /healthz`, `GET /readyz`, and `GET /metrics` (`sentineltrace_ws_spool_durable 1`).
+6. **Rollback Procedure (Application vs. Schema Rollback)**:
+   - **Normal Production Rollback (Application Rollback — Safe & Non-Destructive)**: Revert the Railway service deployment to the previous working container image/revision while leaving PostgreSQL tables at `head` (`0006_observability_alerts`) and preserving the `/data/spool` persistent volume. Do **not** run `alembic downgrade` during routine production rollbacks; forward schema additions from PR #2–#6 remain backward-compatible with normal operational preservation.
+   - **Database Schema Rollback (Destructive — Non-Production / Disaster Recovery Only)**: `alembic downgrade 0004_multi_user_rbac` and especially `alembic downgrade 0001_initial_schema` **drop tables and columns** added in PR #2–#6 (`operational_alerts`, `worker_heartbeats`, `realtime_events`, `realtime_event_acks`, `webhooks`, multi-user RBAC tables/columns) and **permanently destroy application data** stored in those structures. Never run destructive `alembic downgrade` against live production data unless performing offline recovery after taking and verifying a full database backup (`pg_dump` / `scripts/db_ops.py backup`).
+   - After any rollback, re-verify `GET /healthz`, `GET /readyz`, and authenticated `GET /metrics` (`sentineltrace_ws_spool_write_healthy 1`, `sentineltrace_ws_spool_persistent_configured 1`, `sentineltrace_ws_spool_durable 1`).

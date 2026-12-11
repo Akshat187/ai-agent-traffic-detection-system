@@ -2477,8 +2477,12 @@ async function fetchSystemHealth() {
       const sCap = Number(rtInfo.spool_capacity ?? 2048);
       const sPct = Number(rtInfo.spool_utilization_pct ?? 0);
       const sDrop = Number(rtInfo.spool_dropped ?? 0);
-      spoolEl.textContent = `${sPct.toFixed(1)}% (${sDepth}/${sCap}) · dropped: ${sDrop}`;
-      spoolEl.className = `font-semibold ${sDrop > 0 || sPct >= 90 ? "text-rose-400" : (sPct >= 70 ? "text-amber-400" : "text-slate-200")}`;
+      const sWriteOk = rtInfo.spool_write_healthy !== false;
+      const sPersist = Boolean(rtInfo.spool_persistent_configured);
+      const sPersistReq = Boolean(rtInfo.spool_persistent_required);
+      const sModeLabel = !sWriteOk ? "write-error" : (sPersist ? "persistent" : "ephemeral");
+      spoolEl.textContent = `${sPct.toFixed(1)}% (${sDepth}/${sCap}) · ${sModeLabel} · dropped: ${sDrop}`;
+      spoolEl.className = `font-semibold ${!sWriteOk || sDrop > 0 || sPct >= 90 ? "text-rose-400" : ((sPct >= 70 || (sPersistReq && !sPersist)) ? "text-amber-400" : "text-slate-200")}`;
     }
 
     const wDetEl = document.getElementById("health-metric-workers-detail");

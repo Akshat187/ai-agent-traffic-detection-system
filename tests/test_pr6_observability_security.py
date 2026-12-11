@@ -16,14 +16,18 @@ Validates:
 from __future__ import annotations
 
 import errno
+import hashlib
+import hmac
 import io
 import json
 import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,19 +37,27 @@ from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
+from sqlalchemy.exc import IntegrityError
 
 import apps.api.routes.ws as ws_route
 import packages.database.db as db_module
 from apps.api.auth import (
+    _is_production_environment,
     _login_account_limiter,
     _login_failure_limiter,
+    _strict_super_admin_mfa,
     hash_password,
     hash_site_api_key,
 )
-from apps.api.config import settings
+from apps.api.config import (
+    _resolve_effective_app_env,
+    _resolve_require_persistent_spool,
+    settings,
+)
 from apps.api.distributed import set_redis_client_for_tests
 from apps.api.main import app
 from apps.api.observability import (
+    OperationalAlertManager,
     alert_manager,
     metrics_registry,
     prune_old_realtime_events,
@@ -1078,6 +1090,7 @@ def test_alembic_0006_upgrade_downgrade_and_postgres_ddl():
         )
         up_sql = up_buf.getvalue()
         assert "CREATE TABLE operational_alerts" in up_sql
+        assert "uq_op_alerts_unresolved_key" in up_sql
         assert "ADD COLUMN restart_count" in up_sql
 
         down_buf = io.StringIO()
@@ -1087,6 +1100,7 @@ def test_alembic_0006_upgrade_downgrade_and_postgres_ddl():
         )
         down_sql = down_buf.getvalue()
         assert "DROP TABLE operational_alerts" in down_sql
+        assert "uq_op_alerts_unresolved_key" in down_sql
         assert "DROP COLUMN restart_count" in down_sql
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -1570,9 +1584,594 @@ def test_live_postgres_and_redis_pr6_observability_and_alerts():
         snap = metrics_registry.build_operational_snapshot()
         assert snap["components"]["database"]["backend"] == "PostgreSQL"
         assert snap["workers_active"] >= 1
+
+        # Concurrent PostgreSQL workers racing on identical alert_key via separate managers
+        pg_race_key = f"pg_race_{uuid.uuid4().hex[:8]}"
+        n_workers = 8
+        barrier = threading.Barrier(n_workers)
+        managers = [OperationalAlertManager() for _ in range(n_workers)]
+
+        def _pg_worker_emit(idx: int):
+            barrier.wait(timeout=10.0)
+            return managers[idx].emit_alert(
+                alert_key=pg_race_key,
+                severity="warning",
+                component="database",
+                event_type="pg_concurrent_check",
+                message=f"Concurrent worker {idx} failure",
+                notify=True,
+            )
+
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            race_results = list(pool.map(_pg_worker_emit, range(n_workers)))
+
+        pg_db = PgSession()
+        try:
+            active_rows = (
+                pg_db.query(OperationalAlertRecord)
+                .filter(
+                    OperationalAlertRecord.alert_key == pg_race_key,
+                    OperationalAlertRecord.status.in_(["active", "acknowledged"]),
+                )
+                .all()
+            )
+            assert len(active_rows) == 1
+            assert active_rows[0].occurrence_count == n_workers
+            assert len({r["id"] for r in race_results}) == 1
+            assert sum(1 for r in race_results if not r["deduplicated"]) == 1
+
+            # Acknowledgement is preserved on repeated warning, reopened on escalation
+            ack_res = managers[0].acknowledge_alert(
+                active_rows[0].id,
+                actor_user_id="pg_ops_admin",
+                all_sites=True,
+                db=pg_db,
+            )
+            assert ack_res is not None and ack_res["status"] == "acknowledged"
+
+            rep_res = managers[1].emit_alert(
+                alert_key=pg_race_key,
+                severity="warning",
+                component="database",
+                event_type="pg_concurrent_check",
+                message="Repeated while acknowledged",
+                db=pg_db,
+            )
+            assert rep_res["status"] == "acknowledged"
+            assert rep_res["deduplicated"] is True
+            assert rep_res["occurrence_count"] == n_workers + 1
+
+            esc_res = managers[2].emit_alert(
+                alert_key=pg_race_key,
+                severity="critical",
+                component="database",
+                event_type="pg_concurrent_check",
+                message="Escalated to critical on PG",
+                db=pg_db,
+            )
+            assert esc_res["status"] == "active"
+            assert esc_res["severity"] == "critical"
+            assert esc_res["deduplicated"] is False
+            assert esc_res["occurrence_count"] == n_workers + 2
+        finally:
+            pg_db.query(OperationalAlertRecord).filter(
+                OperationalAlertRecord.alert_key.in_([key, pg_race_key])
+            ).delete(synchronize_session=False)
+            pg_db.commit()
+            pg_db.close()
     finally:
         set_redis_client_for_tests(None)
         metrics_registry.reset_shared()
         db_module.engine = orig_engine
         db_module.SessionLocal = orig_sessionlocal
         pg_engine.dispose()
+
+
+def test_operational_webhook_requires_explicit_signing_secret(monkeypatch):
+    """
+    P1: Removing the hardcoded fallback secret prevents unsigned or predictably signed
+    operational alert webhooks when OPERATIONAL_ALERT_WEBHOOK_SECRET is missing/blank.
+    """
+    metrics_registry.reset_shared()
+    db = db_module.SessionLocal()
+    created_keys: list[str] = []
+
+    try:
+        outbound_calls: list[dict] = []
+
+        class _FakeResp:
+            status_code = 200
+            text = "ok"
+
+        class _FakeHttpxClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def post(self, url, content=None, headers=None, **kwargs):
+                outbound_calls.append(
+                    {"url": url, "content": content, "headers": dict(headers or {})}
+                )
+                return _FakeResp()
+
+        monkeypatch.setattr("httpx.Client", _FakeHttpxClient)
+        monkeypatch.setattr(
+            "socket.getaddrinfo",
+            lambda host, *args, **kwargs: [
+                (2, 1, 6, "", ("93.184.216.34", 443))
+            ],
+        )
+        monkeypatch.setattr(
+            settings,
+            "OPERATIONAL_ALERT_WEBHOOK_URL",
+            "https://alerts.example.com/ops-hook",
+        )
+        monkeypatch.delenv("OPERATIONAL_ALERT_WEBHOOK_URL", raising=False)
+
+        # Missing / None / empty / whitespace signing secrets must all fail closed with 0 HTTP requests
+        for case_label, env_val, setting_val in (
+            ("missing", None, ""),
+            ("empty", "", ""),
+            ("whitespace", "   ", "   "),
+        ):
+            k = f"whsec_fail_{case_label}_{uuid.uuid4().hex[:6]}"
+            created_keys.append(k)
+            if env_val is None:
+                monkeypatch.delenv("OPERATIONAL_ALERT_WEBHOOK_SECRET", raising=False)
+            else:
+                monkeypatch.setenv("OPERATIONAL_ALERT_WEBHOOK_SECRET", env_val)
+            monkeypatch.setattr(
+                settings, "OPERATIONAL_ALERT_WEBHOOK_SECRET", setting_val
+            )
+            before_fail = metrics_registry.read_aggregated_counters().get(
+                "alert_deliv_fail_total", 0.0
+            )
+            mgr = OperationalAlertManager()
+            res = mgr.emit_alert(
+                alert_key=k,
+                severity="critical",
+                component="database",
+                event_type="secret_missing_test",
+                message=f"Secret check {case_label}",
+                db=db,
+            )
+            after_fail = metrics_registry.read_aggregated_counters().get(
+                "alert_deliv_fail_total", 0.0
+            )
+            assert res["notification_status"] == "failed"
+            assert "secret" in (res.get("notification_error") or "").lower()
+            assert len(outbound_calls) == 0
+            assert after_fail >= before_fail + 1.0
+
+        # Valid signing secret signs using configured key (never hardcoded fallback)
+        valid_secret = "whsec_real_prod_key_9a8b7c6d"
+        valid_key = f"whsec_ok_{uuid.uuid4().hex[:6]}"
+        created_keys.append(valid_key)
+        monkeypatch.setenv("OPERATIONAL_ALERT_WEBHOOK_SECRET", valid_secret)
+        monkeypatch.setattr(settings, "OPERATIONAL_ALERT_WEBHOOK_SECRET", valid_secret)
+
+        mgr_ok = OperationalAlertManager()
+        ok_res = mgr_ok.emit_alert(
+            alert_key=valid_key,
+            severity="critical",
+            component="database",
+            event_type="secret_valid_test",
+            message="Signed alert delivery verified",
+            db=db,
+        )
+        assert ok_res["notification_status"] == "sent"
+        assert ok_res["notification_error"] is None
+        assert len(outbound_calls) == 1
+
+        body_bytes = outbound_calls[0]["content"]
+        if isinstance(body_bytes, str):
+            body_bytes = body_bytes.encode("utf-8")
+        expected_sig = hmac.new(
+            valid_secret.encode("utf-8"), body_bytes, hashlib.sha256
+        ).hexdigest()
+        fallback_sig = hmac.new(
+            b"sentineltrace-operational-alert", body_bytes, hashlib.sha256
+        ).hexdigest()
+        hdr_blob = " ".join(str(v) for v in outbound_calls[0]["headers"].values())
+        assert expected_sig in hdr_blob
+        assert fallback_sig not in hdr_blob
+    finally:
+        db.query(OperationalAlertRecord).filter(
+            OperationalAlertRecord.alert_key.in_(created_keys)
+        ).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+        metrics_registry.reset_shared()
+
+
+def test_production_mfa_detection_independent_env_indicators(monkeypatch):
+    """
+    P1: Production environment detection must inspect APP_ENV, ENVIRONMENT,
+    RAILWAY_ENVIRONMENT, and RAILWAY_ENVIRONMENT_NAME independently so a
+    development APP_ENV never disables mandatory Super Admin MFA on Railway prod.
+    """
+    cases = [
+        ("development", "development", "production", "", True),
+        ("development", "", "", "production", True),
+        ("staging", "production", "staging", "", True),
+        ("prod", "development", "development", "preview", True),
+        ("development", "development", "Production", "", True),
+        ("development", "staging", "staging", "preview", False),
+        ("", "", "", "", False),
+    ]
+    for app_env, env_val, rail_env, rail_name, expected_prod in cases:
+        for name, val in (
+            ("APP_ENV", app_env),
+            ("ENVIRONMENT", env_val),
+            ("RAILWAY_ENVIRONMENT", rail_env),
+            ("RAILWAY_ENVIRONMENT_NAME", rail_name),
+        ):
+            if val:
+                monkeypatch.setenv(name, val)
+            else:
+                monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("ENFORCE_SUPER_ADMIN_MFA", "false")
+        monkeypatch.delenv("REQUIRE_PERSISTENT_SPOOL", raising=False)
+
+        assert _is_production_environment() is expected_prod
+        assert _strict_super_admin_mfa() is expected_prod
+        assert (
+            _resolve_effective_app_env() == ("production" if expected_prod else (app_env or env_val or rail_env or rail_name or "development").lower())
+        )
+        assert _resolve_require_persistent_spool() is expected_prod
+
+    # Even in explicit non-prod, ENFORCE_SUPER_ADMIN_MFA=true remains enforced
+    for name in (
+        "APP_ENV",
+        "ENVIRONMENT",
+        "RAILWAY_ENVIRONMENT",
+        "RAILWAY_ENVIRONMENT_NAME",
+    ):
+        monkeypatch.setenv(name, "development")
+    monkeypatch.setenv("ENFORCE_SUPER_ADMIN_MFA", "true")
+    assert _is_production_environment() is False
+    assert _strict_super_admin_mfa() is True
+
+    # End-to-end check: conflicting APP_ENV=development + RAILWAY_ENVIRONMENT=production
+    # still blocks un-enrolled Super Admin API access even with ENFORCE_SUPER_ADMIN_MFA=false
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+    monkeypatch.setenv("ENFORCE_SUPER_ADMIN_MFA", "false")
+
+    db = db_module.SessionLocal()
+    sa_user = None
+    try:
+        sa_user, sa_cookies = _create_user_and_cookie(
+            db, role_name="super_admin", site_ids=[], all_sites_access=True
+        )
+        c_sa = TestClient(app, cookies=sa_cookies)
+        me_res = c_sa.get("/api/v1/auth/me")
+        assert me_res.status_code == 200
+        assert me_res.json().get("mfa_setup_required") is True
+        assert c_sa.get("/api/v1/sessions").status_code == 403
+    finally:
+        if sa_user is not None:
+            _cleanup_user(db, sa_user.id)
+        db.close()
+
+
+def test_persistent_spool_health_separation_dev_prod_and_recovery(monkeypatch):
+    """
+    P1: Separates spool_write_healthy from spool_persistent_configured:
+      - Unconfigured OS temp fallback stays durable=False everywhere, ready in dev, degraded in prod.
+      - Explicit bare temp root (e.g. /tmp) is rejected as non-persistent.
+      - Configured writable persistent dir reports durable=True & ready in prod.
+      - ENOSPC/PermissionError marks spool_write_healthy=False & degrades readiness.
+      - Container restart with fixed worker_id replays persistent WAL events cleanly.
+    """
+    metrics_registry.reset_shared()
+    persist_dir = tempfile.mkdtemp(prefix="st_pr6_persist_vol_")
+    db = db_module.SessionLocal()
+    site_id = f"site_sp_sep_{uuid.uuid4().hex[:8]}"
+    created_eids: list[str] = []
+
+    try:
+        _create_site_in_db(db, site_id, "Spool Separation Site")
+        monkeypatch.setenv("METRICS_AUTH_TOKEN", "prom-spool-sep-token")
+        metrics_headers = {"Authorization": "Bearer prom-spool-sep-token"}
+
+        # 1. Default writable temp fallback in local dev: writable, NOT persistent, NOT durable, /readyz stays ready
+        for env_name in (
+            "APP_ENV",
+            "ENVIRONMENT",
+            "RAILWAY_ENVIRONMENT",
+            "RAILWAY_ENVIRONMENT_NAME",
+            "REQUIRE_PERSISTENT_SPOOL",
+            "WS_DB_SPOOL_DIR",
+        ):
+            monkeypatch.delenv(env_name, raising=False)
+
+        temp_mgr = ConnectionManager(worker_id="w_temp_dev", max_db_spool_size=16)
+        snap_dev = temp_mgr.get_status_snapshot()
+        assert snap_dev["spool_write_healthy"] is True
+        assert snap_dev["spool_persistent_configured"] is False
+        assert snap_dev["spool_persistent_required"] is False
+        assert snap_dev["spool_durable"] is False
+        assert snap_dev["spool_storage_mode"] == "ephemeral_temp"
+        assert snap_dev["status"] == "healthy"
+
+        monkeypatch.setattr(ws_route, "ws_manager", temp_mgr)
+        r_dev = client.get("/readyz")
+        assert r_dev.status_code == 200
+        assert r_dev.json()["status"] == "ready"
+        assert r_dev.json()["checks"]["spool"] == "healthy"
+
+        prom_dev = client.get("/metrics", headers=metrics_headers).text
+        assert "sentineltrace_websocket_spool_write_healthy 1" in prom_dev
+        assert "sentineltrace_websocket_spool_persistent_configured 0" in prom_dev
+        assert "sentineltrace_websocket_spool_durable 0" in prom_dev
+        assert "sentineltrace_ws_spool_write_healthy 1" in prom_dev
+        assert "sentineltrace_ws_spool_persistent_configured 0" in prom_dev
+
+        # Explicit bare OS temp root must also NOT count as persistent
+        monkeypatch.setenv("WS_DB_SPOOL_DIR", tempfile.gettempdir())
+        assert temp_mgr.get_status_snapshot()["spool_persistent_configured"] is False
+        monkeypatch.delenv("WS_DB_SPOOL_DIR", raising=False)
+
+        # 2. Same unconfigured temp fallback under production -> /readyz reports degraded + warning alert
+        monkeypatch.setenv("APP_ENV", "development")
+        monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+        snap_prod_ephem = temp_mgr.get_status_snapshot()
+        assert snap_prod_ephem["spool_write_healthy"] is True
+        assert snap_prod_ephem["spool_persistent_configured"] is False
+        assert snap_prod_ephem["spool_persistent_required"] is True
+        assert snap_prod_ephem["spool_durable"] is False
+        assert snap_prod_ephem["status"] == "degraded"
+
+        r_prod_ephem = client.get("/readyz")
+        assert r_prod_ephem.status_code == 200
+        assert r_prod_ephem.json()["status"] == "degraded"
+        assert r_prod_ephem.json()["checks"]["spool"] == "degraded"
+
+        metrics_registry.evaluate_operational_conditions()
+        ephem_alerts = alert_manager.list_alerts(status="active")
+        assert any(a["alert_key"] == "spool:ephemeral_storage" for a in ephem_alerts)
+
+        # 3. Configured writable persistent directory -> durable=True, ready=200 in production, clears ephemeral alert
+        monkeypatch.setenv("WS_DB_SPOOL_DIR", persist_dir)
+        persist_mgr = ConnectionManager(
+            worker_id="w_persist_prod", max_db_spool_size=16, spool_dir=persist_dir
+        )
+        snap_persist = persist_mgr.get_status_snapshot()
+        assert snap_persist["spool_write_healthy"] is True
+        assert snap_persist["spool_persistent_configured"] is True
+        assert snap_persist["spool_durable"] is True
+        assert snap_persist["spool_storage_mode"] == "persistent_volume"
+        assert snap_persist["status"] == "healthy"
+
+        monkeypatch.setattr(ws_route, "ws_manager", persist_mgr)
+        r_prod_ok = client.get("/readyz")
+        assert r_prod_ok.status_code == 200
+        assert r_prod_ok.json()["status"] == "ready"
+        assert r_prod_ok.json()["checks"]["spool"] == "healthy"
+
+        metrics_registry.evaluate_operational_conditions()
+        assert not any(
+            a["alert_key"] == "spool:ephemeral_storage"
+            for a in alert_manager.list_alerts(status="active")
+        )
+        prom_persist = client.get("/metrics", headers=metrics_headers).text
+        assert "sentineltrace_websocket_spool_write_healthy 1" in prom_persist
+        assert "sentineltrace_websocket_spool_persistent_configured 1" in prom_persist
+        assert "sentineltrace_websocket_spool_durable 1" in prom_persist
+
+        # 4. Container restart replay on persistent volume
+        eid = f"ev_persist_rst_{uuid.uuid4().hex[:8]}"
+        created_eids.append(eid)
+        persist_mgr._enqueue_db_spool(
+            {
+                "event_id": eid,
+                "session_id": "sess_persist_rst",
+                "site_id": site_id,
+                "predicted_label": "AGENTIC_AI",
+                "risk_score": 87.0,
+                "confidence": 92.0,
+                "action": "CHALLENGE",
+                "seq": 1,
+                "timestamp": time.time(),
+            }
+        )
+        restarted_mgr = ConnectionManager(
+            worker_id="w_persist_prod", max_db_spool_size=16, spool_dir=persist_dir
+        )
+        assert restarted_mgr.flush_pending_db_events_sync() == 1
+        assert (
+            db.query(RealtimeEventRecord)
+            .filter(RealtimeEventRecord.event_id == eid)
+            .count()
+            == 1
+        )
+
+        # 5. Simulated disk failure -> persistent_configured stays True while write_healthy & durable become False
+        orig_open = open
+
+        def _fail_write(path, mode="r", *args, **kwargs):
+            if str(path).startswith(persist_dir) and any(m in mode for m in ("w", "a")):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return orig_open(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", _fail_write)
+        fail_mgr = ConnectionManager(
+            worker_id="w_disk_fail", max_db_spool_size=16, spool_dir=persist_dir
+        )
+        snap_fail = fail_mgr.get_status_snapshot()
+        assert snap_fail["spool_write_healthy"] is False
+        assert snap_fail["spool_persistent_configured"] is True
+        assert snap_fail["spool_durable"] is False
+        assert snap_fail["status"] == "degraded"
+
+        monkeypatch.setattr(ws_route, "ws_manager", fail_mgr)
+        r_disk_fail = client.get("/readyz")
+        assert r_disk_fail.status_code == 200
+        assert r_disk_fail.json()["status"] == "degraded"
+        assert r_disk_fail.json()["checks"]["spool"] == "degraded"
+
+        prom_fail = client.get("/metrics", headers=metrics_headers).text
+        assert "sentineltrace_websocket_spool_write_healthy 0" in prom_fail
+        assert "sentineltrace_websocket_spool_persistent_configured 1" in prom_fail
+        assert "sentineltrace_websocket_spool_durable 0" in prom_fail
+    finally:
+        for eid in created_eids:
+            db.query(RealtimeEventRecord).filter(
+                RealtimeEventRecord.event_id == eid
+            ).delete(synchronize_session=False)
+        db.query(SiteRecord).filter(SiteRecord.site_id == site_id).delete(
+            synchronize_session=False
+        )
+        db.query(OperationalAlertRecord).filter(
+            OperationalAlertRecord.alert_key.in_(
+                ["spool:ephemeral_storage", "spool:write_failure"]
+            )
+        ).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+        shutil.rmtree(persist_dir, ignore_errors=True)
+        metrics_registry.reset_shared()
+
+
+def test_distributed_alert_deduplication_concurrency_ack_and_escalation(monkeypatch):
+    """
+    P2: Verifies DB-coordinated alert deduplication under concurrent workers,
+    partial unique index enforcement, operator acknowledgement preservation, and
+    automatic reopening upon severity escalation.
+    """
+    metrics_registry.reset_shared()
+    race_key = f"conc_alert_{uuid.uuid4().hex[:8]}"
+    n_workers = 10
+    barrier = threading.Barrier(n_workers)
+    webhook_calls: list[dict] = []
+    wh_lock = threading.Lock()
+    db = db_module.SessionLocal()
+
+    try:
+        def _record_webhook(url, secret, payload, **_kw):
+            with wh_lock:
+                webhook_calls.append({"url": url, "payload": payload})
+            return WebhookAttemptResult(success=True, status_code=200)
+
+        monkeypatch.setattr(settings, "ALERT_DEDUP_WINDOW_SECONDS", 300)
+        monkeypatch.setattr(
+            settings, "OPERATIONAL_ALERT_WEBHOOK_URL", "https://alerts.example.com/hook"
+        )
+        monkeypatch.setattr(
+            settings, "OPERATIONAL_ALERT_WEBHOOK_SECRET", "whsec_conc_test"
+        )
+        monkeypatch.setattr("apps.api.security.deliver_safe_webhook", _record_webhook)
+
+        # Spawn 10 independent manager instances hitting DB simultaneously
+        managers = [OperationalAlertManager() for _ in range(n_workers)]
+
+        def _worker(idx: int):
+            barrier.wait(timeout=10.0)
+            return managers[idx].emit_alert(
+                alert_key=race_key,
+                severity="warning",
+                component="worker",
+                event_type="concurrent_worker_alert",
+                message=f"Concurrent worker {idx} reported lag",
+                notify=True,
+            )
+
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            results = list(pool.map(_worker, range(n_workers)))
+
+        rows = (
+            db.query(OperationalAlertRecord)
+            .filter(
+                OperationalAlertRecord.alert_key == race_key,
+                OperationalAlertRecord.status.in_(["active", "acknowledged"]),
+            )
+            .all()
+        )
+        assert len(rows) == 1
+        assert rows[0].occurrence_count == n_workers
+        assert len({r["id"] for r in results}) == 1
+        assert sum(1 for r in results if not r["deduplicated"]) == 1
+        assert len(webhook_calls) == 1
+
+        # Partial unique index uq_op_alerts_unresolved_key prevents raw duplicate active insert
+        dup_row = OperationalAlertRecord(
+            id=f"alt_dup_{uuid.uuid4().hex[:12]}",
+            alert_key=race_key,
+            severity="warning",
+            component="worker",
+            event_type="concurrent_worker_alert",
+            status="active",
+            message="Duplicate attempt",
+        )
+        db.add(dup_row)
+        with pytest.raises(IntegrityError):
+            db.flush()
+        db.rollback()
+
+        # Acknowledge alert -> repeated same-severity emission stays acknowledged with 0 extra webhooks
+        ack = managers[0].acknowledge_alert(
+            rows[0].id, actor_user_id="ops_conc_admin", all_sites=True, db=db
+        )
+        assert ack is not None and ack["status"] == "acknowledged"
+
+        repeated = managers[1].emit_alert(
+            alert_key=race_key,
+            severity="warning",
+            component="worker",
+            event_type="concurrent_worker_alert",
+            message="Still flapping during ack",
+            notify=True,
+            db=db,
+        )
+        assert repeated["id"] == rows[0].id
+        assert repeated["status"] == "acknowledged"
+        assert repeated["deduplicated"] is True
+        assert repeated["occurrence_count"] == n_workers + 1
+        assert len(webhook_calls) == 1
+
+        # Escalating severity reopens alert to active and notifies operators
+        escalated = managers[2].emit_alert(
+            alert_key=race_key,
+            severity="critical",
+            component="worker",
+            event_type="concurrent_worker_alert",
+            message="Condition escalated to critical",
+            notify=True,
+            db=db,
+        )
+        assert escalated["id"] == rows[0].id
+        assert escalated["status"] == "active"
+        assert escalated["severity"] == "critical"
+        assert escalated["acknowledged_by"] is None
+        assert escalated["deduplicated"] is False
+        assert escalated["occurrence_count"] == n_workers + 2
+        assert len(webhook_calls) == 2
+
+        # Resolving allows a subsequent fresh occurrence later
+        assert managers[0].resolve_alert(race_key, db=db) is True
+        after_resolve = managers[3].emit_alert(
+            alert_key=race_key,
+            severity="warning",
+            component="worker",
+            event_type="concurrent_worker_alert",
+            message="New incident after resolution",
+            notify=True,
+            db=db,
+        )
+        assert after_resolve["id"] != rows[0].id
+        assert after_resolve["status"] == "active"
+        assert after_resolve["occurrence_count"] == 1
+        assert len(webhook_calls) == 3
+    finally:
+        db.query(OperationalAlertRecord).filter(
+            OperationalAlertRecord.alert_key == race_key
+        ).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+        metrics_registry.reset_shared()

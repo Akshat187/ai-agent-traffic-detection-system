@@ -12,6 +12,7 @@ Features:
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import json
 import logging
 import math
@@ -22,11 +23,12 @@ import threading
 import time
 import uuid
 from collections import defaultdict, deque
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import exists, func, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 import packages.database.db as db_module
 from apps.api.config import settings
@@ -1168,6 +1170,38 @@ class MetricsRegistry:
             4,
         )
 
+        spool_write_healthy = bool(
+            ws_status.get("spool_write_healthy", ws_status.get("spool_durable", True))
+        )
+        spool_persistent_configured = bool(
+            ws_status.get(
+                "spool_persistent_configured",
+                ws_status.get(
+                    "spool_dir_configured",
+                    ws_status.get("spool_durable", False),
+                ),
+            )
+        )
+        spool_persistent_required = bool(
+            ws_status.get("spool_persistent_required", False)
+        )
+        spool_durable = bool(
+            ws_status.get(
+                "spool_durable",
+                spool_write_healthy and spool_persistent_configured,
+            )
+        )
+        spool_storage_mode = str(
+            ws_status.get(
+                "spool_storage_mode",
+                (
+                    "persistent_volume"
+                    if spool_persistent_configured
+                    else "ephemeral_temp"
+                ),
+            )
+        )
+
         return {
             "queue_depth": int(queue_depth),
             "pending_events": int(queue_depth),
@@ -1182,7 +1216,11 @@ class MetricsRegistry:
             "spool_capacity": int(spool_capacity),
             "spool_utilization_pct": spool_utilization_pct,
             "spool_utilization_ratio": spool_utilization_ratio,
-            "spool_durable": bool(ws_status.get("spool_durable", True)),
+            "spool_write_healthy": spool_write_healthy,
+            "spool_persistent_configured": spool_persistent_configured,
+            "spool_persistent_required": spool_persistent_required,
+            "spool_storage_mode": spool_storage_mode,
+            "spool_durable": spool_durable,
             "spool_last_error": ws_status.get("spool_last_error"),
             "spool_write_failures": int(ws_status.get("spool_write_failures", 0)),
             "spool_dropped_count": int(
@@ -1378,7 +1416,28 @@ class MetricsRegistry:
             int(round(counters.get("ws_spool_write_err_total", 0.0))),
             int(ws_durable.get("spool_write_failures", 0)),
         )
-        spool_durable = bool(ws_durable.get("spool_durable", True))
+        spool_write_healthy = bool(ws_durable.get("spool_write_healthy", True))
+        spool_persistent_configured = bool(
+            ws_durable.get("spool_persistent_configured", False)
+        )
+        spool_persistent_required = bool(
+            ws_durable.get("spool_persistent_required", False)
+        )
+        spool_storage_mode = str(
+            ws_durable.get(
+                "spool_storage_mode",
+                (
+                    "persistent_volume"
+                    if spool_persistent_configured
+                    else "ephemeral_temp"
+                ),
+            )
+        )
+        spool_durable = bool(ws_durable.get("spool_durable", False))
+        spool_config_degraded = bool(
+            spool_persistent_required and not spool_persistent_configured
+        )
+        spool_io_degraded = not spool_write_healthy
         spool_replay_success = int(round(counters.get("ws_spool_replay_ok_total", 0.0)))
         spool_replay_failures = int(
             round(counters.get("ws_spool_replay_err_total", 0.0))
@@ -1412,7 +1471,8 @@ class MetricsRegistry:
             overall_condition = "unavailable"
         elif (
             (redis_probe["configured"] and redis_probe["status"] != "healthy")
-            or not spool_durable
+            or spool_io_degraded
+            or spool_config_degraded
             or stale_workers > 0
             or warning_workers > 0
             or spool_util_pct >= float(settings.SPOOL_CRITICAL_PCT)
@@ -1422,7 +1482,8 @@ class MetricsRegistry:
             realtime_state = (
                 "degraded"
                 if (redis_probe["configured"] and redis_probe["status"] != "healthy")
-                or not spool_durable
+                or spool_io_degraded
+                or spool_config_degraded
                 or spool_util_pct >= float(settings.SPOOL_WARN_PCT)
                 or delivery_lag_seconds >= float(settings.WS_DELIVERY_LAG_WARN_SECONDS)
                 else "healthy"
@@ -1479,14 +1540,17 @@ class MetricsRegistry:
             workers_health_level = "unknown"
 
         if (
-            not spool_durable
+            not spool_write_healthy
             or spool_util_pct >= float(settings.SPOOL_CRITICAL_PCT)
             or spool_dropped > 0
             or spool_overflows > 0
             or spool_write_failures > 0
         ):
             spool_health_level = "critical"
-        elif spool_util_pct >= float(settings.SPOOL_WARN_PCT):
+        elif (
+            spool_util_pct >= float(settings.SPOOL_WARN_PCT)
+            or spool_config_degraded
+        ):
             spool_health_level = "warning"
         else:
             spool_health_level = "healthy"
@@ -1560,6 +1624,10 @@ class MetricsRegistry:
                     "spool_dropped": spool_dropped,
                     "spool_overflow_count": spool_overflows,
                     "spool_write_failures": spool_write_failures,
+                    "spool_write_healthy": spool_write_healthy,
+                    "spool_persistent_configured": spool_persistent_configured,
+                    "spool_persistent_required": spool_persistent_required,
+                    "spool_storage_mode": spool_storage_mode,
                     "spool_durable": spool_durable,
                     "spool_last_error": ws_durable.get("spool_last_error"),
                     "spool_replay_success": spool_replay_success,
@@ -1762,18 +1830,42 @@ class MetricsRegistry:
         else:
             alert_manager.resolve_alert("spool:capacity")
 
-        if not bool(rt_info.get("spool_durable", True)):
+        if not bool(rt_info.get("spool_write_healthy", True)):
             alert_manager.emit_alert(
                 alert_key="spool:write_failure",
                 severity="critical",
                 component="spool",
                 event_type="spool_write_failure",
-                message="WebSocket disk-outage WAL spool is non-durable or unwritable.",
+                message="WebSocket disk-outage WAL spool is unwritable.",
                 details={
-                    "spool_last_error": rt_info.get("spool_last_error") or "SpoolUnwritable",
-                    "spool_write_failures": int(rt_info.get("spool_write_failures", 0)),
+                    "spool_last_error": rt_info.get("spool_last_error")
+                    or "SpoolUnwritable",
+                    "spool_write_failures": int(
+                        rt_info.get("spool_write_failures", 0)
+                    ),
                 },
             )
+        if bool(rt_info.get("spool_persistent_required", False)) and not bool(
+            rt_info.get("spool_persistent_configured", False)
+        ):
+            alert_manager.emit_alert(
+                alert_key="spool:ephemeral_storage",
+                severity="warning",
+                component="spool",
+                event_type="spool_ephemeral_storage",
+                message=(
+                    "WebSocket disk-outage spool is using ephemeral temporary storage "
+                    "without WS_DB_SPOOL_DIR configured on a persistent volume."
+                ),
+                details={
+                    "spool_storage_mode": rt_info.get(
+                        "spool_storage_mode", "ephemeral_temp"
+                    ),
+                    "spool_persistent_required": True,
+                },
+            )
+        else:
+            alert_manager.resolve_alert("spool:ephemeral_storage")
 
         if int(rt_info.get("spool_dropped", 0)) > 0 or int(
             rt_info.get("spool_overflow_count", 0)
@@ -2020,7 +2112,13 @@ class MetricsRegistry:
                 "# HELP sentineltrace_websocket_spool_utilization_pct Percentage of disk WAL spool capacity currently used",
                 "# TYPE sentineltrace_websocket_spool_utilization_pct gauge",
                 f'sentineltrace_websocket_spool_utilization_pct {float(rt_info["spool_utilization_pct"]):.2f}',
-                "# HELP sentineltrace_websocket_spool_durable Whether disk WAL spool writes are healthy (1=durable, 0=degraded)",
+                "# HELP sentineltrace_websocket_spool_write_healthy Whether disk WAL spool writes succeed on the configured/temp path (1=writable, 0=failing)",
+                "# TYPE sentineltrace_websocket_spool_write_healthy gauge",
+                f'sentineltrace_websocket_spool_write_healthy {1 if rt_info["spool_write_healthy"] else 0}',
+                "# HELP sentineltrace_websocket_spool_persistent_configured Whether WS_DB_SPOOL_DIR is explicitly configured on persistent storage outside temp fallback (1=persistent, 0=ephemeral)",
+                "# TYPE sentineltrace_websocket_spool_persistent_configured gauge",
+                f'sentineltrace_websocket_spool_persistent_configured {1 if rt_info["spool_persistent_configured"] else 0}',
+                "# HELP sentineltrace_websocket_spool_durable Whether disk WAL spool is both write-healthy and persistent-volume configured (1=durable, 0=degraded_or_ephemeral)",
                 "# TYPE sentineltrace_websocket_spool_durable gauge",
                 f'sentineltrace_websocket_spool_durable {1 if rt_info["spool_durable"] else 0}',
                 "# HELP sentineltrace_websocket_spool_write_failures_total Failed disk WAL spool write attempts",
@@ -2125,6 +2223,15 @@ class MetricsRegistry:
                 "# HELP sentineltrace_ws_spool_write_failures_total Failed disk writes on DB-outage WAL spool",
                 "# TYPE sentineltrace_ws_spool_write_failures_total counter",
                 f'sentineltrace_ws_spool_write_failures_total {rt_info["spool_write_failures"]}',
+                "# HELP sentineltrace_ws_spool_write_healthy Whether disk WAL spool writes succeed (1=writable, 0=failing)",
+                "# TYPE sentineltrace_ws_spool_write_healthy gauge",
+                f'sentineltrace_ws_spool_write_healthy {1 if rt_info["spool_write_healthy"] else 0}',
+                "# HELP sentineltrace_ws_spool_persistent_configured Whether disk WAL spool uses explicit persistent storage (1=persistent, 0=ephemeral)",
+                "# TYPE sentineltrace_ws_spool_persistent_configured gauge",
+                f'sentineltrace_ws_spool_persistent_configured {1 if rt_info["spool_persistent_configured"] else 0}',
+                "# HELP sentineltrace_ws_spool_durable Whether disk WAL spool is both write-healthy and persistent-configured (1=durable, 0=degraded_or_ephemeral)",
+                "# TYPE sentineltrace_ws_spool_durable gauge",
+                f'sentineltrace_ws_spool_durable {1 if rt_info["spool_durable"] else 0}',
                 "# HELP sentineltrace_ws_spool_replay_success_total Spooled events successfully replayed into DB",
                 "# TYPE sentineltrace_ws_spool_replay_success_total counter",
                 f'sentineltrace_ws_spool_replay_success_total {rt_info["spool_replay_success"]}',
@@ -2376,6 +2483,30 @@ def prune_old_realtime_events(
         db.close()
 
 
+_SQLITE_ALERT_LOCK = threading.Lock()
+
+
+def _dt_elapsed_seconds(now_dt: datetime, then_dt: Optional[datetime]) -> float:
+    if then_dt is None:
+        return 0.0
+    a = (
+        now_dt.astimezone(timezone.utc).replace(tzinfo=None)
+        if now_dt.tzinfo is not None
+        else now_dt
+    )
+    b = (
+        then_dt.astimezone(timezone.utc).replace(tzinfo=None)
+        if then_dt.tzinfo is not None
+        else then_dt
+    )
+    return max(0.0, (a - b).total_seconds())
+
+
+def _alert_pg_advisory_key(alert_key: str) -> int:
+    digest = hashlib.sha256(f"op_alert:{alert_key}".encode("utf-8")).digest()[:8]
+    return int.from_bytes(digest, "big", signed=True)
+
+
 class OperationalAlertManager:
     """
     Thread-safe operational alerting service with deduplication, secret redaction,
@@ -2448,18 +2579,110 @@ class OperationalAlertManager:
         except Exception:
             pass
 
+    @staticmethod
+    def _resolve_setting_or_env(name: str) -> str:
+        if name in os.environ:
+            return str(os.environ[name] or "").strip()
+        return str(getattr(settings, name, "") or "").strip()
+
+    @staticmethod
+    def _session_dialect_name(session: Optional[Any]) -> str:
+        if session is None:
+            return ""
+        try:
+            bind = session.get_bind()
+            if bind is not None and getattr(bind, "dialect", None) is not None:
+                return str(bind.dialect.name or "").lower()
+        except Exception:
+            pass
+        return ""
+
+    @staticmethod
+    def _acquire_pg_advisory_lock(session: Any, alert_key: str) -> None:
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(:k)"),
+            {"k": _alert_pg_advisory_key(alert_key)},
+        )
+
+    @classmethod
+    def _query_unresolved_row(
+        cls, session: Any, alert_key: str, *, for_update: bool = False
+    ) -> Optional[OperationalAlertRecord]:
+        q = (
+            session.query(OperationalAlertRecord)
+            .filter(
+                OperationalAlertRecord.alert_key == alert_key,
+                OperationalAlertRecord.status.in_(["active", "acknowledged"]),
+            )
+            .order_by(OperationalAlertRecord.last_seen_at.desc())
+        )
+        if for_update and cls._session_dialect_name(session) == "postgresql":
+            q = q.with_for_update()
+        return q.first()
+
+    @staticmethod
+    def _apply_existing_unresolved_row(
+        db_row: OperationalAlertRecord,
+        *,
+        clean_sev: str,
+        clean_msg: str,
+        clean_details: Dict[str, Any],
+        worker_id: Optional[str],
+        dedup_sec: float,
+        notify: bool,
+        has_webhook_target: bool,
+        now: datetime,
+    ) -> Tuple[bool, bool]:
+        prev_rank = _SEVERITY_RANK.get(str(db_row.severity).lower(), 2)
+        new_rank = _SEVERITY_RANK[clean_sev]
+        escalated = new_rank > prev_rank
+        should_notify = False
+        deduplicated = False
+
+        if str(db_row.status) == "acknowledged":
+            if escalated:
+                db_row.status = "active"
+                db_row.severity = clean_sev
+                db_row.acknowledged_by = None
+                db_row.acknowledged_at = None
+                should_notify = notify
+            else:
+                deduplicated = True
+                should_notify = False
+        else:
+            last_notif = db_row.last_notified_at or db_row.first_seen_at or now
+            elapsed = _dt_elapsed_seconds(now, last_notif)
+            if not escalated and elapsed < dedup_sec:
+                deduplicated = True
+            else:
+                should_notify = notify
+            if escalated:
+                db_row.severity = clean_sev
+
+        db_row.message = clean_msg
+        db_row.details = clean_details
+        db_row.worker_id = worker_id[:80] if worker_id else db_row.worker_id
+        db_row.occurrence_count = int(db_row.occurrence_count or 1) + 1
+        db_row.last_seen_at = now
+        if should_notify and has_webhook_target:
+            db_row.last_notified_at = now
+        return deduplicated, should_notify
+
     def _deliver_webhook_safe(
         self, alert_record: Dict[str, Any]
     ) -> Tuple[str, Optional[str]]:
-        url = str(getattr(settings, "OPERATIONAL_ALERT_WEBHOOK_URL", "") or "").strip()
+        url = self._resolve_setting_or_env("OPERATIONAL_ALERT_WEBHOOK_URL")
         if not url:
             return "none", None
-        secret = (
-            str(
-                getattr(settings, "OPERATIONAL_ALERT_WEBHOOK_SECRET", "") or ""
-            ).strip()
-            or "sentineltrace-operational-alert"
-        )
+        secret = self._resolve_setting_or_env("OPERATIONAL_ALERT_WEBHOOK_SECRET")
+        if not secret:
+            err_msg = "Operational alert webhook signing secret is not configured."
+            metrics_registry.record_alert_delivery_failure()
+            obs_logger.warning(
+                "operational_alert_delivery_failed key=%s status=failed reason=missing_webhook_secret",
+                alert_record["alert_key"],
+            )
+            return "failed", err_msg
         payload = {
             "event_type": "operational_alert",
             "alert_id": alert_record["id"],
@@ -2553,178 +2776,293 @@ class OperationalAlertManager:
             ),
         )
 
-        # Look up existing active alert from memory or DB
-        existing_mem: Optional[Dict[str, Any]] = None
-        with self._lock:
-            existing_mem = self._memory_alerts.get(clean_key)
-
+        has_webhook_target = bool(
+            self._resolve_setting_or_env("OPERATIONAL_ALERT_WEBHOOK_URL")
+        )
         owns_db = db is None
         session = None
-        db_row: Optional[OperationalAlertRecord] = None
+        dialect_name = ""
         db_ok = True
-        try:
-            session = db if db is not None else db_module.SessionLocal()
-            db_row = (
-                session.query(OperationalAlertRecord)
-                .filter(
-                    OperationalAlertRecord.alert_key == clean_key,
-                    OperationalAlertRecord.status == "active",
-                )
-                .order_by(OperationalAlertRecord.last_seen_at.desc())
-                .first()
-            )
-        except Exception:
-            db_ok = False
-            db_row = None
-
         deduplicated = False
         should_notify = False
-        record_dict: Dict[str, Any]
+        alert_row_id: Optional[str] = None
+        record_dict: Optional[Dict[str, Any]] = None
 
         try:
-            if db_row is not None:
-                prev_rank = _SEVERITY_RANK.get(str(db_row.severity).lower(), 2)
-                new_rank = _SEVERITY_RANK[clean_sev]
-                escalated = new_rank > prev_rank
-                last_notif = db_row.last_notified_at or db_row.first_seen_at or now
-                elapsed = max(0.0, (now - last_notif).total_seconds())
-                if not escalated and elapsed < dedup_sec:
-                    deduplicated = True
-                else:
-                    should_notify = notify
-                db_row.severity = clean_sev if escalated else db_row.severity
-                db_row.message = clean_msg
-                db_row.details = clean_details
-                db_row.worker_id = worker_id[:80] if worker_id else db_row.worker_id
-                db_row.occurrence_count = int(db_row.occurrence_count or 1) + 1
-                db_row.last_seen_at = now
-                record_dict = self._serialize_row(db_row)
-            elif (
-                existing_mem is not None
-                and existing_mem.get("status") == "active"
-            ):
-                prev_rank = _SEVERITY_RANK.get(
-                    str(existing_mem.get("severity", "warning")).lower(), 2
-                )
-                new_rank = _SEVERITY_RANK[clean_sev]
-                escalated = new_rank > prev_rank
-                ref_ts = (
-                    existing_mem.get("last_notified_at")
-                    or existing_mem.get("first_seen_at")
-                    or now_iso
-                )
-                try:
-                    elapsed = max(
-                        0.0,
-                        (now - datetime.fromisoformat(ref_ts)).total_seconds(),
-                    )
-                except Exception:
-                    elapsed = 0.0
-                if not escalated and elapsed < dedup_sec:
-                    deduplicated = True
-                else:
-                    should_notify = notify
-                existing_mem["severity"] = (
-                    clean_sev if escalated else existing_mem["severity"]
-                )
-                existing_mem["message"] = clean_msg
-                existing_mem["details"] = clean_details
-                existing_mem["occurrence_count"] = (
-                    int(existing_mem.get("occurrence_count", 1)) + 1
-                )
-                existing_mem["last_seen_at"] = now_iso
-                record_dict = dict(existing_mem)
-                if db_ok:
-                    new_row = OperationalAlertRecord(
-                        id=record_dict["id"],
-                        alert_key=clean_key,
-                        severity=record_dict["severity"],
-                        component=clean_comp,
-                        event_type=clean_type,
-                        status="active",
-                        site_id=site_id[:64] if site_id else None,
-                        worker_id=worker_id[:80] if worker_id else None,
-                        message=clean_msg,
-                        details=clean_details,
-                        occurrence_count=record_dict["occurrence_count"],
-                        first_seen_at=now,
-                        last_seen_at=now,
-                    )
-                    session.add(new_row)
-                    db_row = new_row
-            else:
-                new_id = f"alt_{uuid.uuid4().hex[:16]}"
-                should_notify = notify
-                record_dict = {
-                    "id": new_id,
-                    "alert_key": clean_key,
-                    "severity": clean_sev,
-                    "component": clean_comp,
-                    "event_type": clean_type,
-                    "status": "active",
-                    "site_id": site_id[:64] if site_id else None,
-                    "worker_id": worker_id[:80] if worker_id else None,
-                    "message": clean_msg,
-                    "details": clean_details,
-                    "occurrence_count": 1,
-                    "first_seen_at": now_iso,
-                    "last_seen_at": now_iso,
-                    "last_notified_at": None,
-                    "notification_status": "none",
-                    "notification_error": None,
-                    "acknowledged_by": None,
-                    "acknowledged_at": None,
-                    "resolved_at": None,
-                }
-                if db_ok:
-                    db_row = OperationalAlertRecord(
-                        id=new_id,
-                        alert_key=clean_key,
-                        severity=clean_sev,
-                        component=clean_comp,
-                        event_type=clean_type,
-                        status="active",
-                        site_id=site_id[:64] if site_id else None,
-                        worker_id=worker_id[:80] if worker_id else None,
-                        message=clean_msg,
-                        details=clean_details,
-                        occurrence_count=1,
-                        first_seen_at=now,
-                        last_seen_at=now,
-                    )
-                    session.add(db_row)
-
-            if should_notify:
-                notif_status, notif_err = self._deliver_webhook_safe(record_dict)
-                record_dict["notification_status"] = notif_status
-                record_dict["notification_error"] = notif_err
-                if notif_status != "none":
-                    record_dict["last_notified_at"] = now_iso
-                if db_row is not None and db_ok:
-                    db_row.notification_status = notif_status
-                    db_row.notification_error = notif_err
-                    if notif_status != "none":
-                        db_row.last_notified_at = now
-
-            if db_ok and session is not None:
-                session.commit()
+            session = db if db is not None else db_module.SessionLocal()
+            dialect_name = self._session_dialect_name(session)
         except Exception as exc:
-            if session is not None:
+            db_ok = False
+            session = None
+            obs_logger.warning(
+                "operational_alert_session_open_failed key=%s err=%s",
+                clean_key,
+                type(exc).__name__,
+            )
+
+        if session is not None and db_ok:
+            lock_ctx = (
+                _SQLITE_ALERT_LOCK if dialect_name == "sqlite" else nullcontext()
+            )
+            try:
+                with lock_ctx:
+                    if dialect_name == "postgresql":
+                        self._acquire_pg_advisory_lock(session, clean_key)
+                    db_row = self._query_unresolved_row(
+                        session,
+                        clean_key,
+                        for_update=(dialect_name == "postgresql"),
+                    )
+                    if db_row is not None:
+                        deduplicated, should_notify = (
+                            self._apply_existing_unresolved_row(
+                                db_row,
+                                clean_sev=clean_sev,
+                                clean_msg=clean_msg,
+                                clean_details=clean_details,
+                                worker_id=worker_id,
+                                dedup_sec=dedup_sec,
+                                notify=notify,
+                                has_webhook_target=has_webhook_target,
+                                now=now,
+                            )
+                        )
+                    else:
+                        new_id = f"alt_{uuid.uuid4().hex[:16]}"
+                        should_notify = notify
+                        db_row = OperationalAlertRecord(
+                            id=new_id,
+                            alert_key=clean_key,
+                            severity=clean_sev,
+                            component=clean_comp,
+                            event_type=clean_type,
+                            status="active",
+                            site_id=site_id[:64] if site_id else None,
+                            worker_id=worker_id[:80] if worker_id else None,
+                            message=clean_msg,
+                            details=clean_details,
+                            occurrence_count=1,
+                            first_seen_at=now,
+                            last_seen_at=now,
+                            last_notified_at=(
+                                now
+                                if (should_notify and has_webhook_target)
+                                else None
+                            ),
+                        )
+                        session.add(db_row)
+
+                    try:
+                        session.flush()
+                    except IntegrityError:
+                        session.rollback()
+                        if dialect_name == "postgresql":
+                            self._acquire_pg_advisory_lock(session, clean_key)
+                        db_row = self._query_unresolved_row(
+                            session,
+                            clean_key,
+                            for_update=(dialect_name == "postgresql"),
+                        )
+                        if db_row is None:
+                            raise
+                        deduplicated, should_notify = (
+                            self._apply_existing_unresolved_row(
+                                db_row,
+                                clean_sev=clean_sev,
+                                clean_msg=clean_msg,
+                                clean_details=clean_details,
+                                worker_id=worker_id,
+                                dedup_sec=dedup_sec,
+                                notify=notify,
+                                has_webhook_target=has_webhook_target,
+                                now=now,
+                            )
+                        )
+
+                    try:
+                        session.commit()
+                    except IntegrityError:
+                        session.rollback()
+                        if dialect_name == "postgresql":
+                            self._acquire_pg_advisory_lock(session, clean_key)
+                        db_row = self._query_unresolved_row(
+                            session,
+                            clean_key,
+                            for_update=(dialect_name == "postgresql"),
+                        )
+                        if db_row is None:
+                            raise
+                        deduplicated, should_notify = (
+                            self._apply_existing_unresolved_row(
+                                db_row,
+                                clean_sev=clean_sev,
+                                clean_msg=clean_msg,
+                                clean_details=clean_details,
+                                worker_id=worker_id,
+                                dedup_sec=dedup_sec,
+                                notify=notify,
+                                has_webhook_target=has_webhook_target,
+                                now=now,
+                            )
+                        )
+                        session.commit()
+
+                    alert_row_id = str(db_row.id)
+                    record_dict = self._serialize_row(db_row)
+            except Exception as exc:
+                db_ok = False
+                record_dict = None
+                alert_row_id = None
                 try:
                     session.rollback()
                 except Exception:
                     pass
-            obs_logger.warning(
-                "operational_alert_persist_failed key=%s err=%s",
-                clean_key,
-                type(exc).__name__,
-            )
-        finally:
-            if owns_db and session is not None:
-                session.close()
+                obs_logger.warning(
+                    "operational_alert_persist_failed key=%s err=%s",
+                    clean_key,
+                    type(exc).__name__,
+                )
+            finally:
+                if owns_db and session is not None:
+                    session.close()
+                    session = None
+
+        if not db_ok or record_dict is None:
+            # DB unavailable fallback: preserve state in memory + Redis
+            with self._lock:
+                existing_mem = self._memory_alerts.get(clean_key)
+                if existing_mem is not None and existing_mem.get("status") in {
+                    "active",
+                    "acknowledged",
+                }:
+                    prev_rank = _SEVERITY_RANK.get(
+                        str(existing_mem.get("severity", "warning")).lower(), 2
+                    )
+                    new_rank = _SEVERITY_RANK[clean_sev]
+                    escalated = new_rank > prev_rank
+                    if existing_mem.get("status") == "acknowledged":
+                        if escalated:
+                            existing_mem["status"] = "active"
+                            existing_mem["severity"] = clean_sev
+                            existing_mem["acknowledged_by"] = None
+                            existing_mem["acknowledged_at"] = None
+                            should_notify = notify
+                            deduplicated = False
+                        else:
+                            deduplicated = True
+                            should_notify = False
+                    else:
+                        ref_ts = (
+                            existing_mem.get("last_notified_at")
+                            or existing_mem.get("first_seen_at")
+                            or now_iso
+                        )
+                        try:
+                            elapsed = _dt_elapsed_seconds(
+                                now, datetime.fromisoformat(ref_ts)
+                            )
+                        except Exception:
+                            elapsed = 0.0
+                        if not escalated and elapsed < dedup_sec:
+                            deduplicated = True
+                        else:
+                            should_notify = notify
+                        if escalated:
+                            existing_mem["severity"] = clean_sev
+                    existing_mem["message"] = clean_msg
+                    existing_mem["details"] = clean_details
+                    existing_mem["occurrence_count"] = (
+                        int(existing_mem.get("occurrence_count", 1)) + 1
+                    )
+                    existing_mem["last_seen_at"] = now_iso
+                    if should_notify and has_webhook_target:
+                        existing_mem["last_notified_at"] = now_iso
+                    record_dict = dict(existing_mem)
+                else:
+                    new_id = f"alt_{uuid.uuid4().hex[:16]}"
+                    should_notify = notify
+                    record_dict = {
+                        "id": new_id,
+                        "alert_key": clean_key,
+                        "severity": clean_sev,
+                        "component": clean_comp,
+                        "event_type": clean_type,
+                        "status": "active",
+                        "site_id": site_id[:64] if site_id else None,
+                        "worker_id": worker_id[:80] if worker_id else None,
+                        "message": clean_msg,
+                        "details": clean_details,
+                        "occurrence_count": 1,
+                        "first_seen_at": now_iso,
+                        "last_seen_at": now_iso,
+                        "last_notified_at": (
+                            now_iso if (should_notify and has_webhook_target) else None
+                        ),
+                        "notification_status": "none",
+                        "notification_error": None,
+                        "acknowledged_by": None,
+                        "acknowledged_at": None,
+                        "resolved_at": None,
+                    }
+                    self._memory_alerts[clean_key] = dict(record_dict)
+                    self._trim_memory_locked()
+
+        if should_notify and has_webhook_target:
+            notif_status, notif_err = self._deliver_webhook_safe(record_dict)
+            record_dict["notification_status"] = notif_status
+            record_dict["notification_error"] = notif_err
+            if notif_status != "none":
+                record_dict["last_notified_at"] = now_iso
+            if db_ok and alert_row_id:
+                upd_sess = None
+                try:
+                    upd_sess = (
+                        session if (not owns_db and session is not None) else db_module.SessionLocal()
+                    )
+                    upd_lock = (
+                        _SQLITE_ALERT_LOCK
+                        if dialect_name == "sqlite"
+                        else nullcontext()
+                    )
+                    with upd_lock:
+                        upd_values: Dict[str, Any] = {
+                            "notification_status": notif_status,
+                            "notification_error": notif_err,
+                        }
+                        if notif_status != "none":
+                            upd_values["last_notified_at"] = now
+                        upd_sess.query(OperationalAlertRecord).filter(
+                            OperationalAlertRecord.id == alert_row_id
+                        ).update(upd_values, synchronize_session="fetch")
+                        upd_sess.commit()
+                except Exception as exc:
+                    if upd_sess is not None:
+                        try:
+                            upd_sess.rollback()
+                        except Exception:
+                            pass
+                    obs_logger.warning(
+                        "operational_alert_notification_update_failed key=%s err=%s",
+                        clean_key,
+                        type(exc).__name__,
+                    )
+                finally:
+                    if owns_db and upd_sess is not None:
+                        upd_sess.close()
 
         with self._lock:
-            self._memory_alerts[clean_key] = dict(record_dict)
+            cur_mem = self._memory_alerts.get(clean_key)
+            if (
+                cur_mem is None
+                or cur_mem.get("id") != record_dict.get("id")
+                or int(record_dict.get("occurrence_count", 1))
+                >= int(cur_mem.get("occurrence_count", 0))
+            ):
+                self._memory_alerts[clean_key] = dict(record_dict)
+            elif should_notify and has_webhook_target:
+                cur_mem["notification_status"] = record_dict["notification_status"]
+                cur_mem["notification_error"] = record_dict["notification_error"]
+                cur_mem["last_notified_at"] = record_dict.get("last_notified_at")
             self._trim_memory_locked()
 
         self._sync_redis_alert(record_dict)

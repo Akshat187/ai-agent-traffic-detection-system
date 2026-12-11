@@ -23,16 +23,34 @@ def _default_cors_origins() -> list[str]:
     return ["http://localhost:8000", "http://127.0.0.1:8000"]
 
 
+def _resolve_effective_app_env() -> str:
+    """Resolves runtime environment giving strict precedence to any production indicator."""
+    first_non_empty = ""
+    for env_var in (
+        "APP_ENV",
+        "ENVIRONMENT",
+        "RAILWAY_ENVIRONMENT",
+        "RAILWAY_ENVIRONMENT_NAME",
+    ):
+        val = (os.getenv(env_var) or "").strip().lower()
+        if val in {"production", "prod"}:
+            return "production"
+        if val and not first_non_empty:
+            first_non_empty = val
+    return first_non_empty or "development"
+
+
+def _resolve_require_persistent_spool() -> bool:
+    raw = os.getenv("REQUIRE_PERSISTENT_SPOOL")
+    if raw is not None and raw.strip() != "":
+        return raw.strip().lower() in {"1", "true", "yes", "on"}
+    return _resolve_effective_app_env() in {"production", "prod"}
+
+
 class Settings(BaseModel):
     APP_NAME: str = "WebSense — Behavioral Intelligence for the Modern Web"
     APP_VERSION: str = APP_VERSION
-    APP_ENV: str = (
-        os.getenv("APP_ENV")
-        or os.getenv("ENVIRONMENT")
-        or os.getenv("RAILWAY_ENVIRONMENT")
-        or os.getenv("RAILWAY_ENVIRONMENT_NAME")
-        or "development"
-    ).strip().lower()
+    APP_ENV: str = _resolve_effective_app_env()
     DEBUG: bool = os.getenv("DEBUG", "False").lower() in ("true", "1")
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./sentineltrace.db")
     REDIS_URL: str = os.getenv("REDIS_URL", "").strip()
@@ -131,6 +149,7 @@ class Settings(BaseModel):
     )
     WS_DB_SPOOL_DIR: str = os.getenv("WS_DB_SPOOL_DIR", "").strip()
     WS_DB_SPOOL_MAX_SIZE: int = int(os.getenv("WS_DB_SPOOL_MAX_SIZE", "2048"))
+    REQUIRE_PERSISTENT_SPOOL: bool = _resolve_require_persistent_spool()
 
     # PR #6: Production Observability Security, Thresholds & Operational Alerting
     METRICS_AUTH_TOKEN: str = os.getenv("METRICS_AUTH_TOKEN", "").strip()
