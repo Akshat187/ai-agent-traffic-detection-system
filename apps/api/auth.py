@@ -366,7 +366,31 @@ def _env_login_max_attempts() -> int:
         return 10
 
 
+_TRUSTED_ENV_VARS = (
+    "APP_ENV",
+    "ENVIRONMENT",
+    "RAILWAY_ENVIRONMENT",
+    "RAILWAY_ENVIRONMENT_NAME",
+)
+_PRODUCTION_ENV_VALUES = frozenset({"production", "prod"})
+
+
+def _is_production_environment() -> bool:
+    """
+    Inspects all trusted runtime environment indicators independently.
+    If any indicator identifies production, production security rules apply
+    and conflicting development/non-production variables cannot override them.
+    """
+    for env_var in _TRUSTED_ENV_VARS:
+        val = (os.getenv(env_var) or "").strip().lower()
+        if val in _PRODUCTION_ENV_VALUES:
+            return True
+    return False
+
+
 def _strict_super_admin_mfa() -> bool:
+    if _is_production_environment():
+        return True
     return os.getenv("ENFORCE_SUPER_ADMIN_MFA", "false").strip().lower() in (
         "true",
         "1",
@@ -1112,16 +1136,27 @@ def authenticate_connection(
             sess_db.close()
 
 
+def _record_auth_failure_metric(reason: str) -> None:
+    try:
+        from apps.api.observability import metrics_registry
+
+        metrics_registry.record_auth_failure(reason)
+    except Exception:
+        pass
+
+
 def require_admin(request: Request) -> AdminPrincipal:
     """FastAPI dependency enforcing authenticated user/admin access."""
     principal = authenticate_connection(request, allow_mfa_pending=True)
     if not principal:
+        _record_auth_failure_metric("admin_unauthenticated")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required.",
             headers={"WWW-Authenticate": "Bearer"},
         )
     if principal.is_mfa_pending:
+        _record_auth_failure_metric("mfa_verification_required")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Multi-factor authentication verification required.",
@@ -1142,6 +1177,7 @@ def require_mfa_session_or_full(request: Request) -> AdminPrincipal:
     """Allows either a fully authenticated user or an mfa_pending session (for /auth/mfa/verify, /me, /logout)."""
     principal = authenticate_connection(request, allow_mfa_pending=True)
     if not principal:
+        _record_auth_failure_metric("mfa_session_unauthenticated")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required.",
@@ -1190,7 +1226,7 @@ def assert_site_access(principal: AdminPrincipal, site_id: Optional[str]) -> Non
     if not principal.can_access_site(site_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"You do not have access to website '{site_id}'.",
+            detail="Access denied for the requested website.",
         )
 
 

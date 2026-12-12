@@ -145,8 +145,14 @@ Runs the 6-experiment comparative evaluation and ablation suite (Browser Only vs
 
 ---
 
-## 4. Health Endpoints
+## 5. Observability, Health & Operational Alerts
 
-- `GET /healthz` - Liveness status check
-- `GET /readyz` - Database readiness probe
+- `GET /healthz` - Public lightweight process liveness check (never blocked by DB or Redis outages).
+- `GET /readyz` - Readiness check verifying PostgreSQL/SQLite connectivity, worker availability, and Redis fallback status. Public callers receive a sanitized minimal readiness status (`status`, `condition`, `checks`) with `503` on unavailable critical dependencies and `200` on `ready`/`degraded`. Callers authenticated via `METRICS_AUTH_TOKEN`, trusted `METRICS_ALLOWED_CIDRS`, or admin `system.health.read` receive full diagnostic details (set `PROTECT_READYZ=true` to require auth on all `/readyz` requests).
+- `GET /metrics` - Authenticated Prometheus metrics endpoint (`Authorization: Bearer <METRICS_AUTH_TOKEN>`, `X-Metrics-Token`, allowed internal CIDR, or `system.health.read` RBAC admin). Exposes HTTP, detection, worker, durable WebSocket queue/lag/recovery/pending-ACK, disk WAL spool, auth failure, and alert metrics without sensitive or high-cardinality tenant labels.
+- `GET /api/v1/observability/summary` - RBAC (`system.health.read`) dashboard telemetry summary including normalized health indicators (`healthy`, `warning`, `critical`, `unknown`), worker counts/failures, WebSocket lag/queue depth, spool utilization/overflow/drops, and recent tenant-scoped operational alerts.
+- `GET /api/v1/observability/alerts` - RBAC (`system.health.read`) filtered list of structured operational alerts (`status`, `severity`, `limit`).
+- `POST /api/v1/observability/alerts/{alert_id}/acknowledge` - RBAC (`system.health.read`) endpoint to acknowledge an active alert with audit logging.
+
+See [OPERATIONS.md](./OPERATIONS.md) for deployment, credential configuration, alert thresholds, and incident runbooks.
 

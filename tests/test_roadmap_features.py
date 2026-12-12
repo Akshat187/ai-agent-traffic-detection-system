@@ -161,7 +161,7 @@ def test_prometheus_metrics_endpoint():
     payload = generate_synthetic_session(label="HUMAN", task="shopping", index=888123)
     client.post("/api/v1/sessions", json=payload)
 
-    res = client.get("/metrics")
+    res = client.get("/metrics", headers=TEST_ADMIN_HEADERS)
     assert res.status_code == 200
     body = res.text
     assert "sentineltrace_http_requests_total" in body

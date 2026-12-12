@@ -9,7 +9,7 @@ protocol and packages.database.repository.ingest_chunk for the rules.
 import hashlib
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
@@ -225,8 +225,9 @@ def ingest_session(
     tok_sid = correlation_session_id.set(payload.session_id)
     tok_site = correlation_site_id.set(site_id or "-")
     try:
-        # 1. Throttle: per page visit first, then per-(site_id, client_ip) tenant-isolated guard.
-        if not _session_limiter.hit(payload.session_id):
+        # 1. Throttle: per-(site_id, session_id) visit limit first, then per-(site_id, client_ip).
+        session_rate_key = f"{site_id or 'default'}:{payload.session_id}"
+        if not _session_limiter.hit(session_rate_key):
             raise HTTPException(status_code=429, detail="Too many chunks for this session; slow down.")
         tenant_ip_key = f"{site_id or 'default'}:{_client_ip(request)}"
         if not _site_ip_limiter.hit(tenant_ip_key):
@@ -454,6 +455,20 @@ def _build_session_detail_response(
     verdict_dict = {}
     if session.verdict:
         v = session.verdict
+        visible_matched_id = v.l4_matched_session_id
+        if (
+            visible_matched_id
+            and principal is not None
+            and not principal.all_sites_access
+            and not principal.is_super_admin
+        ):
+            matched_row = (
+                db.query(SessionRecord.site_id)
+                .filter(SessionRecord.session_id == visible_matched_id)
+                .first()
+            )
+            if not matched_row or not principal.can_access_site(matched_row[0]):
+                visible_matched_id = None
         verdict_dict = {
             "l1_rule_score": v.l1_rule_score,
             "l1_flags": v.l1_flags or [],
@@ -463,7 +478,7 @@ def _build_session_detail_response(
             "l3_anomaly_score": v.l3_anomaly_score,
             "l3_is_anomaly": v.l3_is_anomaly,
             "l4_replay_similarity": v.l4_replay_similarity,
-            "l4_matched_session_id": v.l4_matched_session_id,
+            "l4_matched_session_id": visible_matched_id,
             "l4_is_replay": v.l4_is_replay,
             "l5_context_valid": v.l5_context_valid,
             "l5_context_violations": v.l5_context_violations or [],
@@ -490,7 +505,7 @@ def _build_session_detail_response(
             anom_reasons=[],
             replay_sim=float(v.l4_replay_similarity or 0.0),
             is_replay=bool(v.l4_is_replay),
-            matched_id=v.l4_matched_session_id,
+            matched_id=visible_matched_id,
             l5_status=v.l5_status or "not_applicable",
             ctx_valid=bool(v.l5_context_valid),
             ctx_violations=v.l5_context_violations or [],
@@ -566,7 +581,7 @@ def submit_session_feedback(
         raise HTTPException(status_code=422, detail="analyst_label is required when is_correct is not True")
 
     is_correct = payload.is_correct if payload.is_correct is not None else (analyst_label == predicted)
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     notes_str = payload.notes or ""
 
     if payload.mark_disputed or analyst_label == "UNCERTAIN":
@@ -713,7 +728,7 @@ def record_human_study_consent(
         min_duration_ms=settings.STUDY_MIN_DURATION_MS,
     )
 
-    server_now = datetime.utcnow()
+    server_now = datetime.now(timezone.utc).replace(tzinfo=None)
     form_version = settings.CONSENT_FORM_VERSION
     client_ip = _client_ip(request)
     ip_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest() if client_ip and client_ip != "unknown" else None

@@ -23,9 +23,34 @@ def _default_cors_origins() -> list[str]:
     return ["http://localhost:8000", "http://127.0.0.1:8000"]
 
 
+def _resolve_effective_app_env() -> str:
+    """Resolves runtime environment giving strict precedence to any production indicator."""
+    first_non_empty = ""
+    for env_var in (
+        "APP_ENV",
+        "ENVIRONMENT",
+        "RAILWAY_ENVIRONMENT",
+        "RAILWAY_ENVIRONMENT_NAME",
+    ):
+        val = (os.getenv(env_var) or "").strip().lower()
+        if val in {"production", "prod"}:
+            return "production"
+        if val and not first_non_empty:
+            first_non_empty = val
+    return first_non_empty or "development"
+
+
+def _resolve_require_persistent_spool() -> bool:
+    raw = os.getenv("REQUIRE_PERSISTENT_SPOOL")
+    if raw is not None and raw.strip() != "":
+        return raw.strip().lower() in {"1", "true", "yes", "on"}
+    return _resolve_effective_app_env() in {"production", "prod"}
+
+
 class Settings(BaseModel):
     APP_NAME: str = "WebSense — Behavioral Intelligence for the Modern Web"
     APP_VERSION: str = APP_VERSION
+    APP_ENV: str = _resolve_effective_app_env()
     DEBUG: bool = os.getenv("DEBUG", "False").lower() in ("true", "1")
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./sentineltrace.db")
     REDIS_URL: str = os.getenv("REDIS_URL", "").strip()
@@ -106,6 +131,12 @@ class Settings(BaseModel):
     REALTIME_EVENT_RETENTION_HOURS: int = int(
         os.getenv("REALTIME_EVENT_RETENTION_HOURS", "24")
     )
+    REALTIME_MIN_RECOVERY_HOURS: int = int(
+        os.getenv("REALTIME_MIN_RECOVERY_HOURS", "24")
+    )
+    WS_ACTIVE_RECOVERY_WINDOW_HOURS: int = int(
+        os.getenv("WS_ACTIVE_RECOVERY_WINDOW_HOURS", "72")
+    )
     REALTIME_PRUNE_INTERVAL_SECONDS: float = float(
         os.getenv("REALTIME_PRUNE_INTERVAL_SECONDS", "60.0")
     )
@@ -118,6 +149,70 @@ class Settings(BaseModel):
     )
     WS_DB_SPOOL_DIR: str = os.getenv("WS_DB_SPOOL_DIR", "").strip()
     WS_DB_SPOOL_MAX_SIZE: int = int(os.getenv("WS_DB_SPOOL_MAX_SIZE", "2048"))
+    REQUIRE_PERSISTENT_SPOOL: bool = _resolve_require_persistent_spool()
+
+    # PR #6: Production Observability Security, Thresholds & Operational Alerting
+    METRICS_AUTH_TOKEN: str = os.getenv("METRICS_AUTH_TOKEN", "").strip()
+    METRICS_ALLOW_ADMIN_AUTH: bool = (
+        os.getenv("METRICS_ALLOW_ADMIN_AUTH", "true").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    METRICS_ALLOWED_CIDRS: str = os.getenv("METRICS_ALLOWED_CIDRS", "").strip()
+    PROTECT_READYZ: bool = (
+        os.getenv("PROTECT_READYZ", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    REQUIRE_ACTIVE_WORKER: bool = (
+        os.getenv("REQUIRE_ACTIVE_WORKER", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    MIN_REQUIRED_WORKERS: int = int(os.getenv("MIN_REQUIRED_WORKERS", "1"))
+
+    WORKER_HEARTBEAT_WARNING_SECONDS: float = float(
+        os.getenv("WORKER_HEARTBEAT_WARNING_SECONDS", "30.0")
+    )
+    WORKER_HEARTBEAT_CRITICAL_SECONDS: float = float(
+        os.getenv("WORKER_HEARTBEAT_CRITICAL_SECONDS", "45.0")
+    )
+    WORKER_RECORD_RETENTION_SECONDS: float = float(
+        os.getenv("WORKER_RECORD_RETENTION_SECONDS", "3600.0")
+    )
+
+    SPOOL_WARN_PCT: float = float(os.getenv("SPOOL_WARN_PCT", "70.0"))
+    SPOOL_CRITICAL_PCT: float = float(os.getenv("SPOOL_CRITICAL_PCT", "90.0"))
+
+    WS_DELIVERY_LAG_WARN_SECONDS: float = float(
+        os.getenv("WS_DELIVERY_LAG_WARN_SECONDS", "5.0")
+    )
+    WS_DELIVERY_LAG_CRITICAL_SECONDS: float = float(
+        os.getenv("WS_DELIVERY_LAG_CRITICAL_SECONDS", "15.0")
+    )
+    WS_ACTIVE_CONSUMER_WINDOW_SECONDS: int = int(
+        os.getenv("WS_ACTIVE_CONSUMER_WINDOW_SECONDS", "3600")
+    )
+
+    API_ERROR_RATE_WARN_PCT: float = float(os.getenv("API_ERROR_RATE_WARN_PCT", "5.0"))
+    API_ERROR_RATE_CRITICAL_PCT: float = float(
+        os.getenv("API_ERROR_RATE_CRITICAL_PCT", "15.0")
+    )
+    API_ERROR_RATE_MIN_REQUESTS: int = int(
+        os.getenv("API_ERROR_RATE_MIN_REQUESTS", "20")
+    )
+    AUTH_FAILURE_ALERT_THRESHOLD: int = int(
+        os.getenv("AUTH_FAILURE_ALERT_THRESHOLD", "10")
+    )
+    AUTH_FAILURE_ALERT_WINDOW_SECONDS: int = int(
+        os.getenv("AUTH_FAILURE_ALERT_WINDOW_SECONDS", "300")
+    )
+    ALERT_DEDUP_WINDOW_SECONDS: int = int(
+        os.getenv("ALERT_DEDUP_WINDOW_SECONDS", "300")
+    )
+    OPERATIONAL_ALERT_WEBHOOK_URL: str = os.getenv(
+        "OPERATIONAL_ALERT_WEBHOOK_URL", ""
+    ).strip()
+    OPERATIONAL_ALERT_WEBHOOK_SECRET: str = os.getenv(
+        "OPERATIONAL_ALERT_WEBHOOK_SECRET", ""
+    ).strip()
 
     # Model & Schema Versioning (single source: packages/version.py)
     MODEL_VERSION: str = MODEL_VERSION

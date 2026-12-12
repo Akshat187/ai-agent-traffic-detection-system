@@ -11,10 +11,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: "3.12"
 
@@ -58,10 +58,10 @@ jobs:
           --health-retries 5
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: "3.12"
 
@@ -83,4 +83,4 @@ jobs:
         TEST_POSTGRES_URL: postgresql://sentineltrace:sentineltrace_ci_pass@localhost:5432/sentineltrace_test
         TEST_REDIS_URL: redis://localhost:6379/0
       run: |
-        python -m pytest tests/test_production_reliability_pr3.py tests/test_distributed_observability_pr4.py tests/test_pr5_durable_delivery.py -v --tb=short
+        python -m pytest tests/test_production_reliability_pr3.py tests/test_distributed_observability_pr4.py tests/test_pr5_durable_delivery.py tests/test_pr6_observability_security.py tests/test_post_pr3_hardening.py -v --tb=short

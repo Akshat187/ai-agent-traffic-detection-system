@@ -110,12 +110,17 @@ make format-check  # Verify Black formatting
 ### Database Migrations, Backup & Recovery
 
 ```bash
-alembic upgrade head                        # Apply versioned migrations up to head (0002_distributed_reliability)
-alembic downgrade 0001_initial_schema       # Roll back PR #2/PR #3 reliability tables safely
+alembic upgrade head                        # Apply versioned migrations up to head (0006_observability_alerts)
 python scripts/db_ops.py backup --output backups/sentinel.db   # WAL-safe snapshot + SHA-256 manifest
 python scripts/db_ops.py verify --backup backups/sentinel.db   # Checksum + PRAGMA integrity_check
 python scripts/db_ops.py restore --backup backups/sentinel.db --yes  # Verified restore with pre-restore rollback snapshot
 ```
+
+> **Application vs. Schema Rollback:** For normal production rollbacks, revert the application deployment revision while keeping the database schema at `head` (never run destructive schema downgrades on live traffic). Commands like `alembic downgrade 0001_initial_schema` drop tables and columns added in PR #2–#6 (`webhooks`, `multi-user RBAC`, `realtime_events`, `operational_alerts`) and **permanently destroy application data** — use `alembic downgrade` only for non-production verification or offline disaster recovery from a verified backup.
+
+### Production Observability & Security Operations
+
+See [OPERATIONS.md](./OPERATIONS.md) for full production setup instructions covering monitoring credentials (`/metrics`, `/readyz`), alert thresholds, worker heartbeat debugging, WebSocket queue/delivery-lag inspection, disk-spool write-health vs. persistent-volume checks (`WS_DB_SPOOL_DIR=/data/spool`, `REQUIRE_PERSISTENT_SPOOL`), Railway deployment (`WS_DB_SPOOL_MAX_SIZE=4096`, `ENFORCE_SUPER_ADMIN_MFA=true`, `REALTIME_MIN_RECOVERY_HOURS=24`), and safe application vs. destructive schema rollback procedures.
 
 ---
 

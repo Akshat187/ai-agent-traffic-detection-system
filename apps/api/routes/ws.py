@@ -53,6 +53,7 @@ from sqlalchemy.orm import Session
 import packages.database.db as db_module
 from apps.api.auth import (
     AdminPrincipal,
+    _is_production_environment,
     _strict_super_admin_mfa,
     assert_site_access,
     authenticate_connection,
@@ -69,7 +70,7 @@ from apps.api.distributed import (
     is_test_redis_override_active,
     probe_redis_health,
 )
-from apps.api.observability import metrics_registry
+from apps.api.observability import alert_manager, metrics_registry
 from packages.database.db import get_db
 from packages.database.models import (
     RealtimeConsumerCursor,
@@ -86,6 +87,7 @@ except ImportError:  # pragma: no cover
 
 router = APIRouter(tags=["WebSocket"])
 logger = logging.getLogger("sentineltrace.ws")
+_PROCESS_START_WALLTIME: float = time.time()
 
 _ALLOWED_WS_FIELDS = (
     "type",
@@ -189,15 +191,58 @@ def _resolve_max_db_spool_size(override: Optional[int] = None) -> int:
     return max(1, val)
 
 
-def _resolve_spool_dir(override: Optional[str] = None) -> str:
-    raw = (
-        override
-        if override is not None
-        else (os.getenv("WS_DB_SPOOL_DIR", "").strip() or settings.WS_DB_SPOOL_DIR)
+def _default_temp_spool_dir() -> str:
+    return os.path.abspath(
+        os.path.join(tempfile.gettempdir(), "sentineltrace_ws_spool")
     )
+
+
+def _system_temp_dir() -> str:
+    return os.path.abspath(tempfile.gettempdir())
+
+
+def _is_persistent_spool_path(path: str) -> bool:
+    """
+    Returns True only when ``path`` targets an explicitly configured directory
+    outside the shared system temp root and its automatic ``sentineltrace_ws_spool``
+    fallback directory.
+    """
+    if not path:
+        return False
+    norm = os.path.abspath(path)
+    return norm not in (_default_temp_spool_dir(), _system_temp_dir())
+
+
+def _resolve_raw_spool_dir_config(override: Optional[str] = None) -> str:
+    if override is not None:
+        return str(override).strip()
+    if "WS_DB_SPOOL_DIR" in os.environ:
+        return os.environ["WS_DB_SPOOL_DIR"].strip()
+    return (getattr(settings, "WS_DB_SPOOL_DIR", "") or "").strip()
+
+
+def _is_persistent_spool_required() -> bool:
+    """
+    Returns True when unconfigured ephemeral temp spooling must degrade readiness.
+    Respects ``REQUIRE_PERSISTENT_SPOOL`` overrides; defaults to True whenever
+    any production environment indicator is active.
+    """
+    if "REQUIRE_PERSISTENT_SPOOL" in os.environ:
+        raw = os.environ["REQUIRE_PERSISTENT_SPOOL"].strip().lower()
+        if raw in ("1", "true", "yes", "on"):
+            return True
+        if raw in ("0", "false", "no", "off"):
+            return False
+    if bool(getattr(settings, "REQUIRE_PERSISTENT_SPOOL", False)):
+        return True
+    return _is_production_environment()
+
+
+def _resolve_spool_dir(override: Optional[str] = None) -> str:
+    raw = _resolve_raw_spool_dir_config(override)
     if raw:
         return os.path.abspath(raw)
-    return os.path.join(tempfile.gettempdir(), "sentineltrace_ws_spool")
+    return _default_temp_spool_dir()
 
 
 def _is_pid_alive(pid: int) -> bool:
@@ -590,6 +635,9 @@ class ConnectionManager:
         self.worker_id: str = worker_id or WORKER_ID
         self._max_db_spool_size: int = _resolve_max_db_spool_size(max_db_spool_size)
         self._explicit_spool_path: bool = bool(spool_file_path)
+        self._explicit_spool_arg: bool = bool(spool_file_path) or (
+            spool_dir is not None and str(spool_dir).strip() != ""
+        )
         if spool_file_path:
             self._spool_path: str = os.path.abspath(spool_file_path)
             self._spool_dir: str = os.path.dirname(self._spool_path)
@@ -601,6 +649,10 @@ class ConnectionManager:
             )
         self.active_connections: Dict[str, List[WebSocket]] = {}
         self._ws_refs: Dict[int, WebSocket] = {}
+        # Unique token per registration: id(ws) can be reused by a new
+        # socket after disconnect, so identity checks keyed by id alone
+        # cannot distinguish a stale holder from the new registration.
+        self._ws_tokens: Dict[int, object] = {}
         self._ws_scopes: Dict[int, Optional[FrozenSet[str]]] = {}
         self._ws_site_scopes: Dict[int, str] = {}
         self._ws_consumers: Dict[int, str] = {}
@@ -621,7 +673,15 @@ class ConnectionManager:
         self._bus_task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
         self._last_reported_condition: Optional[str] = None
+        self._spool_write_healthy: bool = True
+        self._spool_last_error: Optional[str] = None
+        self._spool_overflow_count: int = 0
+        self._spool_dropped_count: int = 0
+        self._spool_write_failures: int = 0
+        self._spool_replay_success: int = 0
+        self._spool_replay_failures: int = 0
         with self._spool_lock:
+            self._probe_spool_directory_locked()
             self._load_disk_spool_locked(self._spool_path)
 
     def connection_count(self) -> int:
@@ -632,8 +692,23 @@ class ConnectionManager:
         with self._delivery_state_lock:
             return sum(len(entries) for entries in self._pending_acks.values())
 
+    def _pending_ack_oldest_age_seconds(self) -> float:
+        now_mono = time.monotonic()
+        with self._delivery_state_lock:
+            oldest: Optional[float] = None
+            for entries in self._pending_acks.values():
+                for entry in entries.values():
+                    if oldest is None or entry.first_sent_mono < oldest:
+                        oldest = entry.first_sent_mono
+            if oldest is None:
+                return 0.0
+            return round(max(0.0, now_mono - oldest), 4)
+
     def _sync_pending_ack_metric(self) -> None:
-        metrics_registry.set_ws_pending_acks(self.pending_ack_count())
+        metrics_registry.set_ws_pending_acks(
+            self.pending_ack_count(),
+            oldest_age_seconds=self._pending_ack_oldest_age_seconds(),
+        )
 
     def _remember_event_id(self, event_id: str) -> bool:
         """Records ``event_id`` in bounded worker LRU. Returns False if already seen."""
@@ -647,10 +722,35 @@ class ConnectionManager:
             self._seen_events.popitem(last=False)
         return True
 
-    def _remember_socket_event(self, ws_id: int, event_id: str) -> bool:
+    def _is_current_registration_locked(
+        self, ws: WebSocket, token: Optional[object] = None
+    ) -> bool:
+        """True iff ``ws`` is still the registered socket for its id.
+
+        Caller must hold ``_delivery_state_lock``. When ``token`` is given
+        it must also match the token issued at connect time, so a stale
+        holder cannot act on a new socket that reused the same id (or on
+        the same object re-registered after a disconnect).
+        """
+        ws_id = id(ws)
+        if self._ws_refs.get(ws_id) is not ws:
+            return False
+        return token is None or self._ws_tokens.get(ws_id) is token
+
+    def _remember_socket_event(
+        self, ws_id: int, event_id: str, *, ws: Optional[WebSocket] = None
+    ) -> bool:
         if not event_id:
             return True
         with self._delivery_state_lock:
+            # Never create a ring for an unregistered socket: an orphan
+            # ring keyed by a dead id(ws) would be inherited by whatever
+            # socket later reuses that id and could suppress its delivery.
+            if ws is not None:
+                if self._ws_refs.get(ws_id) is not ws:
+                    return False
+            elif ws_id not in self._ws_refs:
+                return False
             ring = self._socket_sent_ids.setdefault(ws_id, OrderedDict())
             if event_id in ring:
                 ring.move_to_end(event_id)
@@ -660,8 +760,15 @@ class ConnectionManager:
                 ring.popitem(last=False)
             return True
 
-    def _remember_socket_ack(self, ws_id: int, event_id: str) -> bool:
+    def _remember_socket_ack(
+        self, ws_id: int, event_id: str, *, ws: Optional[WebSocket] = None
+    ) -> bool:
         with self._delivery_state_lock:
+            if ws is not None:
+                if self._ws_refs.get(ws_id) is not ws:
+                    return False
+            elif ws_id not in self._ws_refs:
+                return False
             ring = self._socket_acked_ids.setdefault(ws_id, OrderedDict())
             if event_id in ring:
                 ring.move_to_end(event_id)
@@ -820,7 +927,83 @@ class ConnectionManager:
             logger.warning("ws_disk_spool_load_failed err=%s", type(exc).__name__)
         return loaded
 
-    def _append_spool_disk_locked(self, item: Dict[str, Any]) -> None:
+    def _probe_spool_directory_locked(self) -> bool:
+        """Verifies WAL spool directory exists and accepts writes; marks write health false if unwritable."""
+        if not self._spool_dir:
+            self._spool_write_healthy = False
+            self._spool_last_error = "SpoolDirUnconfigured"
+            return False
+        probe_path = os.path.join(
+            self._spool_dir, f".st_spool_probe_{os.getpid()}_{id(self)}"
+        )
+        try:
+            os.makedirs(self._spool_dir, exist_ok=True)
+            with open(probe_path, "w", encoding="utf-8") as fh:
+                fh.write("")
+                fh.flush()
+            if os.path.exists(probe_path):
+                os.unlink(probe_path)
+            self._spool_write_healthy = True
+            self._spool_last_error = None
+            return True
+        except Exception as exc:
+            try:
+                if os.path.exists(probe_path):
+                    os.unlink(probe_path)
+            except Exception:
+                pass
+            self._spool_write_healthy = False
+            self._spool_last_error = type(exc).__name__
+            self._spool_write_failures += 1
+            metrics_registry.record_ws_event(spool_write_failures=1)
+            logger.error(
+                "ws_disk_spool_write_failed op=probe dir=%s err=%s errno=%s write_healthy=false",
+                self._spool_dir,
+                type(exc).__name__,
+                getattr(exc, "errno", None),
+            )
+            return False
+
+    def is_persistent_spool_configured(self) -> bool:
+        """
+        True only when spool storage uses an explicitly configured persistent
+        directory rather than falling back to ephemeral OS temporary storage.
+        """
+        if self._explicit_spool_arg:
+            return _is_persistent_spool_path(self._spool_dir)
+        raw = _resolve_raw_spool_dir_config()
+        if not raw:
+            return False
+        return _is_persistent_spool_path(os.path.abspath(raw))
+
+    def _record_spool_write_failure_locked(
+        self, op: str, exc: Exception, *, message: str
+    ) -> None:
+        self._spool_write_healthy = False
+        self._spool_last_error = type(exc).__name__
+        self._spool_write_failures += 1
+        metrics_registry.record_ws_event(spool_write_failures=1)
+        metrics_registry.record_worker_processing_failure(1)
+        logger.error(
+            "ws_disk_spool_write_failed op=%s err=%s errno=%s write_healthy=false",
+            op,
+            type(exc).__name__,
+            getattr(exc, "errno", None),
+        )
+        alert_manager.emit_alert(
+            alert_key="spool:write_failure",
+            severity="critical",
+            component="spool",
+            event_type="spool_write_failure",
+            message=message,
+            details={
+                "operation": op,
+                "error_type": type(exc).__name__,
+                "spool_write_failures": self._spool_write_failures,
+            },
+        )
+
+    def _append_spool_disk_locked(self, item: Dict[str, Any]) -> bool:
         try:
             if self._spool_dir:
                 os.makedirs(self._spool_dir, exist_ok=True)
@@ -829,31 +1012,55 @@ class ConnectionManager:
                 fh.write(line)
                 fh.flush()
                 os.fsync(fh.fileno())
+            self._spool_write_healthy = True
+            self._spool_last_error = None
+            return True
         except Exception as exc:
-            logger.warning("ws_disk_spool_append_failed err=%s", type(exc).__name__)
+            self._record_spool_write_failure_locked(
+                "append",
+                exc,
+                message="Failed to write durable event to WebSocket disk-outage WAL spool.",
+            )
+            return False
 
-    def _rewrite_spool_disk_locked(self) -> None:
+    def _rewrite_spool_disk_locked(self) -> bool:
+        tmp_path = f"{self._spool_path}.tmp_{os.getpid()}"
         try:
             if not self._pending_db_spool:
                 if os.path.exists(self._spool_path):
                     os.unlink(self._spool_path)
-                return
+                self._spool_write_healthy = True
+                self._spool_last_error = None
+                return True
             if self._spool_dir:
                 os.makedirs(self._spool_dir, exist_ok=True)
-            tmp_path = f"{self._spool_path}.tmp_{os.getpid()}"
             with open(tmp_path, "w", encoding="utf-8") as fh:
                 for entry in self._pending_db_spool:
                     fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_path, self._spool_path)
+            self._spool_write_healthy = True
+            self._spool_last_error = None
+            return True
         except Exception as exc:
-            logger.warning("ws_disk_spool_rewrite_failed err=%s", type(exc).__name__)
+            try:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+            except Exception:
+                pass
+            self._record_spool_write_failure_locked(
+                "rewrite",
+                exc,
+                message="Failed to rewrite/compact WebSocket disk-outage WAL spool.",
+            )
+            return False
 
     def recover_orphaned_spools_sync(self) -> int:
         """
-        Adopts leftover disk spool WAL files from dead worker PIDs in ``self._spool_dir``
-        without touching spools owned by live worker PIDs.
+        Adopts leftover disk spool WAL files from dead worker PIDs or prior container
+        restarts (including same-PID container restarts such as PID 1) without touching
+        live sibling worker files or deleting claim WALs if rewrite fails.
         """
         if (
             self._explicit_spool_path
@@ -864,6 +1071,34 @@ class ConnectionManager:
         adopted = 0
         my_pid = os.getpid()
         pid_pat = re.compile(r"^ws_spool_w_(\d+)_.*\.jsonl$")
+        stale_claim_pat = re.compile(r"^(ws_spool_w_(\d+)_.*\.jsonl)\.claiming_(\d+)$")
+        try:
+            names = os.listdir(self._spool_dir)
+        except Exception:
+            return 0
+        # First restore abandoned .claiming_<pid> files from crashed claimers
+        for name in list(names):
+            cm = stale_claim_pat.match(name)
+            if not cm:
+                continue
+            orig_name = cm.group(1)
+            claimer_pid = int(cm.group(3))
+            stale_path = os.path.join(self._spool_dir, name)
+            restored_path = os.path.join(self._spool_dir, orig_name)
+            if claimer_pid != my_pid:
+                if _is_pid_alive(claimer_pid):
+                    continue
+            else:
+                try:
+                    if os.path.getmtime(stale_path) >= _PROCESS_START_WALLTIME:
+                        continue
+                except OSError:
+                    continue
+            if not os.path.exists(restored_path):
+                try:
+                    os.replace(stale_path, restored_path)
+                except OSError:
+                    continue
         try:
             names = os.listdir(self._spool_dir)
         except Exception:
@@ -876,31 +1111,89 @@ class ConnectionManager:
             if os.path.abspath(cand_path) == os.path.abspath(self._spool_path):
                 continue
             owner_pid = int(m.group(1))
-            if owner_pid == my_pid or _is_pid_alive(owner_pid):
-                continue
+            if owner_pid != my_pid:
+                if _is_pid_alive(owner_pid):
+                    continue
+            else:
+                try:
+                    # Inside the same PID (e.g. PID 1 across container restarts), skip files
+                    # created after this process booted while adopting pre-boot crashed WALs.
+                    if os.path.getmtime(cand_path) >= _PROCESS_START_WALLTIME:
+                        continue
+                except OSError:
+                    continue
             claim_path = f"{cand_path}.claiming_{my_pid}"
             try:
                 os.replace(cand_path, claim_path)
             except (FileNotFoundError, PermissionError, OSError):
                 continue
             try:
+                unlink_claim = False
+                rewrite_ok = True
+                last_err: Optional[str] = None
                 with self._spool_lock:
                     count = self._load_disk_spool_locked(claim_path)
                     if count > 0:
-                        self._rewrite_spool_disk_locked()
-                        adopted += count
-                if os.path.exists(claim_path):
+                        rewrite_ok = self._rewrite_spool_disk_locked()
+                        if rewrite_ok:
+                            adopted += count
+                            unlink_claim = True
+                        else:
+                            self._spool_replay_failures += 1
+                            last_err = self._spool_last_error
+                    else:
+                        unlink_claim = True
+                if unlink_claim and os.path.exists(claim_path):
                     os.unlink(claim_path)
+                elif not rewrite_ok:
+                    # Preserve orphan events on disk so another restart recovers once space returns.
+                    try:
+                        if os.path.exists(claim_path) and not os.path.exists(cand_path):
+                            os.replace(claim_path, cand_path)
+                    except OSError:
+                        pass
+                    metrics_registry.record_ws_event(spool_replay_failures=1)
+                    metrics_registry.record_worker_processing_failure(1)
+                    alert_manager.emit_alert(
+                        alert_key="spool:recovery_failure",
+                        severity="critical",
+                        component="spool",
+                        event_type="db_recovery_failure",
+                        message="Failed to persist adopted orphan spool WAL; orphan file preserved on disk.",
+                        details={"error_type": last_err or "RewriteFailed"},
+                    )
             except Exception as exc:
+                try:
+                    if os.path.exists(claim_path) and not os.path.exists(cand_path):
+                        os.replace(claim_path, cand_path)
+                except OSError:
+                    pass
+                with self._spool_lock:
+                    self._spool_replay_failures += 1
+                metrics_registry.record_ws_event(spool_replay_failures=1)
+                metrics_registry.record_worker_processing_failure(1)
                 logger.warning(
                     "ws_orphan_spool_adopt_failed err=%s", type(exc).__name__
                 )
+                alert_manager.emit_alert(
+                    alert_key="spool:recovery_failure",
+                    severity="critical",
+                    component="spool",
+                    event_type="db_recovery_failure",
+                    message="Failed to adopt orphaned WebSocket spool WAL file.",
+                    details={"error_type": type(exc).__name__},
+                )
         if adopted > 0:
+            metrics_registry.record_ws_event(recovery_events=adopted)
             logger.info("ws_orphan_spool_adopted count=%d", adopted)
         return adopted
 
     def _enqueue_db_spool(self, volatile_copy: Dict[str, Any]) -> None:
         eid = str(volatile_copy.get("event_id") or "")
+        emit_overflow_alert = False
+        capacity_severity: Optional[str] = None
+        util_pct = 0.0
+        cur_depth = 0
         with self._spool_lock:
             if eid and any(
                 str(x.get("event_id")) == eid for x in self._pending_db_spool
@@ -910,7 +1203,12 @@ class ConnectionManager:
             if len(self._pending_db_spool) >= self._max_db_spool_size:
                 dropped = self._pending_db_spool.popleft()
                 overflowed = True
-                metrics_registry.record_ws_event(spool_dropped=1)
+                emit_overflow_alert = True
+                self._spool_overflow_count += 1
+                self._spool_dropped_count += 1
+                metrics_registry.record_ws_event(
+                    spool_dropped=1, spool_overflows=1
+                )
                 logger.error(
                     "ws_db_spool_overflow dropped_event_id=%s site_id=%s capacity=%d",
                     dropped.get("event_id"),
@@ -919,10 +1217,53 @@ class ConnectionManager:
                 )
             metrics_registry.record_ws_event(spooled=1)
             self._pending_db_spool.append(dict(volatile_copy))
+            cur_depth = len(self._pending_db_spool)
+            util_pct = round(
+                min(100.0, (cur_depth / max(1, self._max_db_spool_size)) * 100.0),
+                2,
+            )
+            if util_pct >= float(settings.SPOOL_CRITICAL_PCT):
+                capacity_severity = "critical"
+            elif util_pct >= float(settings.SPOOL_WARN_PCT):
+                capacity_severity = "warning"
             if overflowed:
                 self._rewrite_spool_disk_locked()
             else:
                 self._append_spool_disk_locked(volatile_copy)
+
+        if emit_overflow_alert:
+            alert_manager.emit_alert(
+                alert_key="spool:overflow",
+                severity="critical",
+                component="spool",
+                event_type="spool_overflow",
+                message=(
+                    f"WebSocket DB outage spool overflowed (capacity={self._max_db_spool_size}); "
+                    "oldest event dropped."
+                ),
+                details={
+                    "spool_depth": cur_depth,
+                    "spool_capacity": self._max_db_spool_size,
+                    "spool_overflow_count": self._spool_overflow_count,
+                    "spool_dropped_count": self._spool_dropped_count,
+                },
+            )
+        if capacity_severity is not None:
+            alert_manager.emit_alert(
+                alert_key="spool:capacity",
+                severity=capacity_severity,
+                component="spool",
+                event_type=f"spool_capacity_{capacity_severity}",
+                message=(
+                    f"WebSocket DB outage spool reached {util_pct:.1f}% capacity "
+                    f"({cur_depth}/{self._max_db_spool_size})."
+                ),
+                details={
+                    "spool_depth": cur_depth,
+                    "spool_capacity": self._max_db_spool_size,
+                    "utilization_pct": util_pct,
+                },
+            )
 
     def get_status_snapshot(self) -> Dict[str, Any]:
         redis_health = probe_redis_health()
@@ -938,8 +1279,37 @@ class ConnectionManager:
             condition = "healthy"
             backend = "database"
 
+        now_ts = time.time()
         with self._spool_lock:
             spooled_len = len(self._pending_db_spool)
+            spool_write_healthy = bool(self._spool_write_healthy)
+            last_spool_err = self._spool_last_error
+            oldest_spool_age = 0.0
+            if self._pending_db_spool:
+                head_ts = self._pending_db_spool[0].get("timestamp")
+                if isinstance(head_ts, (int, float)) and head_ts > 0:
+                    oldest_spool_age = round(max(0.0, now_ts - float(head_ts)), 4)
+            overflow_cnt = self._spool_overflow_count
+            dropped_cnt = self._spool_dropped_count
+            write_failures = self._spool_write_failures
+            replay_ok = self._spool_replay_success
+            replay_err = self._spool_replay_failures
+
+        spool_persistent_configured = self.is_persistent_spool_configured()
+        spool_persistent_required = _is_persistent_spool_required()
+        spool_durable = bool(spool_write_healthy and spool_persistent_configured)
+        spool_storage_mode = (
+            "persistent_volume" if spool_persistent_configured else "ephemeral_temp"
+        )
+        raw_spool_cfg = _resolve_raw_spool_dir_config()
+        spool_dir_configured = bool(raw_spool_cfg) or bool(self._explicit_spool_arg)
+
+        if not spool_write_healthy or (
+            spool_persistent_required and not spool_persistent_configured
+        ):
+            condition = "degraded"
+        cap = max(1, int(self._max_db_spool_size))
+        util_pct = round(min(100.0, (spooled_len / cap) * 100.0), 2)
         return {
             "type": "ws_status",
             "status": condition,
@@ -949,13 +1319,28 @@ class ConnectionManager:
             "pubsub_status": self._pubsub_status,
             "active_connections": self.connection_count(),
             "pending_acks": self.pending_ack_count(),
+            "oldest_pending_ack_age_seconds": self._pending_ack_oldest_age_seconds(),
             "spooled_events": spooled_len,
-            "spool_capacity": self._max_db_spool_size,
-            "spool_durable": True,
+            "spool_capacity": cap,
+            "spool_utilization_pct": util_pct,
+            "spool_utilization_ratio": round(min(1.0, spooled_len / cap), 4),
+            "spool_overflow_count": overflow_cnt,
+            "spool_dropped_count": dropped_cnt,
+            "spool_write_failures": write_failures,
+            "spool_replay_success": replay_ok,
+            "spool_replay_failures": replay_err,
+            "oldest_spool_age_seconds": oldest_spool_age,
+            "spool_write_healthy": spool_write_healthy,
+            "spool_persistent_configured": spool_persistent_configured,
+            "spool_persistent_required": spool_persistent_required,
+            "spool_storage_mode": spool_storage_mode,
+            "spool_durable": spool_durable,
+            "spool_last_error": last_spool_err,
+            "spool_dir_configured": spool_dir_configured,
             "spool_backend": "disk_wal",
             "db_cursor": self._db_cursor,
             "worker_id": self.worker_id,
-            "timestamp": time.time(),
+            "timestamp": now_ts,
         }
 
     def _init_db_cursor_sync(self) -> int:
@@ -1006,6 +1391,9 @@ class ConnectionManager:
         ws_id = id(ws)
         event_id = str(clean_payload.get("event_id") or "")
         with self._delivery_state_lock:
+            if not self._is_current_registration_locked(ws):
+                return False
+            token = self._ws_tokens.setdefault(ws_id, object())
             if (
                 attempt == 1
                 and event_id
@@ -1040,13 +1428,18 @@ class ConnectionManager:
             logger.debug(
                 "ws_send_failed event_id=%s err=%s", event_id, type(exc).__name__
             )
-            metrics_registry.record_ws_event(errors=1)
+            metrics_registry.record_ws_event(errors=1, delivery_failures=1)
             return False
 
         now_mono = time.monotonic()
         with self._delivery_state_lock:
+            # The send awaited: if the socket disconnected (and its id may
+            # already belong to a new socket), do not recreate sent-ring /
+            # pending-ack state for the dead registration.
+            if not self._is_current_registration_locked(ws, token):
+                return False
             if event_id:
-                self._remember_socket_event(ws_id, event_id)
+                self._remember_socket_event(ws_id, event_id, ws=ws)
             if event_id and wire["durable"] and wire.get("cursor") is not None:
                 pending = self._pending_acks.setdefault(ws_id, {})
                 existing = pending.get(event_id)
@@ -1306,7 +1699,9 @@ class ConnectionManager:
                 db.query(RealtimeEventAck.event_id)
                 .filter(
                     RealtimeEventAck.consumer_key == consumer_key,
-                    RealtimeEventAck.event_cursor > after_cursor,
+                    # >=, not >: the event AT the checkpoint cursor is acked
+                    # too and must suppress lagging live redelivery.
+                    RealtimeEventAck.event_cursor >= after_cursor,
                 )
                 .order_by(RealtimeEventAck.event_cursor.desc())
                 .limit(_MAX_SOCKET_SEEN_IDS)
@@ -1339,12 +1734,23 @@ class ConnectionManager:
         ws_id = id(websocket)
         with self._delivery_state_lock:
             self._ws_refs[ws_id] = websocket
+            token = object()
+            self._ws_tokens[ws_id] = token
+            # A fresh registration must never inherit per-socket state left
+            # under a reused id(ws).
+            self._socket_sent_ids.pop(ws_id, None)
+            self._socket_acked_ids.pop(ws_id, None)
+            self._pending_acks.pop(ws_id, None)
             self._ws_scopes[ws_id] = allowed_site_ids
             self._ws_site_scopes[ws_id] = clean_site
             if consumer_key:
                 self._ws_consumers[ws_id] = consumer_key
+            else:
+                self._ws_consumers.pop(ws_id, None)
             if revalidator is not None:
                 self._ws_revalidators[ws_id] = revalidator
+            else:
+                self._ws_revalidators.pop(ws_id, None)
 
         # Send immediate realtime health status frame before catch-up
         try:
@@ -1370,13 +1776,14 @@ class ConnectionManager:
                 self._load_recent_acked_ids_sync, consumer_key, after_cursor
             )
             for eid in acked_eids:
-                self._remember_socket_ack(ws_id, eid)
+                self._remember_socket_ack(ws_id, eid, ws=websocket)
 
         limit_n = _resolve_catchup_page_size(page_size)
         cur = after_cursor
         cur_ts = eff_ts if cur == 0 else 0.0
         catchup_failed = False
         if should_catchup:
+            metrics_registry.record_ws_event(catchup_requests=1)
             while True:
                 items, next_cursor, has_more = await asyncio.to_thread(
                     self._load_catchup_page_sync,
@@ -1410,7 +1817,9 @@ class ConnectionManager:
                                 ev.get("site_id"),
                             )
                         )
-                    metrics_registry.record_ws_event(catchup_sent=1, delivered=1)
+                    metrics_registry.record_ws_event(
+                        catchup_sent=1, delivered=1, recovery_events=1
+                    )
                 if page_deliveries:
                     await asyncio.to_thread(
                         self._record_deliveries_sync, page_deliveries, channel="ws"
@@ -1426,6 +1835,10 @@ class ConnectionManager:
             return
 
         with self._delivery_state_lock:
+            if not self._is_current_registration_locked(websocket, token):
+                # Disconnected (or id reused) during catch-up: do not enroll
+                # a dead socket into the live broadcast bucket.
+                return
             conns = self.active_connections.setdefault(clean_site, [])
             if websocket not in conns:
                 conns.append(websocket)
@@ -1459,7 +1872,9 @@ class ConnectionManager:
                                 ev.get("site_id"),
                             )
                         )
-                    metrics_registry.record_ws_event(catchup_sent=1, delivered=1)
+                    metrics_registry.record_ws_event(
+                        catchup_sent=1, delivered=1, recovery_events=1
+                    )
             if delta_deliveries:
                 await asyncio.to_thread(
                     self._record_deliveries_sync, delta_deliveries, channel="ws"
@@ -1468,7 +1883,13 @@ class ConnectionManager:
     def disconnect(self, websocket: WebSocket, site_id: Optional[str] = None) -> None:
         ws_id = id(websocket)
         with self._delivery_state_lock:
+            registered = self._ws_refs.get(ws_id)
+            if registered is not None and registered is not websocket:
+                # Stale disconnect for a dead socket whose id was reused by
+                # a newer registration; do not evict the new socket's state.
+                return
             self._ws_refs.pop(ws_id, None)
+            self._ws_tokens.pop(ws_id, None)
             self._ws_scopes.pop(ws_id, None)
             self._ws_site_scopes.pop(ws_id, None)
             self._ws_consumers.pop(ws_id, None)
@@ -1566,6 +1987,8 @@ class ConnectionManager:
         if pending_count == 0:
             return 0
         flushed = 0
+        dropped_on_flush = False
+        replay_failed = False
         for _ in range(pending_count):
             with self._spool_lock:
                 if not self._pending_db_spool:
@@ -1575,10 +1998,16 @@ class ConnectionManager:
             if ok:
                 flushed += 1
             else:
+                replay_failed = True
                 with self._spool_lock:
                     if len(self._pending_db_spool) >= self._max_db_spool_size:
                         dropped = self._pending_db_spool.pop()
-                        metrics_registry.record_ws_event(spool_dropped=1)
+                        dropped_on_flush = True
+                        self._spool_overflow_count += 1
+                        self._spool_dropped_count += 1
+                        metrics_registry.record_ws_event(
+                            spool_dropped=1, spool_overflows=1
+                        )
                         logger.error(
                             "ws_db_spool_overflow dropped_event_id=%s site_id=%s capacity=%d",
                             dropped.get("event_id"),
@@ -1589,10 +2018,60 @@ class ConnectionManager:
                 break
         with self._spool_lock:
             if flushed > 0:
+                self._spool_replay_success += flushed
                 self._rewrite_spool_disk_locked()
+            if replay_failed:
+                self._spool_replay_failures += 1
             rem = len(self._pending_db_spool)
+            prior_drops = self._spool_dropped_count
+
         if flushed > 0:
-            logger.info("ws_db_spool_flushed count=%d remaining=%d", flushed, rem)
+            metrics_registry.record_ws_event(
+                recovery_events=flushed, spool_replay_success=flushed
+            )
+            metrics_registry.record_worker_processed(flushed)
+            if rem == 0 and prior_drops == 0 and not dropped_on_flush:
+                alert_manager.resolve_alert("spool:recovery_failure")
+            logger.info(
+                "ws_db_spool_flushed count=%d remaining=%d dropped_total=%d",
+                flushed,
+                rem,
+                prior_drops,
+            )
+
+        if replay_failed:
+            metrics_registry.record_ws_event(
+                spool_replay_failures=1, failed_retries=1
+            )
+            metrics_registry.record_worker_processing_failure(1)
+            alert_manager.emit_alert(
+                alert_key="spool:recovery_failure",
+                severity="critical",
+                component="spool",
+                event_type="db_recovery_failure",
+                message=(
+                    f"Database spool recovery failed with {rem} event(s) still spooled "
+                    f"(flushed={flushed})."
+                ),
+                details={
+                    "flushed": flushed,
+                    "remaining_spooled": rem,
+                    "dropped_total": prior_drops,
+                },
+            )
+        if dropped_on_flush:
+            alert_manager.emit_alert(
+                alert_key="spool:overflow",
+                severity="critical",
+                component="spool",
+                event_type="spool_overflow",
+                message="WebSocket DB outage spool overflowed while re-queueing failed replay.",
+                details={
+                    "spool_depth": rem,
+                    "spool_capacity": self._max_db_spool_size,
+                    "spool_dropped_count": prior_drops,
+                },
+            )
         return flushed
 
     def _poll_db_events_sync(self) -> List[Dict[str, Any]]:
@@ -1636,7 +2115,10 @@ class ConnectionManager:
     ) -> int:
         """
         Delivers a sanitized event payload to matching, authorized local WebSocket clients.
-        Deduplicates by worker LRU ``event_id`` and per-socket history.
+        Deduplicates by worker LRU ``event_id`` and per-socket history, and
+        never live-delivers an event the consumer has already ACKed (durable
+        ACK ledger) -- a lagging DB-poll/pubsub sweep must not redeliver
+        REST-acked events to a returning consumer as fresh attempt-1 frames.
         """
         clean = sanitize_ws_event(payload, worker_id=self.worker_id)
         event_id = clean["event_id"]
@@ -1646,7 +2128,7 @@ class ConnectionManager:
             return 0
 
         target_site = clean.get("site_id")
-        candidates: List[WebSocket] = []
+        candidates: List[Tuple[WebSocket, object]] = []
         seen_sock_ids = set()
         with self._delivery_state_lock:
             for bucket_key in ("ALL", target_site):
@@ -1655,12 +2137,15 @@ class ConnectionManager:
                 for ws in list(self.active_connections.get(bucket_key, [])):
                     ws_id = id(ws)
                     if ws_id not in seen_sock_ids:
+                        if self._ws_refs.get(ws_id) is not ws:
+                            continue
                         allowed_scope = self._ws_scopes.get(ws_id)
                         if allowed_scope is not None:
                             if not target_site or target_site not in allowed_scope:
                                 continue
                         seen_sock_ids.add(ws_id)
-                        candidates.append(ws)
+                        token = self._ws_tokens.setdefault(ws_id, object())
+                        candidates.append((ws, token))
 
         if not candidates:
             return 0
@@ -1670,12 +2155,58 @@ class ConnectionManager:
         ws_deliveries: List[Tuple[str, str, int, Optional[str]]] = []
         cursor_val = clean.get("cursor")
         is_durable = bool(clean.get("durable", True) and isinstance(cursor_val, int))
-        for ws in candidates:
+
+        # Durable ACK-ledger suppression: per-socket sent/acked rings only
+        # know this connection, so a consumer who ACKed via REST (or on a
+        # previous socket) would otherwise get the event again when a
+        # lagging DB-poll or delayed pub/sub frame live-delivers it.
+        # Fail-open on DB error (lookup returns {}): at-least-once is
+        # preserved and the in-memory dedupe layers still apply.
+        acked_consumers: set[str] = set()
+        if is_durable:
+            with self._delivery_state_lock:
+                candidate_consumers = {
+                    ck
+                    for ws, _token in candidates
+                    if (ck := self._ws_consumers.get(id(ws)))
+                }
+            if candidate_consumers:
+                acked_map = await asyncio.to_thread(
+                    self._lookup_already_acked_sync,
+                    [(ck, [event_id]) for ck in candidate_consumers],
+                )
+                acked_consumers = {
+                    ck for ck, ids in acked_map.items() if event_id in ids
+                }
+
+        for ws, token in candidates:
+            # The ledger lookup awaited (and earlier candidates' sends may
+            # have awaited): revalidate registration and current site scope
+            # before remembering or sending, so a socket disconnected or
+            # scope-revoked during the lookup gets no frame and no orphan
+            # ring/pending state is created for it.
+            with self._delivery_state_lock:
+                if not self._is_current_registration_locked(ws, token):
+                    continue
+                allowed_scope = self._ws_scopes.get(id(ws))
+                if allowed_scope is not None and (
+                    not target_site or target_site not in allowed_scope
+                ):
+                    continue
+                ck = self._ws_consumers.get(id(ws))
+                if ck and ck in acked_consumers:
+                    self._remember_socket_ack(id(ws), event_id, ws=ws)
+                    metrics_registry.record_ws_event(deduped=1)
+                    continue
             if await self._send_ws_frame(ws, clean, is_catchup=False, attempt=1):
                 sent += 1
                 if is_durable:
                     with self._delivery_state_lock:
-                        ck = self._ws_consumers.get(id(ws))
+                        ck = (
+                            self._ws_consumers.get(id(ws))
+                            if self._is_current_registration_locked(ws, token)
+                            else None
+                        )
                     if ck:
                         ws_deliveries.append(
                             (ck, event_id, int(cursor_val), target_site)
@@ -2109,12 +2640,17 @@ class ConnectionManager:
         lag_samples: List[float] = []
 
         with self._delivery_state_lock:
-            consumer_key = self._ws_consumers.get(ws_id)
-            site_scope = _normalize_site_scope(self._ws_site_scopes.get(ws_id, "ALL"))
-            allowed_scope = self._ws_scopes.get(ws_id)
-            pending = self._pending_acks.get(ws_id, {})
-            sent_ids = self._socket_sent_ids.get(ws_id, ())
-            acked_ids = self._socket_acked_ids.get(ws_id, ())
+            # If this socket is no longer the registration for its id, the
+            # per-socket state under that id belongs to a newer socket.
+            registered = self._ws_refs.get(ws_id) is websocket
+            consumer_key = self._ws_consumers.get(ws_id) if registered else None
+            site_scope = _normalize_site_scope(
+                self._ws_site_scopes.get(ws_id, "ALL") if registered else "ALL"
+            )
+            allowed_scope = self._ws_scopes.get(ws_id) if registered else None
+            pending = self._pending_acks.get(ws_id, {}) if registered else {}
+            sent_ids = self._socket_sent_ids.get(ws_id, ()) if registered else ()
+            acked_ids = self._socket_acked_ids.get(ws_id, ()) if registered else ()
 
             for eid in ids:
                 entry = pending.get(eid)
@@ -2141,7 +2677,7 @@ class ConnectionManager:
                     lag_samples.append(
                         max(0.0, (now_mono - entry.first_sent_mono) * 1000.0)
                     )
-                    self._remember_socket_ack(ws_id, eid)
+                    self._remember_socket_ack(ws_id, eid, ws=websocket)
                     fresh_verified_ids.append(eid)
                 elif eid in sent_ids and eid in acked_ids:
                     dup_verified_ids.append(eid)
@@ -2171,6 +2707,10 @@ class ConnectionManager:
                 delivered_in_session=frozenset(eligible_ids),
                 reject_cross_site_with_http_error=False,
             )
+            ack_proc_ms = max(0.0, (time.monotonic() - now_mono) * 1000.0)
+            metrics_registry.record_ws_event(ack_processing_delay_ms=ack_proc_ms)
+            if fresh_verified_ids:
+                metrics_registry.record_worker_processed(len(fresh_verified_ids))
             if rejected_ids:
                 res["ignored"] = list(
                     dict.fromkeys([*res.get("ignored", []), *rejected_ids])
@@ -2182,8 +2722,11 @@ class ConnectionManager:
                 res.setdefault("rejected", list(res.get("ignored", [])))
             return res
 
+        ack_proc_ms = max(0.0, (time.monotonic() - now_mono) * 1000.0)
+        metrics_registry.record_ws_event(ack_processing_delay_ms=ack_proc_ms)
         if fresh_verified_ids:
             metrics_registry.record_ws_event(acks=len(fresh_verified_ids))
+            metrics_registry.record_worker_processed(len(fresh_verified_ids))
         if dup_verified_ids:
             metrics_registry.record_ws_event(duplicate_acks=len(dup_verified_ids))
         return {
@@ -2254,7 +2797,8 @@ class ConnectionManager:
                 self.disconnect(ws)
             else:
                 with self._delivery_state_lock:
-                    self._ws_scopes[ws_id] = updated_scope
+                    if self._ws_refs.get(ws_id) is ws:
+                        self._ws_scopes[ws_id] = updated_scope
         return revoked_count
 
     async def process_ack_retries_once(
@@ -2312,10 +2856,11 @@ class ConnectionManager:
             for eid, entry in items:
                 if eid in already_acked:
                     with self._delivery_state_lock:
-                        cur_map = self._pending_acks.get(ws_id)
-                        if cur_map is not None:
-                            cur_map.pop(eid, None)
-                        self._remember_socket_ack(ws_id, eid)
+                        if self._ws_refs.get(ws_id) is ws:
+                            cur_map = self._pending_acks.get(ws_id)
+                            if cur_map is not None:
+                                cur_map.pop(eid, None)
+                            self._remember_socket_ack(ws_id, eid, ws=ws)
                     continue
                 if (now_mono - entry.last_sent_mono) < timeout:
                     continue
@@ -2326,10 +2871,22 @@ class ConnectionManager:
                         entry.site_id,
                         entry.attempts,
                     )
+                    metrics_registry.record_ws_event(
+                        delivery_failures=1, failed_retries=1
+                    )
+                    alert_manager.emit_alert(
+                        alert_key="websocket:delivery_failure",
+                        severity="warning",
+                        component="websocket",
+                        event_type="ws_delivery_failure",
+                        message="WebSocket event exceeded maximum unacknowledged retry attempts.",
+                        details={"max_attempts": max_att},
+                    )
                     with self._delivery_state_lock:
-                        cur_map = self._pending_acks.get(ws_id)
-                        if cur_map is not None:
-                            cur_map.pop(eid, None)
+                        if self._ws_refs.get(ws_id) is ws:
+                            cur_map = self._pending_acks.get(ws_id)
+                            if cur_map is not None:
+                                cur_map.pop(eid, None)
                     continue
                 next_att = entry.attempts + 1
                 ok = await self._send_ws_frame(
@@ -2342,6 +2899,7 @@ class ConnectionManager:
                         "ws_event_retried event_id=%s attempt=%d", eid, next_att
                     )
                 else:
+                    metrics_registry.record_ws_event(failed_retries=1)
                     stale.append(ws)
                     break
 
@@ -2599,7 +3157,7 @@ def _revalidate_ws_principal(
             try:
                 assert_site_access(principal, clean_site)
             except HTTPException:
-                return False, 4403, f"Forbidden website scope: {clean_site}", None
+                return False, 4403, "Forbidden website scope", None
         return True, 1000, "", frozenset(principal.allowed_site_ids)
     return True, 1000, "", None
 
@@ -2616,10 +3174,12 @@ async def websocket_sessions_endpoint(
     """WebSocket stream for durable real-time session events (RBAC, site-scoped, ACK-capable)."""
     principal = authenticate_connection(websocket, allow_mfa_pending=True)
     if not principal:
+        metrics_registry.record_auth_failure("ws_unauthenticated")
         await websocket.close(code=4401, reason="Admin authentication required")
         return
 
     if principal.is_mfa_pending:
+        metrics_registry.record_auth_failure("ws_mfa_pending")
         await websocket.close(
             code=4403, reason="Multi-factor authentication verification required"
         )
@@ -2647,7 +3207,7 @@ async def websocket_sessions_endpoint(
                 assert_site_access(principal, clean_site)
             except HTTPException:
                 await websocket.close(
-                    code=4403, reason=f"Forbidden website scope: {clean_site}"
+                    code=4403, reason="Forbidden website scope"
                 )
                 return
         allowed_scope = frozenset(principal.allowed_site_ids)
@@ -2681,7 +3241,8 @@ async def websocket_sessions_endpoint(
                     ws_manager.disconnect(websocket, site_id=clean_site)
                     return
                 with ws_manager._delivery_state_lock:
-                    ws_manager._ws_scopes[id(websocket)] = new_scope
+                    if ws_manager._ws_refs.get(id(websocket)) is websocket:
+                        ws_manager._ws_scopes[id(websocket)] = new_scope
                 continue
             if not raw:
                 continue
@@ -2700,7 +3261,8 @@ async def websocket_sessions_endpoint(
                     ws_manager.disconnect(websocket, site_id=clean_site)
                     return
                 with ws_manager._delivery_state_lock:
-                    ws_manager._ws_scopes[id(websocket)] = new_scope
+                    if ws_manager._ws_refs.get(id(websocket)) is websocket:
+                        ws_manager._ws_scopes[id(websocket)] = new_scope
                 ack_res = await ws_manager.handle_client_ack(websocket, frame)
                 await websocket.send_json({"type": "ack_ok", **ack_res})
     except WebSocketDisconnect:

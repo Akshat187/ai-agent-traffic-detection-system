@@ -81,10 +81,26 @@ def _public_origin(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
-def _serialize_user(u: UserRecord) -> UserSummaryResponse:
+def _serialize_user(
+    u: UserRecord, *, viewer: Optional[AdminPrincipal] = None
+) -> UserSummaryResponse:
     role_obj = u.role
     role_name = role_obj.name if role_obj else "viewer"
     is_super = role_name == ROLE_SUPER_ADMIN
+    raw_sites = sorted(sa.site_id for sa in (u.site_access or []))
+    if (
+        viewer is not None
+        and not viewer.is_super_admin
+        and not viewer.all_sites_access
+        and u.id != viewer.user_id
+    ):
+        allowed = set(viewer.allowed_site_ids)
+        raw_sites = [sid for sid in raw_sites if sid in allowed]
+    visible_ip = (
+        u.last_login_ip
+        if (viewer is None or viewer.is_super_admin or u.id == viewer.user_id)
+        else None
+    )
     return UserSummaryResponse(
         id=u.id,
         email=u.email,
@@ -95,15 +111,48 @@ def _serialize_user(u: UserRecord) -> UserSummaryResponse:
         hierarchy_rank=int(role_obj.hierarchy_rank) if role_obj else 25,
         status=u.status or "active",
         all_sites_access=True if is_super else bool(u.all_sites_access),
-        site_ids=sorted(sa.site_id for sa in (u.site_access or [])),
+        site_ids=raw_sites,
         can_invite_users=True if is_super else bool(u.can_invite_users),
         is_system_owner=bool(u.is_system_owner),
         mfa_enabled=bool(u.mfa_enabled),
         mfa_required=True if is_super else bool(u.mfa_required),
         last_login_at=u.last_login_at.isoformat() if u.last_login_at else None,
-        last_login_ip=u.last_login_ip,
+        last_login_ip=visible_ip,
         created_at=u.created_at.isoformat() if u.created_at else "",
     )
+
+
+def _assert_user_mutation_allowed(
+    principal: AdminPrincipal, user: UserRecord
+) -> None:
+    """Enforces hierarchy rank and multi-tenant site isolation before user mutations."""
+    if principal.is_super_admin or user.id == principal.user_id:
+        return
+    target_role = user.role.name if user.role else "viewer"
+    target_rank = int(user.role.hierarchy_rank) if user.role else 25
+    if target_role == ROLE_SUPER_ADMIN or target_rank >= int(principal.hierarchy_rank):
+        raise HTTPException(
+            status_code=403,
+            detail="Cannot modify a user with equal or higher role.",
+        )
+    if not principal.all_sites_access:
+        if user.all_sites_access:
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot modify an all-sites user from a site-scoped account.",
+            )
+        target_sites = {sa.site_id for sa in (user.site_access or [])}
+        actor_sites = set(principal.allowed_site_ids)
+        if target_sites and not target_sites.issubset(actor_sites):
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot modify a user outside your website scope.",
+            )
+        if not target_sites and user.invited_by_user_id != principal.user_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied for this user record.",
+            )
 
 
 def _serialize_invitation(inv: UserInvitation) -> InvitationSummaryResponse:
@@ -191,7 +240,7 @@ def list_users(
             or needle in (u.full_name or "").lower()
         ]
 
-    return [_serialize_user(u) for u in rows]
+    return [_serialize_user(u, viewer=principal) for u in rows]
 
 
 @users_router.get("/invitations", response_model=List[InvitationSummaryResponse])
@@ -203,7 +252,9 @@ def list_invitations(
 ):
     """Lists team invitations (Super Admin sees all; Admin sees invitations they issued)."""
     q = db.query(UserInvitation).options(joinedload(UserInvitation.role))
-    if not principal.is_super_admin and principal.user_id:
+    if not principal.is_super_admin:
+        if not principal.user_id:
+            return []
         q = q.filter(UserInvitation.invited_by_user_id == principal.user_id)
     rows = q.order_by(UserInvitation.created_at.desc()).limit(100).all()
     return [_serialize_invitation(inv) for inv in rows]
@@ -265,6 +316,8 @@ def invite_user(
         {s.strip() for s in (payload.site_ids or []) if s and s.strip()}
     )
     if requested_sites:
+        for sid in requested_sites:
+            assert_site_access(principal, sid)
         existing_sites = {
             r[0]
             for r in db.query(SiteRecord.site_id)
@@ -276,8 +329,6 @@ def invite_user(
             raise HTTPException(
                 status_code=422, detail=f"Unknown site_id(s): {', '.join(missing)}"
             )
-        for sid in requested_sites:
-            assert_site_access(principal, sid)
 
     is_target_super = target_role.name == ROLE_SUPER_ADMIN
     all_sites = True if is_target_super else bool(payload.all_sites_access)
@@ -366,7 +417,9 @@ def revoke_invitation(
     inv = db.query(UserInvitation).filter(UserInvitation.id == invitation_id).first()
     if not inv:
         raise HTTPException(status_code=404, detail="Invitation not found.")
-    if not principal.is_super_admin and inv.invited_by_user_id != principal.user_id:
+    if not principal.is_super_admin and (
+        not principal.user_id or inv.invited_by_user_id != principal.user_id
+    ):
         raise HTTPException(
             status_code=403, detail="You can only revoke invitations you issued."
         )
@@ -421,7 +474,7 @@ def get_user_detail(
             raise HTTPException(
                 status_code=403, detail="Access denied for this user record."
             )
-    return _serialize_user(user)
+    return _serialize_user(user, viewer=principal)
 
 
 @users_router.get("/{user_id}/activity")
@@ -473,7 +526,7 @@ def get_user_activity(
     )
 
     return {
-        "user": _serialize_user(user).model_dump(),
+        "user": _serialize_user(user, viewer=principal).model_dump(),
         "active_sessions": [
             {
                 "session_id": s.session_id,
@@ -521,6 +574,7 @@ def update_user(
 
     current_role = user.role.name if user.role else "viewer"
     is_self = principal.user_id == user.id
+    _assert_user_mutation_allowed(principal, user)
     changed: Dict[str, Any] = {}
     should_revoke_sessions = False
 
@@ -624,6 +678,8 @@ def update_user(
     if payload.site_ids is not None and current_role != ROLE_SUPER_ADMIN:
         clean_sites = sorted({s.strip() for s in payload.site_ids if s and s.strip()})
         if clean_sites:
+            for sid in clean_sites:
+                assert_site_access(principal, sid)
             existing_sites = {
                 r[0]
                 for r in db.query(SiteRecord.site_id)
@@ -635,26 +691,27 @@ def update_user(
                 raise HTTPException(
                     status_code=422, detail=f"Unknown site_id(s): {', '.join(missing)}"
                 )
-            for sid in clean_sites:
-                assert_site_access(principal, sid)
 
         old_sites = {sa.site_id for sa in (user.site_access or [])}
         new_sites = set(clean_sites)
         if old_sites - new_sites:
             should_revoke_sessions = True
-        db.query(UserSiteAccess).filter(UserSiteAccess.user_id == user.id).delete(
-            synchronize_session=False
-        )
+        existing_by_site = {sa.site_id: sa for sa in list(user.site_access or [])}
+        for sid, sa_obj in existing_by_site.items():
+            if sid not in new_sites:
+                user.site_access.remove(sa_obj)
+                db.delete(sa_obj)
         now = _utcnow()
         for sid in clean_sites:
-            db.add(
-                UserSiteAccess(
-                    user_id=user.id,
-                    site_id=sid,
-                    granted_by_user_id=principal.user_id,
-                    created_at=now,
+            if sid not in existing_by_site:
+                db.add(
+                    UserSiteAccess(
+                        user_id=user.id,
+                        site_id=sid,
+                        granted_by_user_id=principal.user_id,
+                        created_at=now,
+                    )
                 )
-            )
         changed["site_ids"] = clean_sites
 
     user.updated_at = _utcnow()
@@ -690,7 +747,7 @@ def update_user(
         .filter(UserRecord.id == user.id)
         .first()
     )
-    return _serialize_user(refreshed or user)
+    return _serialize_user(refreshed or user, viewer=principal)
 
 
 @users_router.post("/{user_id}/deactivate", response_model=UserSummaryResponse)
@@ -718,9 +775,15 @@ def revoke_user_sessions_endpoint(
     db: Session = Depends(get_db),
 ):
     """Immediately revokes every active session across all devices for ``user_id``."""
-    user = db.query(UserRecord).filter(UserRecord.id == user_id).first()
+    user = (
+        db.query(UserRecord)
+        .options(joinedload(UserRecord.role), joinedload(UserRecord.site_access))
+        .filter(UserRecord.id == user_id)
+        .first()
+    )
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
+    _assert_user_mutation_allowed(principal, user)
     count = revoke_all_user_sessions(db, user, reason="admin_revoked_sessions")
     record_audit_log(
         db,
