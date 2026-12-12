@@ -379,7 +379,7 @@
               <div>
                 <div class="text-2xl font-bold text-white font-mono tracking-tight" id="stat-conf">--%</div>
                 <div class="text-[11px] text-slate-400 mt-1" id="stat-risk">Avg Risk: -- / 100</div>
-                <div class="text-[10px] text-emerald-400 font-mono mt-0.5" id="stat-live-accuracy">Verified: -- (0)</div>
+                <div class="text-[10px] text-emerald-400 font-mono mt-0.5" id="stat-live-accuracy">Verified Accuracy (24h · all sources · live-only): --</div>
               </div>
             </div>
           </div>
@@ -442,8 +442,9 @@
                 <div id="prop-bar-bot" class="h-full bg-red-500 transition-all duration-300" style="width: 0%;"></div>
                 <div id="prop-bar-agent" class="h-full bg-amber-500 transition-all duration-300" style="width: 0%;"></div>
                 <div id="prop-bar-uncertain" class="h-full bg-slate-500 transition-all duration-300" style="width: 0%;"></div>
+                <div id="prop-bar-other" class="h-full bg-violet-400 transition-all duration-300" style="width: 0%;"></div>
               </div>
-              <div class="pt-2 border-t border-slate-700/50 grid grid-cols-4 gap-2 text-center text-xs">
+              <div class="pt-2 border-t border-slate-700/50 grid grid-cols-5 gap-2 text-center text-xs">
                 <div>
                   <div class="text-emerald-400 font-bold font-mono" id="dist-human-val">0%</div>
                   <div class="text-slate-400 text-[10px]">Human</div>
@@ -459,6 +460,10 @@
                 <div>
                   <div class="text-slate-300 font-bold font-mono" id="dist-uncertain-val">0%</div>
                   <div class="text-slate-400 text-[10px]">Uncertain</div>
+                </div>
+                <div>
+                  <div class="text-violet-300 font-bold font-mono" id="dist-other-val">0%</div>
+                  <div class="text-slate-400 text-[10px]">Other</div>
                 </div>
               </div>
             </div>

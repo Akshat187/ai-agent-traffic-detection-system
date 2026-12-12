@@ -7,16 +7,24 @@ Legacy field names (bot_count, ai_agent_count) are preserved for API compatibili
 
 Phase 8 honesty rules:
 - Optional ``range`` window (15m/1h/24h/7d/all); every aggregate, the
-  timeline and recent activity use the same window. Future-dated rows are
-  excluded and reported separately instead of being clamped into "Now".
+  timeline, recent activity and the synthetic/low-signal disclosure
+  counts use the same window. Future-dated rows are excluded and reported
+  separately instead of being clamped into "Now".
 - Unknown predicted labels are reported as ``other`` — they are never
   silently folded into UNCERTAIN, and category percentages reconcile to 100.
 - The timeline is aggregated in SQL over six equal buckets of the actual
   window (no unbounded row load), with bucket start/end metadata.
-- Feedback accuracy excludes synthetic sessions by default, normalises
-  legacy labels, recomputes correctness (stored ``is_correct`` can be
-  stale), discloses confusion-matrix exclusions, and carries a Wilson
-  95% interval plus a small-sample flag.
+- Feedback accuracy accepts the same ``range`` window plus ``source``.
+  Synthetic feedback (session flag, ``synthetic*`` data_source in any
+  case, SYNTHETIC session label_trust, or SYNTHETIC feedback trust) is
+  included by default for API compatibility and disclosed via
+  ``synthetic_included_count``; pass ``include_synthetic=false`` (as the
+  dashboard does) for live-only accuracy. ``trusted_real_verified``
+  counts only VERIFIED/REVIEWED feedback on non-synthetic sessions.
+  Legacy labels are normalised, correctness is recomputed (stored
+  ``is_correct`` can be stale), confusion-matrix exclusions are
+  disclosed, and accuracy carries a Wilson 95% interval plus a
+  small-sample flag.
 """
 
 import logging
@@ -25,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from packages.core.ground_truth import (
@@ -36,7 +44,12 @@ from packages.core.ground_truth import (
 )
 from packages.database.db import get_db
 from packages.database.models import SessionFeedback, SessionRecord
-from packages.database.repository import apply_source_filter, build_session_summary
+from packages.database.repository import (
+    apply_source_filter,
+    build_session_summary,
+    is_synthetic_session,
+    synthetic_session_condition,
+)
 from packages.database.schemas import OverviewStatsResponse
 from apps.api.auth import AdminPrincipal, filter_site_scope, require_any_permission
 from apps.api.config import settings
@@ -91,28 +104,45 @@ def get_overview_stats(
         query = filter_site_scope(query, SessionRecord.site_id, admin, site_id)
         return apply_source_filter(query, source, exclude_synthetic_when_unfiltered=exclude_synth)
 
-    synthetic_session_count = filter_site_scope(
-        db.query(SessionRecord).filter(or_(
-            SessionRecord.is_synthetic.is_(True),
-            SessionRecord.data_source.like("synthetic%"),
-        )), SessionRecord.site_id, admin, site_id).count()
-
-    low_signal_count = scoped(
-        db.query(SessionRecord).filter(SessionRecord.data_quality == "low_signal")).count()
-
     base_query = scoped(db.query(SessionRecord))
     if not include_low_signal:
         base_query = base_query.filter(SessionRecord.data_quality != "low_signal")
 
     future_dated_count = base_query.filter(SessionRecord.created_at > window_end).count()
     base_query = base_query.filter(SessionRecord.created_at <= window_end)
-    if window_start is not None:
+    ranged = window_start is not None
+    if ranged:
         base_query = base_query.filter(SessionRecord.created_at >= window_start)
     else:
         earliest = base_query.with_entities(func.min(SessionRecord.created_at)).scalar()
         window_start = earliest or (window_end - timedelta(seconds=300))
         if window_start >= window_end:
             window_start = window_end - timedelta(seconds=300)
+
+    def in_window(query):
+        # Disclosure counts share the displayed window: future-dated rows
+        # never count, and a ranged view only counts rows inside the range.
+        # For range=all there is no lower bound (window_start above is
+        # derived from the filtered base rows and would hide older
+        # synthetic/low-signal rows).
+        query = query.filter(SessionRecord.created_at <= window_end)
+        if ranged:
+            query = query.filter(SessionRecord.created_at >= window_start)
+        return query
+
+    synthetic_query = filter_site_scope(
+        db.query(SessionRecord).filter(synthetic_session_condition()),
+        SessionRecord.site_id, admin, site_id)
+    if source and source.upper() not in ("ALL", "LIVE", "DEMO", "ALL_WITH_DEMO"):
+        # Exact-source view: only synthetic rows of that source are relevant.
+        # For ALL/LIVE the count is the synthetic rows excluded from the
+        # live view in this window; for DEMO/ALL_WITH_DEMO it is the
+        # synthetic rows included in this window.
+        synthetic_query = synthetic_query.filter(SessionRecord.data_source == source)
+    synthetic_session_count = in_window(synthetic_query).count()
+
+    low_signal_count = in_window(scoped(
+        db.query(SessionRecord).filter(SessionRecord.data_quality == "low_signal"))).count()
 
     synthetic_excluded = exclude_synth and (not source or source.upper() in ("ALL", "LIVE"))
 
@@ -210,17 +240,43 @@ def get_overview_stats(
 @router.get("/feedback")
 def get_feedback_stats(
     site_id: Optional[str] = Query(None),
-    include_synthetic: Optional[bool] = Query(None, description="Include feedback on synthetic sessions (default: included for API compatibility, disclosed via synthetic_included_count; dashboard passes false)"),
+    source: Optional[str] = Query(None, description="Session source scope: ALL/LIVE/DEMO/ALL_WITH_DEMO or an exact data_source"),
+    range_: str = Query("all", alias="range", pattern="^(15m|1h|24h|7d|all)$",
+                        description="Rolling UTC window on session created_at ending now; 'all' = all history up to now"),
+    include_synthetic: Optional[bool] = Query(None, description="Include synthetic feedback (default: included for API compatibility, disclosed via synthetic_included_count; dashboard passes false; source=DEMO always includes)"),
     admin: AdminPrincipal = Depends(require_any_permission("sites.read", "sessions.read")),
     db: Session = Depends(get_db),
 ):
     """
-    Live accuracy and 3x3 confusion matrix from trusted analyst feedback,
-    scoped to authorized websites. Synthetic sessions are included by
-    default for API compatibility but disclosed; pass
-    include_synthetic=false (as the dashboard does) for live-only accuracy.
+    Accuracy and 3x3 confusion matrix from trusted analyst feedback,
+    scoped to authorized websites, the ``range`` window (session
+    created_at) and ``source``. Synthetic feedback — session flag,
+    ``synthetic*`` data_source in any case, SYNTHETIC session label_trust,
+    or SYNTHETIC feedback trust_status — is included by default for API
+    compatibility but disclosed; pass include_synthetic=false (as the
+    dashboard does) for live-only accuracy. An explicit source=DEMO view
+    always includes synthetic feedback and discloses that via
+    ``include_synthetic``/``synthetic_included_count``.
+    ``trusted_real_verified`` counts only VERIFIED/REVIEWED feedback on
+    non-synthetic sessions, regardless of include_synthetic.
     """
     classes = ["HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"]
+    source_key = (source or "ALL").strip().upper() or "ALL"
+    now = datetime.now(timezone.utc).replace(tzinfo=None)  # stored timestamps are naive UTC
+    window_start = now - timedelta(seconds=RANGE_SECONDS[range_]) if range_ in RANGE_SECONDS else None
+
+    def scope_sessions(query):
+        query = filter_site_scope(query, SessionRecord.site_id, admin, site_id)
+        query = query.filter(SessionRecord.created_at <= now)
+        if window_start is not None:
+            query = query.filter(SessionRecord.created_at >= window_start)
+        if source_key == "LIVE":
+            query = query.filter(~synthetic_session_condition())
+        elif source_key == "DEMO":
+            query = query.filter(synthetic_session_condition())
+        elif source_key not in ("ALL", "ALL_WITH_DEMO"):
+            query = query.filter(SessionRecord.data_source == source.strip())
+        return query
 
     # Latest feedback row per session, resolved in SQL (no full-history load).
     latest_ids = (db.query(func.max(SessionFeedback.id).label("mid"))
@@ -228,26 +284,32 @@ def get_feedback_stats(
     fb_query = (db.query(SessionFeedback, SessionRecord)
                 .join(latest_ids, SessionFeedback.id == latest_ids.c.mid)
                 .join(SessionRecord, SessionFeedback.session_id == SessionRecord.session_id))
-    fb_query = filter_site_scope(fb_query, SessionRecord.site_id, admin, site_id)
-    rows = fb_query.all()
+    rows = scope_sessions(fb_query).all()
 
     effective_include_synthetic = True if include_synthetic is None else include_synthetic
+    if source_key == "DEMO":
+        effective_include_synthetic = True
     trusted = []
+    trusted_real_verified = 0
     disputed_count = unverified_count = synthetic_excluded_count = synthetic_included_count = 0
     for fb, sess in rows:
-        trust = getattr(fb, "trust_status", None) or "REVIEWED"
+        trust = str(getattr(fb, "trust_status", None) or "REVIEWED").strip().upper()
         if trust == LABEL_TRUST_DISPUTED:
             disputed_count += 1
             continue
         if trust == LABEL_TRUST_UNVERIFIED or trust not in EXPERIMENT_ELIGIBLE_TRUST:
             unverified_count += 1
             continue
-        is_synthetic = bool(sess.is_synthetic) or str(sess.data_source or "").startswith("synthetic")
+        is_synthetic = is_synthetic_session(sess) or trust == "SYNTHETIC"
         if is_synthetic and not effective_include_synthetic:
             synthetic_excluded_count += 1
             continue
         if is_synthetic:
             synthetic_included_count += 1
+        elif trust in ("VERIFIED", "REVIEWED"):
+            # Main's semantics (VERIFIED/REVIEWED only), and never synthetic:
+            # SYNTHETIC-trust rows and synthetic sessions are not "real".
+            trusted_real_verified += 1
         trusted.append((fb, sess))
 
     correct_count = scorable_count = excluded_from_confusion = 0
@@ -268,11 +330,13 @@ def get_feedback_stats(
         else:
             excluded_from_confusion += 1
 
-    trust_query = db.query(SessionRecord.label_trust, func.count(SessionRecord.session_id))
-    trust_query = filter_site_scope(trust_query, SessionRecord.site_id, admin, site_id)
+    trust_query = scope_sessions(
+        db.query(SessionRecord.label_trust, func.count(SessionRecord.session_id)))
     trust_breakdown = {status: 0 for status in sorted(VALID_LABEL_TRUST_STATUSES)}
     for status, cnt in trust_query.group_by(SessionRecord.label_trust).all():
-        key = status if status in trust_breakdown else LABEL_TRUST_UNVERIFIED
+        key = str(status or "").strip().upper()
+        if key not in trust_breakdown:
+            key = LABEL_TRUST_UNVERIFIED
         trust_breakdown[key] += int(cnt or 0)
 
     total_verified = len(trusted)
@@ -280,12 +344,17 @@ def get_feedback_stats(
     return {
         "total_verified": total_verified,
         "scorable_count": scorable_count,
-        "trusted_real_verified": total_verified,
+        "unscorable_count": total_verified - scorable_count,
+        "trusted_real_verified": trusted_real_verified,
         "disputed_count": disputed_count,
         "unverified_count": unverified_count,
         "synthetic_excluded_count": synthetic_excluded_count,
         "synthetic_included_count": synthetic_included_count,
         "include_synthetic": effective_include_synthetic,
+        "range": range_,
+        "source": source.strip() if source and source.strip() else "ALL",
+        "window_start": window_start.isoformat() + "Z" if window_start else None,
+        "window_end": now.isoformat() + "Z",
         "correct_count": correct_count,
         "incorrect_count": scorable_count - correct_count,
         "accuracy_pct": accuracy,

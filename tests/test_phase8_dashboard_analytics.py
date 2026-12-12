@@ -138,3 +138,189 @@ def test_dashboard_has_no_fabricated_placeholder_data():
     assert "data-traffic-filter" in js
     assert 'id="chart-timeline"' in html and 'aria-label="Traffic classification over time chart"' in html
     assert "beginAtZero: true" in js
+
+
+def _seed_site(db_session, prefix, rows):
+    """rows: (suffix, age, session_kwargs, feedback_kwargs_or_None)"""
+    site_id = f"{prefix}_{uuid.uuid4().hex[:10]}"
+    db_session.add(SiteRecord(site_id=site_id, name=prefix,
+                              allowed_origins="https://example.com", is_active=True))
+    now = datetime.utcnow()
+    for suffix, age, kw, fb in rows:
+        sid = f"{site_id}_{suffix}"
+        kw.setdefault("predicted_label", "HUMAN")
+        kw.setdefault("confidence", 80)
+        kw.setdefault("risk_score", 10)
+        kw.setdefault("data_source", "realtime_sdk")
+        db_session.add(SessionRecord(session_id=sid, site_id=site_id,
+                                     created_at=now - age, **kw))
+        if fb is not None:
+            fb.setdefault("predicted_label", kw["predicted_label"])
+            fb.setdefault("analyst_label", "HUMAN")
+            fb.setdefault("is_correct", True)
+            fb.setdefault("trust_status", "VERIFIED")
+            db_session.add(SessionFeedback(session_id=sid, **fb))
+    db_session.commit()
+    return site_id
+
+
+def _cleanup(db_session, site_id):
+    db_session.query(SessionFeedback).filter(
+        SessionFeedback.session_id.like(f"{site_id}%")).delete(synchronize_session=False)
+    db_session.query(SessionRecord).filter_by(site_id=site_id).delete(synchronize_session=False)
+    db_session.query(SiteRecord).filter_by(site_id=site_id).delete(synchronize_session=False)
+    db_session.commit()
+
+
+def _feedback(client, admin_headers, site_id, **params):
+    params.setdefault("site_id", site_id)
+    r = client.get("/api/v1/stats/feedback", params=params, headers=admin_headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_overview_disclosure_counts_respect_window(client, admin_headers, db_session):
+    site_id = _seed_site(db_session, "p8win", [
+        ("live", timedelta(minutes=10), {}, None),
+        ("old_synth", timedelta(days=10),
+         {"is_synthetic": True, "data_source": "synthetic_demo"}, None),
+        ("recent_synth", timedelta(minutes=5), {"data_source": "Synthetic_Demo"}, None),
+        ("trust_synth", timedelta(minutes=6),
+         {"label_trust": "SYNTHETIC"}, None),
+        ("old_low", timedelta(days=10), {"data_quality": "low_signal"}, None),
+        ("recent_low", timedelta(minutes=5), {"data_quality": "low_signal"}, None),
+        ("future_synth", timedelta(hours=-2),
+         {"is_synthetic": True, "data_source": "synthetic_demo"}, None),
+        ("future_low", timedelta(hours=-2), {"data_quality": "low_signal"}, None),
+    ])
+    try:
+        d = _overview(client, admin_headers, site_id, range="24h")
+        # Case-variant synthetic source and SYNTHETIC label_trust are not live.
+        assert d["total_sessions"] == 1
+        # Only in-window synthetic rows: recent_synth + trust_synth.
+        assert d["synthetic_session_count"] == 2
+        assert d["low_signal_count"] == 1
+
+        d_all = _overview(client, admin_headers, site_id, range="all")
+        assert d_all["total_sessions"] == 1
+        assert d_all["synthetic_session_count"] == 3  # + old, future excluded
+        assert d_all["low_signal_count"] == 2
+
+        d_demo = _overview(client, admin_headers, site_id, range="24h", source="DEMO")
+        assert d_demo["total_sessions"] == 2
+        assert d_demo["synthetic_session_count"] == 2
+        assert d_demo["synthetic_excluded"] is False
+
+        d_live = _overview(client, admin_headers, site_id, range="24h", source="LIVE")
+        assert d_live["total_sessions"] == 1
+        assert d_live["synthetic_session_count"] == 2
+    finally:
+        _cleanup(db_session, site_id)
+
+
+def test_feedback_synthetic_trust_case_variants_and_trusted_real(
+        client, admin_headers, db_session):
+    site_id = _seed_site(db_session, "p8fb", [
+        ("clean", timedelta(minutes=10), {}, {"trust_status": "VERIFIED"}),
+        ("fb_synth_trust", timedelta(minutes=10), {"label_trust": "VERIFIED"},
+         {"trust_status": "SYNTHETIC"}),
+        ("case_source", timedelta(minutes=10), {"data_source": "Synthetic_Demo"},
+         {"trust_status": "REVIEWED"}),
+        ("sess_trust", timedelta(minutes=10), {"label_trust": "synthetic"},
+         {"trust_status": "REVIEWED"}),
+        ("flag_synth", timedelta(minutes=10),
+         {"is_synthetic": True, "data_source": "synthetic_demo"},
+         {"trust_status": "REVIEWED"}),
+        ("lower_trust", timedelta(minutes=10), {}, {"trust_status": "synthetic"}),
+        ("unscorable", timedelta(minutes=10), {},
+         {"analyst_label": "UNCERTAIN", "is_correct": False, "trust_status": "REVIEWED"}),
+    ])
+    try:
+        d = _feedback(client, admin_headers, site_id, include_synthetic="false")
+        assert d["total_verified"] == 2  # clean + unscorable only
+        assert d["scorable_count"] == 1
+        assert d["unscorable_count"] == 1
+        assert d["correct_count"] == 1
+        assert d["accuracy_pct"] == 100.0
+        assert d["synthetic_excluded_count"] == 5
+        assert d["synthetic_included_count"] == 0
+        # VERIFIED/REVIEWED on non-synthetic sessions only (main semantics,
+        # minus synthetic sessions): clean + unscorable.
+        assert d["trusted_real_verified"] == 2
+
+        # Default remains include-synthetic for API compatibility, disclosed.
+        d_def = _feedback(client, admin_headers, site_id)
+        assert d_def["include_synthetic"] is True
+        assert d_def["total_verified"] == 7
+        assert d_def["synthetic_included_count"] == 5
+        assert d_def["trusted_real_verified"] == 2
+        assert d_def["scorable_count"] == 6
+    finally:
+        _cleanup(db_session, site_id)
+
+
+def test_feedback_range_and_source_scope(client, admin_headers, db_session):
+    site_id = _seed_site(db_session, "p8scope", [
+        ("recent", timedelta(minutes=10), {}, {}),
+        ("old", timedelta(days=10), {},
+         {"analyst_label": "TRADITIONAL_AUTOMATION", "is_correct": False}),
+        ("chrome", timedelta(minutes=10), {"data_source": "chrome_extension"}, {}),
+        ("demo", timedelta(minutes=10),
+         {"is_synthetic": True, "data_source": "synthetic_demo"},
+         {"trust_status": "SYNTHETIC"}),
+    ])
+    try:
+        d = _feedback(client, admin_headers, site_id, range="24h",
+                      include_synthetic="false")
+        assert d["range"] == "24h"
+        assert d["total_verified"] == 2  # recent + chrome; old out of window
+        assert d["accuracy_pct"] == 100.0
+
+        d_all = _feedback(client, admin_headers, site_id, range="all",
+                          include_synthetic="false")
+        assert d_all["total_verified"] == 3
+        assert d_all["accuracy_pct"] == 66.67
+
+        d_src = _feedback(client, admin_headers, site_id, range="24h",
+                          source="realtime_sdk", include_synthetic="false")
+        assert d_src["source"] == "realtime_sdk"
+        assert d_src["total_verified"] == 1
+
+        # Explicit DEMO view shows synthetic accuracy, disclosed as included.
+        d_demo = _feedback(client, admin_headers, site_id, range="24h",
+                           source="DEMO", include_synthetic="false")
+        assert d_demo["total_verified"] == 1
+        assert d_demo["synthetic_included_count"] == 1
+        assert d_demo["include_synthetic"] is True
+        assert d_demo["trusted_real_verified"] == 0
+
+        d_live = _feedback(client, admin_headers, site_id, range="24h",
+                           source="LIVE", include_synthetic="false")
+        assert d_live["total_verified"] == 2
+
+        r = client.get("/api/v1/stats/feedback",
+                       params={"site_id": site_id, "range": "bogus"},
+                       headers=admin_headers)
+        assert r.status_code == 422
+    finally:
+        _cleanup(db_session, site_id)
+
+
+def test_dashboard_other_slice_prop_bar_and_feedback_race_guard():
+    js = (ROOT / "apps/web/public/dashboard.js").read_text()
+    html = (ROOT / "apps/web/templates/dashboard.html").read_text()
+    # Donut includes Other so slices sum to the centre total.
+    assert '"Other"' in js
+    assert "data.other_count" in js
+    # Prop-bar / share % must not fold Other into Uncertain.
+    assert "(data.uncertain_pct || 0) + (data.other_pct || 0)" not in js
+    assert 'id="prop-bar-other"' in html
+    assert 'id="dist-other-val"' in html
+    assert ">Other<" in html
+    # Feedback KPI is range/source scoped, labelled, and race-guarded.
+    assert "feedbackFetchToken" in js
+    assert "invalidateFeedbackStats" in js
+    assert 'params.set("range", capturedRange)' in js
+    assert 'params.set("source", capturedSource)' in js
+    assert "feedbackScopeLabel" in js
+    assert "unavailable" in js
