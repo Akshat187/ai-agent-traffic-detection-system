@@ -587,6 +587,33 @@ def extract_all_features(session_data: Dict[str, Any]) -> Dict[str, Any]:
 
     prog_count = sum(1 for k in kb_evs if k.get("is_programmatic") is True)
     programmatic_input_ratio = round(prog_count / len(kb_evs), 4) if kb_evs else 0.0
+
+    # Same-event linkage: count only keyboard events that are themselves
+    # an untrusted programmatic value-set/insert. Session-wide aggregation
+    # of untrusted_count + prog_count cannot distinguish script-set input
+    # from unrelated human signals (a synthetic site click plus trusted
+    # autofill, or one synthetic keydown with no insertion at all), so the
+    # diluted-injection rule keys off this count, never the aggregate.
+    # Note an extension password-manager fill or site prefill produces the
+    # identical same-event signature; the engine therefore caps an
+    # uncorroborated diluted flag at UNCERTAIN/challenge (see engine.py).
+    def _is_synthetic_value_set(k: Dict[str, Any]) -> bool:
+        if k.get("is_trusted") is not False or k.get("is_programmatic") is not True:
+            return False
+        if k.get("is_paste"):
+            return False
+        input_type = str(k.get("input_type") or "")
+        if "paste" in input_type.lower():
+            return False
+        if input_type == "synthetic_value_set":
+            return True
+        try:
+            length_delta = abs(float(k.get("length_delta") or 0))
+        except (TypeError, ValueError):
+            length_delta = 0.0
+        return length_delta > 1 or (input_type.startswith("insert") and length_delta >= 1)
+
+    synthetic_injection_count = sum(1 for k in kb_evs if _is_synthetic_value_set(k))
     scroll_to_click_ratio = round(len(scroll_evs) / max(1, len(click_evs)), 4) if (scroll_evs or click_evs) else 0.0
 
     features = {
@@ -614,6 +641,8 @@ def extract_all_features(session_data: Dict[str, Any]) -> Dict[str, Any]:
         # by typing the rest of the form "organically" (stealth humanizer).
         "programmatic_input_count": prog_count,
         "programmatic_input_ratio": programmatic_input_ratio,
+        # Same-event untrusted programmatic value-sets only (see above).
+        "synthetic_input_injection_count": synthetic_injection_count,
         # Expose both durations for dashboard display and diagnostics
         "active_duration_ms": round(effective_duration_ms, 2),
         # Override duration_ms in features dict with effective value so rules.py

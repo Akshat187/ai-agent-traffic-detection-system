@@ -113,9 +113,16 @@ class RuleEngine:
         # types 86 keys organically scores ratio 0.011 and evaded both
         # rules (real dev/test misses, risk 0.0). Absolute counts close
         # that hole, tiered by false-positive risk:
-        #  - untrusted AND programmatic (>=1 each): script-set input
-        #    (synthetic_value_set). Physical typing cannot produce an
-        #    isTrusted=false input event, so this is hard evidence.
+        #  - same-event synthetic value-set (>=1): one keyboard event that
+        #    is itself untrusted + programmatic with value-set/insert
+        #    evidence (synthetic_input_injection_count, features.py).
+        #    Session-wide untrusted+programmatic aggregation is NOT used:
+        #    a synthetic site click plus trusted autofill, or a single
+        #    synthetic keydown with no insertion, must not combine into
+        #    "injection". Even same-event evidence is not conclusive —
+        #    extension password-manager fills and site prefill share the
+        #    signature — so the engine caps an uncorroborated diluted
+        #    flag at UNCERTAIN/challenge rather than AUTOMATION.
         #  - programmatic only, trusted: multi-char insert can be
         #    autofill / password manager / IME / dictation, so it is
         #    supporting evidence only and never floors the score.
@@ -130,9 +137,12 @@ class RuleEngine:
             "programmatic_input_count",
             round(prog_input_ratio * key_count) if key_count else (1 if prog_input_ratio > 0 else 0),
         )
+        # No aggregate fallback: feature dicts without the same-event
+        # count (legacy/hand-built) get no diluted flag, fail-safe
+        # against the aggregation false positive.
+        synthetic_injection_count = features.get("synthetic_input_injection_count", 0) or 0
         diluted_synthetic_injection = (
-            untrusted_count >= 1
-            and prog_count >= 1
+            synthetic_injection_count >= 1
             and untrusted_ratio <= 0.30
             and prog_input_ratio <= 0.50
         )
@@ -234,15 +244,17 @@ class RuleEngine:
             mitigations.append("NATURAL_COGNITIVE_DWELL_TIME")
 
         rule_score = max(0.0, min(100.0, risk))
-        if diluted_synthetic_injection:
+        if synthetic_injection_count >= 1:
             # Human mitigations above (ghost-cursor micro-jitter, organic
             # keystroke variation, dwell) can subtract ~85 points and
-            # clamp hard synthetic evidence back to 0 — exactly how the
-            # stealth humanizer scored risk 0.0. Curved mouse paths do
-            # not explain away a script-set input event, so floor the
-            # score at the engine's medium automation threshold. The
-            # engine still lets a strong calibrated HUMAN ML prediction
-            # override this, protecting e.g. password-manager users.
+            # clamp same-event synthetic evidence back to 0 — exactly how
+            # the stealth humanizer scored risk 0.0. Curved mouse paths
+            # do not explain away a script-set input event, so floor the
+            # score at the engine's medium threshold. The floor applies
+            # at every ratio, not only the diluted band, so crossing
+            # 0.30/0.50 upward cannot drop the rule score 35 -> 0.
+            # Consequence is the engine's call: strong HUMAN ML rescues,
+            # uncorroborated diluted evidence caps at UNCERTAIN.
             rule_score = max(rule_score, 35.0)
         return round(rule_score, 2), flags, mitigations
 

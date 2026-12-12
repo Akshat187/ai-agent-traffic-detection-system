@@ -417,6 +417,7 @@ def test_diluted_synthetic_injection_not_erased_by_mitigations():
     score, flags, _ = RuleEngine().evaluate(_humanised_features(
         untrusted_event_count=1, untrusted_event_ratio=0.011,
         programmatic_input_count=1, programmatic_input_ratio=0.0115,
+        synthetic_input_injection_count=1,
     ))
     assert "DILUTED_SYNTHETIC_INPUT_INJECTION" in flags
     assert "UNTRUSTED_SYNTHETIC_EVENTS" in flags
@@ -464,6 +465,169 @@ def test_programmatic_input_count_feature_exposed():
     assert feats["programmatic_input_count"] == 1
     assert feats["untrusted_event_count"] == 1
     assert feats["programmatic_input_ratio"] < 0.02
+
+
+def _session_with_keyboard(keyboard_events, click_events=None):
+    return {
+        "session_id": "linkage_001", "task": "general", "duration_ms": 9000.0,
+        "browser_signals": {"webdriver": False, "pointer_type": "mouse"},
+        "mouse_events": [], "click_events": click_events or [],
+        "scroll_events": [], "task_actions": [],
+        "keyboard_events": keyboard_events + [
+            {"t": 1000 + i * 110, "interval": 110, "hold": 60, "is_paste": False,
+             "is_trusted": True, "is_programmatic": False}
+            for i in range(86)
+        ],
+    }
+
+
+def test_synthetic_injection_count_requires_same_event_linkage():
+    """Separate-event aggregation and keydown-only must not count as
+    injection; a same-event synthetic value-set must."""
+    # Synthetic site click + trusted autofill insert (separate events)
+    feats = extract_all_features(_session_with_keyboard(
+        [{"t": 100, "interval": 0, "hold": 0, "is_paste": False,
+          "is_trusted": True, "is_programmatic": True,
+          "input_type": "programmatic_insert", "length_delta": 12}],
+        click_events=[{"x": 10, "y": 10, "t": 50,
+                       "target_category": "button", "is_trusted": False}],
+    ))
+    assert feats["untrusted_event_count"] == 1
+    assert feats["programmatic_input_count"] == 1
+    assert feats["synthetic_input_injection_count"] == 0
+
+    # Single synthetic keydown: untrusted+programmatic, no insertion
+    feats = extract_all_features(_session_with_keyboard(
+        [{"t": 100, "interval": 0, "hold": 0, "is_paste": False,
+          "is_trusted": False, "is_programmatic": True}],
+    ))
+    assert feats["synthetic_input_injection_count"] == 0
+
+    # Same-event synthetic value-set (script-set / extension fill shape)
+    feats = extract_all_features(_session_with_keyboard(
+        [{"t": 100, "interval": 0, "hold": 0, "is_paste": False,
+          "is_trusted": False, "is_programmatic": True,
+          "input_type": "synthetic_value_set", "length_delta": 6}],
+    ))
+    assert feats["synthetic_input_injection_count"] == 1
+
+
+def test_separate_event_aggregation_is_not_diluted_injection():
+    """untrusted>=1 + programmatic>=1 session-wide, with no same-event
+    value-set, is supporting evidence only — no flag, no floor."""
+    score, flags, _ = RuleEngine().evaluate(_humanised_features(
+        untrusted_event_count=1, untrusted_event_ratio=0.011,
+        programmatic_input_count=1, programmatic_input_ratio=0.0115,
+        synthetic_input_injection_count=0,
+    ))
+    assert "DILUTED_SYNTHETIC_INPUT_INJECTION" not in flags
+    assert "SINGLE_UNTRUSTED_EVENT" in flags
+    assert "SINGLE_PROGRAMMATIC_INPUT" in flags
+    assert score < 35.0
+
+
+def _engine_with_stub_ml(pred, conf):
+    engine = DecisionEngine()
+    engine.ml.predict = lambda features: (
+        pred, conf, {pred: conf / 100.0, "HUMAN": 1.0 - conf / 100.0}
+    )
+    return engine
+
+
+def _probe_session():
+    return {
+        "session_id": "probe_001", "task": "general",
+        "mouse_events": [{"x": i, "y": i, "t": i * 50} for i in range(10)],
+        "keyboard_events": [{"t": i * 100, "interval": 100, "hold": 60}
+                            for i in range(10)],
+        "click_events": [], "scroll_events": [], "task_actions": [],
+    }
+
+
+def _diluted_feats(**overrides):
+    feats = _humanised_features(
+        untrusted_event_count=1, untrusted_event_ratio=0.011,
+        programmatic_input_count=1, programmatic_input_ratio=0.0115,
+        synthetic_input_injection_count=1,
+    )
+    feats.update(overrides)
+    return feats
+
+
+def test_uncorroborated_diluted_injection_caps_at_uncertain():
+    """Extension-fill/prefill-shaped evidence alone: flagged and
+    challenged (UNCERTAIN, risk 35), never AUTOMATION/risk 50."""
+    verdict = _engine_with_stub_ml("HUMAN", 60.0).evaluate_session(
+        "probe_001", "general", _probe_session(), _diluted_feats(),
+        register_replay=False,
+    )
+    assert "DILUTED_SYNTHETIC_INPUT_INJECTION" in verdict["l1_flags"]
+    assert verdict["final_verdict"] == "UNCERTAIN"
+    assert verdict["risk_score"] == 35.0
+    assert verdict["conflict_analysis"]["override_reason"] == (
+        "diluted_synthetic_injection_uncorroborated"
+    )
+
+
+def test_separate_event_aggregation_verdict_is_human():
+    verdict = _engine_with_stub_ml("HUMAN", 60.0).evaluate_session(
+        "probe_001", "general", _probe_session(),
+        _diluted_feats(synthetic_input_injection_count=0),
+        register_replay=False,
+    )
+    assert verdict["final_verdict"] == "HUMAN"
+    assert verdict["risk_score"] < 35.0
+
+
+def test_strong_human_ml_rescues_diluted_beyond_ratio_caps():
+    """Strong HUMAN ML rescues inside the diluted band even above the
+    old 0.15/0.25 rescue caps (extension-fill human protection)."""
+    verdict = _engine_with_stub_ml("HUMAN", 90.0).evaluate_session(
+        "probe_001", "general", _probe_session(),
+        _diluted_feats(untrusted_event_ratio=0.16,
+                       programmatic_input_ratio=0.26),
+        register_replay=False,
+    )
+    assert verdict["final_verdict"] == "HUMAN"
+
+
+def test_corroborated_diluted_injection_is_automation():
+    """Diluted value-set + scripted agency pacing (real stealth-humanizer
+    shape) remains TRADITIONAL_AUTOMATION even with ML HUMAN 60."""
+    verdict = _engine_with_stub_ml("HUMAN", 60.0).evaluate_session(
+        "probe_001", "general", _probe_session(),
+        _diluted_feats(adaptation_score=0.67),
+        register_replay=False,
+    )
+    assert verdict["final_verdict"] == "TRADITIONAL_AUTOMATION"
+    assert verdict["risk_score"] >= 50.0
+
+
+@pytest.mark.parametrize("overrides,expected", [
+    ({"untrusted_event_ratio": 0.30}, "UNCERTAIN"),
+    ({"untrusted_event_ratio": 0.31}, "TRADITIONAL_AUTOMATION"),
+    ({"programmatic_input_ratio": 0.50}, "UNCERTAIN"),
+    ({"programmatic_input_ratio": 0.51}, "TRADITIONAL_AUTOMATION"),
+    ({"untrusted_event_ratio": 1.0, "programmatic_input_ratio": 1.0,
+      "key_event_count": 1}, "TRADITIONAL_AUTOMATION"),
+])
+def test_synthetic_injection_floor_continuous_across_ratio_boundaries(overrides, expected):
+    """P3 boundary continuity: rule score never drops 35 -> 0 when ratios
+    cross 0.30/0.50 upward or on a 1-of-1 short form. Inside the diluted
+    band uncorroborated evidence caps at UNCERTAIN; above it the engine
+    ratio triggers classify TRADITIONAL_AUTOMATION."""
+    feats = _diluted_feats(**overrides)
+    score, flags, _ = RuleEngine().evaluate(feats)
+    assert score >= 35.0
+    verdict = _engine_with_stub_ml("HUMAN", 60.0).evaluate_session(
+        "probe_001", "general", _probe_session(), feats,
+        register_replay=False,
+    )
+    assert verdict["final_verdict"] == expected
+    if expected == "TRADITIONAL_AUTOMATION":
+        assert verdict["risk_score"] >= 50.0
+    else:
+        assert verdict["risk_score"] == 35.0
 
 
 def test_ghost_cursor_agency_demotes_human_to_uncertain(monkeypatch):

@@ -645,15 +645,24 @@ class DecisionEngine:
             or is_artificial_jitter
         )
 
+        # Diluted same-event synthetic injection (rules.py): one script-set
+        # value among organic typing. Extension password-manager fills and
+        # site prefill share this exact signature, so on its own it is
+        # challenge evidence, not automation proof (see cap below).
+        diluted_injection = "DILUTED_SYNTHETIC_INPUT_INJECTION" in rule_flags
+
         # Calibrated ML strength flags (tuned against dev/real conflicts rather than blind overrides)
+        # Within the diluted band (ratios already <=0.30/<=0.50) a strong
+        # HUMAN ML prediction rescues regardless of the tighter 0.15/0.25
+        # caps, which otherwise made rescue impossible for exactly the
+        # password-manager-shaped sessions it exists to protect.
         strong_human_ml = (
             ml_pred == "HUMAN"
             and ml_conf >= th["ml_human_override_conf"]
             and not features.get("webdriver_flag")
             and not is_artificial_jitter
             and not has_robotic_hold
-            and untrusted_ratio <= 0.15
-            and prog_input_ratio <= 0.25
+            and ((untrusted_ratio <= 0.15 and prog_input_ratio <= 0.25) or diluted_injection)
         )
         strong_agentic_ml = (
             ml_pred == "AGENTIC_AI"
@@ -752,9 +761,52 @@ class DecisionEngine:
             replay_sim >= 0.995
             or (not strong_organic_human and not strong_human_ml)
         )
+        # Scripted task pacing (the ghost-cursor agency pattern without
+        # the micro-correction bound): planning pauses, segmented
+        # navigation, adaptation, late first action, smooth curved path.
+        # Alone it only demotes to UNCERTAIN (ghost heuristic, flag-gated);
+        # combined with a same-event synthetic value-set it corroborates
+        # automation — that combination is the real stealth-humanizer
+        # shape (dev traces st_mx1nnj40/st_mx4f09vk, ML HUMAN 71-73).
+        scripted_agency_pattern = (
+            planning_pause_ratio > 0.80
+            and nav_segments >= 4
+            and adaptation_score >= 0.6
+            and features.get("first_action_delay_ms", 0) > 3000
+            and straightness < 0.25
+            and features.get("mouse_event_count", 0) >= 50
+            and features.get("click_count", 0) >= 3
+            and not is_touch_human
+            and not is_keyboard_human
+            and not features.get("webdriver_flag")
+        )
+        # A diluted flag with no independent corroboration must not reach
+        # TRADITIONAL_AUTOMATION/risk>=50 on aggregation alone: extension
+        # password-manager fill and site prefill are indistinguishable
+        # from script-set input at the event level. Cap it at
+        # UNCERTAIN/challenge (branch below) until real-human FP data
+        # exists. Corroboration = any independent automation evidence.
+        diluted_corroborated = (
+            bool(features.get("webdriver_flag"))
+            or is_artificial_jitter
+            or has_scripted_input
+            or effective_replay
+            or scripted_agency_pattern
+            or rule_score >= th["rule_automation_high"]
+            or (path_len > 100 and straightness > th["linear_straightness_med"]
+                and features.get("micro_corrections", 0) <= 1 and ml_pred != "HUMAN")
+            or (ml_pred in ("TRADITIONAL_AUTOMATION", "AGENTIC_AI")
+                and ml_conf >= th["ml_automation_conf"])
+            or (features.get("duration_ms", 1000) < 500
+                and features.get("total_event_count", 0) >= 5)
+        )
+        diluted_only_challenge = (
+            diluted_injection and not diluted_corroborated and not strong_human_ml
+        )
         rule_automation_trigger = (
             rule_score >= th["rule_automation_high"]
-            or (rule_score >= th["rule_automation_med"] and not strong_human_ml)
+            or (rule_score >= th["rule_automation_med"]
+                and not strong_human_ml and not diluted_only_challenge)
         )
         linear_script_trigger = (
             path_len > 100
@@ -797,18 +849,9 @@ class DecisionEngine:
         # touch / keyboard-only / strong-organic humans are exempt.
         suspicious_ghost_cursor_agency = (
             self.enable_ghost_cursor_heuristic
-            and planning_pause_ratio > 0.80
-            and nav_segments >= 4
-            and adaptation_score >= 0.6
-            and features.get("first_action_delay_ms", 0) > 3000
+            and scripted_agency_pattern
             and features.get("micro_corrections", 0) <= 6
-            and straightness < 0.25
-            and features.get("mouse_event_count", 0) >= 50
-            and features.get("click_count", 0) >= 3
-            and not is_touch_human
-            and not is_keyboard_human
             and not strong_organic_human
-            and not features.get("webdriver_flag")
         )
 
         # Calibrated confidence computation:
@@ -818,7 +861,7 @@ class DecisionEngine:
             top_prob = ml_probs.get(ml_pred, 0.5)
             calibrated_conf = top_prob * 100.0 if top_prob <= 1.0 else top_prob
 
-        if is_agentic_profile:
+        if is_agentic_profile and not diluted_only_challenge:
             final_verdict = "AGENTIC_AI"
             c_target = ml_probs.get("AGENTIC_AI", calibrated_conf / 100.0) * 100.0 if ml_probs else calibrated_conf
             heuristic_conf = min(94.0, max(55.0, 38.0 + (risk_score * 0.93)))
@@ -869,6 +912,23 @@ class DecisionEngine:
                 fallback_used = True
                 if ml_pred != "UNCERTAIN":
                     override_reason = "webdriver_low_ml_confidence"
+
+        elif diluted_only_challenge:
+            # Same-event synthetic value-set with no independent
+            # corroboration: flagged and challenged, never automation.
+            # Extension password-manager fill / site prefill share this
+            # signature; real-human FP rate is unmeasured.
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "diluted_synthetic_injection_uncorroborated"
+            contributing_signals.append(
+                "Diluted synthetic input injection without corroborating "
+                "automation evidence — indistinguishable from extension "
+                "password-manager fill or site prefill, so challenged "
+                "rather than classified as automation"
+            )
 
         elif suspicious_ghost_cursor_agency and ml_pred == "HUMAN":
             # See definition above: demote confident HUMAN to UNCERTAIN
