@@ -6,17 +6,24 @@ automatically.
 
 ## Pre-deploy checklist
 
-1. `ENVIRONMENT=production python scripts/check_deployment.py` — must exit 0.
-   It rejects placeholder/short secrets, `DEBUG=true`, demo seeding,
-   insecure webhook flags, non-HTTPS `PUBLIC_BASE_URL`, wildcard CORS or
-   extension origins, missing admin credentials, and invalid numerics.
-   It never prints secret values.
-2. Required production env: `ADMIN_PASSWORD_HASH` (or `ADMIN_PASSWORD`),
-   `ADMIN_API_KEY`, `ADMIN_SESSION_SECRET` (≥32 chars, explicit — do not
-   rely on derivation), `COOKIE_SECURE=true`, `PUBLIC_BASE_URL=https://…`,
-   explicit `CORS_ORIGINS`, `DEFAULT_SITE_ALLOWED_ORIGINS`, and
-   `EXTENSION_ALLOWED_ORIGINS=chrome-extension://<id>` (never a wildcard).
-   See `.env.example` for the full inventory.
+1. `python scripts/check_deployment.py` — must exit 0. It validates as
+   production by default (non-production requires `--allow-nonproduction`
+   plus an explicit development environment), and the Docker image runs it
+   before starting the server. It rejects placeholder/weak/repeated
+   secrets, `DEBUG=true`, demo seeding, anonymous ingest, insecure/private
+   webhook flags, super-admin MFA enforcement off, non-HTTPS or local
+   `PUBLIC_BASE_URL`, wildcard/placeholder/non-HTTPS CORS, default-site or
+   extension origins, weak admin credentials, and invalid/out-of-range
+   numerics. It never prints secret values.
+2. Required production env: strong `ADMIN_PASSWORD_HASH` (or strong
+   `ADMIN_PASSWORD`) **and** `ADMIN_API_KEY` (≥32 chars, non-repeated),
+   `ADMIN_SESSION_SECRET` (≥32 chars, explicit — do not rely on
+   derivation), `COOKIE_SECURE=true` (only `true`/`1` count),
+   `ENFORCE_SUPER_ADMIN_MFA=true` (enrol super-admin MFA before enabling),
+   `PUBLIC_BASE_URL=https://…` (public host, no path), explicit public-HTTPS
+   `CORS_ORIGINS` and `DEFAULT_SITE_ALLOWED_ORIGINS`, and
+   `EXTENSION_ALLOWED_ORIGINS=chrome-extension://<32-char-id>` (never a
+   wildcard or placeholder). See `.env.example` for the full inventory.
 3. **PR #7 breaking changes** (when it merges): anonymous ingest is 401
    unless `ALLOW_ANONYMOUS_INGEST=true`; the extension site is inactive
    until `EXTENSION_ALLOWED_ORIGINS` names the real ID; account links
@@ -59,9 +66,16 @@ python scripts/db_ops.py prune --dir backups --keep 14
 
 - SQLite: WAL-safe online snapshot; manifest (`.manifest.json`) carries
   SHA-256, schema revision, per-table row counts taken from the snapshot
-  itself, and model/threshold digests. PostgreSQL: `pg_dump --format=custom`
-  (requires `pg_dump`/`pg_restore` on PATH; verify refuses to pass on
-  checksum alone when `pg_restore` is missing).
+  itself, and model/threshold digests. Verify rejects unknown formats,
+  schema/model/threshold digest mismatches, and empty databases.
+  PostgreSQL: inventory and `pg_dump --format=custom` share one exported
+  repeatable-read snapshot (requires `pg_dump`/`pg_restore` on PATH;
+  credentials are passed via `PG*` environment, never argv). PG verify is
+  checksum + manifest + `pg_restore --list` TOC; data pages are validated
+  by the count/schema check during restore. The manifest is
+  unauthenticated: it detects accidental corruption and inconsistent
+  tampering, not an attacker who can rewrite both backup and manifest —
+  protect/encrypt backups and store copies off-host.
 - Schedule: at least daily, plus pre-deploy. Copy backups **off the host**
   (object storage with versioning); a backup on the same volume as the DB
   is not disaster recovery. Encrypt at rest — backups contain session
@@ -70,8 +84,10 @@ python scripts/db_ops.py prune --dir backups --keep 14
   nonces — rebuildable), the WebSocket DB-outage spool directory
   (`WS_DB_SPOOL_DIR`, transient), and environment secrets (store those in
   the platform secret manager / password manager, separately).
-- Retention: `prune --keep N` deletes only manifest-bearing backups
-  beyond the N newest. Suggested: 14 daily + 8 weekly off-host.
+- Retention: `prune --keep N [--dry-run]` deletes only fully validated
+  backup/manifest pairs beyond the N newest by manifest creation time,
+  after verifying the newest survivor. A single `--keep N` cannot express
+  tiered retention; implement 14 daily + 8 weekly in the off-host store.
 
 ## Restore drill (do this quarterly, on a throwaway target)
 
@@ -83,9 +99,12 @@ DATABASE_URL=sqlite:////tmp/restore-drill.db \
 
 Restore verifies checksum + integrity first, snapshots the current target
 to `<db>.pre_restore.bak`, restores, and checks restored row counts match
-the manifest. For PostgreSQL it runs `pg_restore --clean --if-exists` and
-verifies counts afterwards — there is no automatic safety snapshot for
-Postgres, so snapshot the target first. Never restore over a running
+the manifest. For PostgreSQL it takes a safety `pg_dump` beside the backup
+(that directory must be writable; target database must already exist),
+then runs `pg_restore --clean --if-exists --single-transaction
+--exit-on-error`, checks counts/schema, and rolls back from the safety
+snapshot on failure or mismatch. Cross-format restores are refused.
+Never restore over a running
 app's database; stop writers first. After a real restore: run
 `alembic upgrade head`, start the app, check `/readyz`, and confirm the
 model digest matches the manifest.
@@ -108,3 +127,10 @@ model digest matches the manifest.
    (invalidates sessions), admin password, and site API keys; check audit log.
 4. Single points of failure today: one DB, one Redis (optional), one
    host/volume for SQLite + spool, in-process retrain lock (Phase 3 note).
+
+## Verification status
+
+The Docker image has not been build-verified in the development
+environment (Docker absent); build and smoke-test it in CI/staging before
+production use. PostgreSQL backup/restore paths are fake-binary tested
+locally and need live-PostgreSQL confirmation in CI/staging.

@@ -1,3 +1,9 @@
+# Local development stack ONLY: bound to loopback, explicitly non-production.
+# The image defaults to ENVIRONMENT=production with a strict startup config
+# check; this file opts out explicitly (ENVIRONMENT=development +
+# SENTINELTRACE_ALLOW_NONPRODUCTION_STARTUP=true) so a copied .env.example
+# boots locally. For production, run the image directly with real production
+# env (see DEPLOYMENT.md) -- do not expose this compose stack.
 services:
   sentineltrace-app:
     build:
@@ -10,8 +16,14 @@ services:
       - path: ../.env
         required: false
     environment:
+      # These override ../.env so the local stack stays consistent:
+      # PORT must match the fixed loopback mapping and healthcheck below.
+      - ENVIRONMENT=development
+      - SENTINELTRACE_ALLOW_NONPRODUCTION_STARTUP=true
+      - PORT=8000
       - DATABASE_URL=sqlite:////app/data/sentineltrace.db
       - DEBUG=false
+      - COOKIE_SECURE=false
       - WS_DB_SPOOL_DIR=/app/.sentineltrace_spool
     volumes:
       - sentineltrace_data:/app/data

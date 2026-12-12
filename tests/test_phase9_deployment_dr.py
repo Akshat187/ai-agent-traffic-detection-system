@@ -12,16 +12,30 @@ ROOT = Path(__file__).resolve().parent.parent
 GOOD_PROD = {
     "ENVIRONMENT": "production",
     "DEBUG": "false",
-    "DATABASE_URL": "postgresql://u:p@db:5432/sentinel",
-    "ADMIN_PASSWORD_HASH": "pbkdf2_sha256$600000$aa$bb",
-    "ADMIN_API_KEY": "k" * 40,
-    "ADMIN_SESSION_SECRET": "s" * 48,
+    "DATABASE_URL": "postgresql://u:p@db.internal:5432/sentinel",
+    "REDIS_URL": "rediss://cache.sentineltrace.app:6379/0",
+    "ADMIN_USERNAME": "ops-lead-7",
+    "ADMIN_PASSWORD_HASH": (
+        "pbkdf2_sha256$600000$"
+        "3f9a1c7e5b2d8046a1f0c9e8b7d6a5f4$"
+        "9c2e7a41b8d05f63a1c94e72d8b06f5a3c7e91d24b68f0a5c1e97d3b42f86a05"
+    ),
+    "ADMIN_API_KEY": "st-key-9fK2mQ7xR4pL8vN3bT6yH1sD5wZ0aC7e",
+    "ADMIN_SESSION_SECRET": "sess-7Qm2xK9pR4vL8nT3bY6hF1sD5wZ0aC9eG",
     "COOKIE_SECURE": "true",
-    "PUBLIC_BASE_URL": "https://detect.example.com",
-    "CORS_ORIGINS": "https://detect.example.com",
+    "PUBLIC_BASE_URL": "https://detect.sentineltrace.app",
+    "CORS_ORIGINS": "https://detect.sentineltrace.app",
+    "DEFAULT_SITE_ALLOWED_ORIGINS": "https://app.sentineltrace.app",
     "EXTENSION_ALLOWED_ORIGINS": "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
     "ENABLE_DEMO_SEED": "false",
     "DEMO_MODE": "false",
+    "ALLOW_PRIVATE_WEBHOOKS": "false",
+    "ALLOW_INSECURE_WEBHOOKS": "false",
+    "ALLOW_ANONYMOUS_INGEST": "false",
+    "ENFORCE_SUPER_ADMIN_MFA": "true",
+    "TRUST_PROXY_HEADERS": "false",
+    "PORT": "8000",
+    "TELEMETRY_RETENTION_DAYS": "14",
 }
 
 
@@ -29,14 +43,14 @@ def test_good_production_config_passes_without_echoing_secrets():
     result = validate_deployment_config(dict(GOOD_PROD))
     assert result["ok"] is True, result
     assert result["production"] is True
-    assert "s" * 48 not in str(result)
+    assert GOOD_PROD["ADMIN_SESSION_SECRET"] not in str(result)
 
 
 def test_production_config_rejects_unsafe_defaults():
     env = dict(GOOD_PROD, DEBUG="true", COOKIE_SECURE="false",
                EXTENSION_ALLOWED_ORIGINS="chrome-extension://*",
                ADMIN_SESSION_SECRET="change-me", ENABLE_DEMO_SEED="true",
-               PUBLIC_BASE_URL="http://detect.example.com",
+               PUBLIC_BASE_URL="http://detect.sentineltrace.app",
                CORS_ORIGINS="*")
     result = validate_deployment_config(env)
     assert result["ok"] is False
