@@ -56,6 +56,7 @@ from apps.api.auth import (
 )
 from apps.api.config import settings
 from apps.api.mailer import send_auth_email
+from apps.api.security import resolve_public_origin
 from packages.database.db import get_db
 from packages.database.models import (
     AdminAuditLog,
@@ -91,22 +92,22 @@ def _utcnow() -> datetime:
 
 
 def _public_origin(request: Request) -> str:
-    if settings.PUBLIC_BASE_URL:
-        return settings.PUBLIC_BASE_URL.rstrip("/")
-    if settings.TRUST_PROXY_HEADERS:
-        fwd_host = request.headers.get("x-forwarded-host")
-        if fwd_host:
-            proto = (
-                (
-                    request.headers.get("x-forwarded-proto")
-                    or request.url.scheme
-                    or "https"
-                )
-                .split(",")[0]
-                .strip()
-            )
-            return f"{proto}://{fwd_host.split(',')[0].strip()}".rstrip("/")
-    return str(request.base_url).rstrip("/")
+    # Shared resolver: PUBLIC_BASE_URL wins; otherwise only a validated
+    # rightmost X-Forwarded-Host/Proto (under TRUST_PROXY_HEADERS, which
+    # requires an overwriting/appending proxy -- see security.py) or a
+    # local/test Host may mint account links. Anything else fails closed
+    # instead of building reset/invite links on an attacker host.
+    origin = resolve_public_origin(
+        request,
+        public_base_url=settings.PUBLIC_BASE_URL,
+        trust_proxy_headers=settings.TRUST_PROXY_HEADERS,
+    )
+    if origin is None:
+        raise HTTPException(
+            status_code=503,
+            detail="PUBLIC_BASE_URL must be configured to send account links.",
+        )
+    return origin
 
 
 def _set_session_cookie(
@@ -873,6 +874,11 @@ def forgot_password(
     db: Session = Depends(get_db),
 ):
     """Issues a single-use hashed password reset token with uniform response to prevent enumeration."""
+    # Resolve the link origin BEFORE the user lookup and any DB write: in a
+    # misconfigured deployment (no PUBLIC_BASE_URL, untrusted Host) existing
+    # and nonexistent emails get the identical 503, prior reset tokens stay
+    # valid, and no token is committed-then-discarded.
+    public_origin = _public_origin(request)
     client_ip = extract_client_ip(request)
     try:
         email_clean = normalize_email(payload.email)
@@ -934,7 +940,7 @@ def forgot_password(
         )
         db.commit()
 
-        reset_url = f"{_public_origin(request)}/reset-password?token={raw_token}"
+        reset_url = f"{public_origin}/reset-password?token={raw_token}"
         send_auth_email(
             to_email=user.email,
             subject="SentinelTrace Password Reset",

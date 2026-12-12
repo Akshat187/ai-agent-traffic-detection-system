@@ -26,6 +26,7 @@ from apps.api.config import settings
 from apps.api.security import (
     WebhookValidationError,
     resolve_bool_setting,
+    resolve_public_origin,
     validate_allowed_origins,
     validate_webhook_url,
 )
@@ -48,18 +49,19 @@ router = APIRouter(prefix="/api/v1/sites", tags=["Sites"])
 
 
 def _resolve_public_origin(request: Optional[Request] = None) -> str:
-    """Resolves the deployed SentinelTrace origin used for customer embed snippets."""
-    if settings.PUBLIC_BASE_URL:
-        return settings.PUBLIC_BASE_URL
-    if request is not None:
-        if settings.TRUST_PROXY_HEADERS:
-            forwarded_host = request.headers.get("x-forwarded-host")
-            if forwarded_host:
-                proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
-                host = forwarded_host.split(",")[0].strip()
-                return f"{proto}://{host}".rstrip("/")
-        return str(request.base_url).rstrip("/")
-    return "https://your-sentineltrace-origin"
+    """Resolves the deployed SentinelTrace origin used for customer embed snippets.
+
+    Same trust rules as account links (see security.resolve_public_origin):
+    PUBLIC_BASE_URL wins, else a validated rightmost forwarded host under
+    TRUST_PROXY_HEADERS, else a local/test Host. An untrusted or malformed
+    Host yields the placeholder instead of a poisoned copy-paste snippet.
+    """
+    origin = resolve_public_origin(
+        request,
+        public_base_url=settings.PUBLIC_BASE_URL,
+        trust_proxy_headers=settings.TRUST_PROXY_HEADERS,
+    )
+    return origin or "https://your-sentineltrace-origin"
 
 
 def build_embed_snippet(site_id: str, origin: str, task: str = "general") -> str:

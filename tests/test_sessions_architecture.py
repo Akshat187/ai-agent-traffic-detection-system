@@ -360,7 +360,7 @@ def test_s13_mismatched_visitor_or_site_returns_409(client: TestClient):
 
     # Different site attempts to claim session -> 409
     p3 = make_payload(session_id=s_id, visitor_id=vis_alice, site_id=settings.EXTENSION_SITE_ID, seq=3)
-    r3 = client.post("/api/v1/sessions", json=p3)
+    r3 = client.post("/api/v1/sessions", json=p3, headers={"Origin": "chrome-extension://testextension"})
     assert r3.status_code == 409
 
 
@@ -377,7 +377,7 @@ def test_s14_unregistered_site_rejected_with_400_or_404(client: TestClient):
 def test_s15_chrome_extension_site_ingest(client: TestClient):
     s_id = "ext_st_" + uuid.uuid4().hex[:12]
     p = make_payload(session_id=s_id, site_id=settings.EXTENSION_SITE_ID, task="general")
-    resp = client.post("/api/v1/sessions", json=p)
+    resp = client.post("/api/v1/sessions", json=p, headers={"Origin": "chrome-extension://testextension"})
     assert resp.status_code == 200
     assert resp.json()["session_id"] == s_id
 

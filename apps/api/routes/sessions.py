@@ -85,7 +85,7 @@ def _client_ip(request: Request) -> str:
     if settings.TRUST_PROXY_HEADERS:
         fwd = request.headers.get("x-forwarded-for")
         if fwd:
-            return fwd.split(",")[0].strip()
+            return fwd.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
 
 
@@ -99,8 +99,14 @@ def _validate_site_origin(site: SiteRecord, request: Request, require_origin_whe
     Validates that the incoming request origin is authorized for the given site.
     If allowed_origins is '*', all origins are permitted.
     """
-    if not site.allowed_origins or site.allowed_origins.strip() == "*":
+    if site.allowed_origins and site.allowed_origins.strip() == "*":
         return True
+    if not site.allowed_origins or not site.allowed_origins.strip():
+        # Empty policy is NOT a wildcard: fail closed.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Site '{site.site_id}' has no allowed origins configured.",
+        )
 
     origin = request.headers.get("origin") or request.headers.get("referer") or ""
     if not origin:
@@ -167,6 +173,11 @@ def verify_site_access(
             )
         if not site.is_active:
             raise HTTPException(status_code=403, detail=f"Site '{site.site_id}' is currently deactivated.")
+    elif not resolve_bool_setting("ALLOW_ANONYMOUS_INGEST", settings.ALLOW_ANONYMOUS_INGEST):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="site_id (with an allowed Origin) or a Bearer site API key is required.",
+        )
 
     return site
 
@@ -679,7 +690,7 @@ def record_human_study_consent(
             detail=f"Study consent is restricted to designated study site '{settings.STUDY_SITE_ID}'.",
         )
 
-    if payload.visitor_id and session.visitor_id and payload.visitor_id != session.visitor_id:
+    if session.visitor_id and payload.visitor_id != session.visitor_id:
         raise HTTPException(status_code=403, detail="visitor_id does not match the recorded session.")
 
     existing_consent = db.query(ConsentRecord).filter(ConsentRecord.session_id == session_id).first()

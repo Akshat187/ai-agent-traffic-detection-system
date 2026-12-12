@@ -61,7 +61,7 @@ class MouseEventSchema(BaseModel):
     x: float
     y: float
     t: float  # ms since session start
-    type: str = "move"  # move, down, up
+    type: str = Field("move", max_length=16)  # move, down, up
 
 
 class KeyboardEventSchema(BaseModel):
@@ -85,13 +85,13 @@ class ClickEventSchema(BaseModel):
     x: float
     y: float
     t: float
-    target_category: str = "general"
+    target_category: str = Field("general", max_length=64)
     is_trusted: bool = True
 
 
 class BrowserSignalsSchema(BaseModel):
     webdriver: bool = False
-    pointer_type: Optional[str] = "mouse"
+    pointer_type: Optional[str] = Field("mouse", max_length=32)
     screen_width: int = 1920
     screen_height: int = 1080
     viewport_width: int = 1280
@@ -99,16 +99,26 @@ class BrowserSignalsSchema(BaseModel):
     device_pixel_ratio: float = 1.0
     touch_support: bool = False
     hardware_concurrency: Optional[int] = 4
-    platform: Optional[str] = "Win32"
-    language: Optional[str] = "en-US"
-    user_agent: Optional[str] = ""
+    platform: Optional[str] = Field("Win32", max_length=64)
+    language: Optional[str] = Field("en-US", max_length=32)
+    user_agent: Optional[str] = Field("", max_length=512)
     timezone_offset: Optional[int] = 0
 
 
 class TaskActionSchema(BaseModel):
-    action: str
+    action: str = Field(..., max_length=64)
     t: float
     details: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("details")
+    @classmethod
+    def _bound_details(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        # Unbounded nested details are a storage/DoS vector (500 actions/chunk).
+        import json as _json
+
+        if len(_json.dumps(v, default=str)) > 4096:
+            raise ValueError("task action details too large (max 4096 bytes serialized)")
+        return v
 
 
 class ClientContextSchema(BaseModel):
@@ -494,7 +504,7 @@ class InviteUserRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=255)
     full_name: str = Field(default="", max_length=128)
     role: Literal["super_admin", "admin", "analyst", "viewer"] = "viewer"
-    site_ids: List[str] = Field(default_factory=list)
+    site_ids: List[str] = Field(default_factory=list, max_length=100)
     all_sites_access: bool = False
     can_invite_users: bool = False
 
@@ -510,13 +520,13 @@ class UserUpdateRequest(BaseModel):
     full_name: Optional[str] = Field(default=None, min_length=1, max_length=128)
     role: Optional[Literal["super_admin", "admin", "analyst", "viewer"]] = None
     status: Optional[Literal["active", "inactive", "deactivated", "suspended"]] = None
-    site_ids: Optional[List[str]] = None
+    site_ids: Optional[List[str]] = Field(default=None, max_length=100)
     all_sites_access: Optional[bool] = None
     can_invite_users: Optional[bool] = None
 
 
 class RolePermissionsUpdateRequest(BaseModel):
-    permissions: Dict[str, bool] = Field(..., min_length=1)
+    permissions: Dict[str, bool] = Field(..., min_length=1, max_length=128)
 
 
 class UserSummaryResponse(BaseModel):

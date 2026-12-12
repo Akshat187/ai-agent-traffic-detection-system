@@ -42,7 +42,7 @@ def test_default_sites_never_use_wildcard_and_reject_bad_customer_origins(client
         ext = db.query(SiteRecord).filter_by(site_id=settings.EXTENSION_SITE_ID).first()
         assert meridian is not None and meridian.allowed_origins != "*"
         assert "http://localhost:8000" in meridian.allowed_origins
-        assert ext is not None and ext.allowed_origins == "chrome-extension://*"
+        assert ext is not None and ext.allowed_origins == "" and ext.is_active is False
 
         # Tighten existing '*' default site row when PUBLIC_BASE_URL is configured
         meridian.allowed_origins = "*"
@@ -53,7 +53,7 @@ def test_default_sites_never_use_wildcard_and_reject_bad_customer_origins(client
         db.refresh(meridian)
         db.refresh(ext)
         assert meridian.allowed_origins == "https://sentinel.prod.example"
-        assert ext.allowed_origins == "chrome-extension://*"
+        assert ext.allowed_origins == "" and ext.is_active is False
         hardened_audit = (
             db.query(AdminAuditLog)
             .filter(AdminAuditLog.action == "site.origins.hardened")
@@ -107,9 +107,11 @@ def test_ingest_preflight_blocks_evil_origin_when_no_site_is_wildcard(client, db
     meridian = db_session.query(SiteRecord).filter_by(site_id=settings.DEFAULT_SITE_ID).first()
     ext = db_session.query(SiteRecord).filter_by(site_id=settings.EXTENSION_SITE_ID).first()
     orig_m, orig_e = meridian.allowed_origins, ext.allowed_origins
+    orig_active = ext.is_active
     try:
         meridian.allowed_origins = "https://official.example"
         ext.allowed_origins = "chrome-extension://*"
+        ext.is_active = True
         db_session.commit()
 
         evil_opt = client.options(
@@ -127,6 +129,7 @@ def test_ingest_preflight_blocks_evil_origin_when_no_site_is_wildcard(client, db
     finally:
         meridian.allowed_origins = orig_m
         ext.allowed_origins = orig_e
+        ext.is_active = orig_active
         db_session.commit()
 
 

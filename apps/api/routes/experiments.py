@@ -391,7 +391,6 @@ def _run_experiments_impl(
     }
 
 
-@router.get("/run")
 @router.post("/run")
 def run_experiments(
     request: Request,
@@ -462,16 +461,15 @@ def get_latest_experiments(
             "feature_importance": combined_rec.feature_importance or best_rec.feature_importance or [],
             "confusion_matrix": best_rec.confusion_matrix or [],
         }
-    if not admin.has_permission("experiments.run"):
-        return {
-            "status": "empty",
-            "data_provenance": "real_computed",
-            "total_sessions": 0,
-            "experiments": [],
-            "feature_importance": [],
-            "confusion_matrix": [],
-        }
-    return _run_experiments_impl(random_seed=42, db=db, principal=admin)
+    # A GET must not run experiments or write history (CSRF + cost).
+    return {
+        "status": "empty",
+        "data_provenance": "real_computed",
+        "total_sessions": 0,
+        "experiments": [],
+        "feature_importance": [],
+        "confusion_matrix": [],
+    }
 
 
 @router.get("/history")

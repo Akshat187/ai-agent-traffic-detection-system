@@ -1132,7 +1132,7 @@ function renderRecentOverviewTable(sessions) {
 
     return `
       <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" onclick="inspectSession('${s.session_id}')">
-        <td class="py-3 px-4 font-mono font-semibold text-blue-400">${s.session_id.substring(0, 14)}</td>
+        <td class="py-3 px-4 font-mono font-semibold text-blue-400">${escapeHTML(String(s.session_id).substring(0, 14))}</td>
         <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${labelShort}</span></td>
         <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
         <td class="py-3 px-4 font-mono text-slate-300">${s.confidence.toFixed(0)}%</td>
@@ -1230,7 +1230,7 @@ function applySessionFilters() {
 
     return `
       <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" onclick="inspectSession('${s.session_id}')">
-        <td class="py-3 px-4 font-mono font-semibold text-blue-400">${s.session_id.substring(0, 16)}</td>
+        <td class="py-3 px-4 font-mono font-semibold text-blue-400">${escapeHTML(String(s.session_id).substring(0, 16))}</td>
         <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${labelShort}</span></td>
         <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
         <td class="py-3 px-4 font-mono text-slate-300">${s.confidence.toFixed(0)}%</td>
@@ -1733,7 +1733,7 @@ function updateExplorerDropdown(sessions) {
   const curr = select.value || pendingExplorerSessionId || selectedSession?.session?.session_id || "";
   select.innerHTML = '<option value="">Choose session to explore...</option>' +
     sessions.map(s => {
-      const shortId = s.session_id.length > 16 ? `${s.session_id.substring(0, 16)}…` : s.session_id;
+      const shortId = s.session_id.length > 16 ? `${escapeHTML(String(s.session_id).substring(0, 16))}…` : s.session_id;
       const when = s.created_at ? formatActivityTimestamp(s.created_at, { short: true }) : "";
       const meta = [s.predicted_label, s.task, when].filter(Boolean).join(" · ");
       return `<option value="${escapeHTML(s.session_id)}">${escapeHTML(shortId)}${meta ? ` — ${escapeHTML(meta)}` : ""}</option>`;
@@ -2356,7 +2356,7 @@ async function fetchSystemHealth() {
     if (dbTitle) dbTitle.textContent = dbInfo.backend || "SQLite";
     if (dbMeta) {
       const dbOk = dbInfo.status === "healthy";
-      dbMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${dbOk ? "bg-emerald-400" : "bg-rose-400"}"></span>${dbOk ? `Connected · ${dbInfo.latency_ms ?? 0}ms · ${dbInfo.schema_version || "-"}` : "Unavailable"}`;
+      dbMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${dbOk ? "bg-emerald-400" : "bg-rose-400"}"></span>${dbOk ? `Connected · ${dbInfo.latency_ms ?? 0}ms · ${escapeHTML(String(dbInfo.schema_version || "-"))}` : "Unavailable"}`;
       dbMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${dbOk ? "text-emerald-400" : "text-rose-400"}`;
     }
 
@@ -2374,7 +2374,7 @@ async function fetchSystemHealth() {
         rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span>Not Configured (DB Sync)`;
         rMeta.className = "text-[11px] font-mono text-slate-400 flex items-center gap-1.5";
       } else if (rInfo.status === "healthy") {
-        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy · ${rInfo.latency_ms ?? 0}ms · ${rtInfo.pubsub_status || "connected"}`;
+        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy · ${rInfo.latency_ms ?? 0}ms · ${escapeHTML(String(rtInfo.pubsub_status || "connected"))}`;
         rMeta.className = "text-[11px] font-mono text-emerald-400 flex items-center gap-1.5";
       } else {
         rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span>Unavailable · DB Fallback`;
@@ -2386,8 +2386,8 @@ async function fetchSystemHealth() {
     const mlMeta = document.getElementById("health-ml-meta");
     if (mlTitle) mlTitle.textContent = `${mlInfo.model_name || "ExtraTrees"} ${mlInfo.model_version || ""}`.trim();
     if (mlMeta) {
-      const mlOk = Boolean(mlInfo.model_trained);
-      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Loaded & Calibrated" : (mlInfo.init_status || "Fallback")}`;
+      const mlOk = mlInfo.status === "healthy" && Boolean(mlInfo.model_trained);
+      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Loaded & Calibrated" : escapeHTML(String(mlInfo.ml_init_error || mlInfo.init_status || "Fallback"))}`;
       mlMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${mlOk ? "text-emerald-400" : "text-amber-400"}`;
     }
 

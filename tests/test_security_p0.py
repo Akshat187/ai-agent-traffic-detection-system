@@ -59,7 +59,6 @@ def test_unauthenticated_dashboard_redirects_to_login():
         ("POST", "/api/v1/model/config", {"straightness_threshold": 0.91}),
         ("POST", "/api/v1/model/retrain", None),
         ("POST", "/api/v1/seed/demo", None),
-        ("GET", "/api/v1/experiments/run", None),
         ("POST", "/api/v1/experiments/run", None),
         ("GET", "/api/v1/experiments/latest", None),
         ("GET", "/api/v1/experiments/history", None),

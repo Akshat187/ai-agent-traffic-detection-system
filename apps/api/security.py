@@ -163,10 +163,184 @@ def origin_matches_policy(origin: Optional[str], allowed_origins: Optional[str])
         if allowed == "chrome-extension://*" and scheme == "chrome-extension":
             return True
         if allowed.startswith("*."):
+            # Scheme-bound: wildcard subdomains match https origins only,
+            # never http or chrome-extension with a matching hostname.
             suffix = allowed[1:]  # e.g. ".example.com"
-            if hostname and hostname.endswith(suffix) and len(hostname) > len(suffix):
+            if scheme == "https" and hostname and hostname.endswith(suffix) and len(hostname) > len(suffix):
                 return True
     return False
+
+
+_WILDCARD_ORIGIN_TOKENS = frozenset({"*", "chrome-extension://*"})
+
+
+def origin_policy_tokens(raw: Optional[str]) -> List[str]:
+    """Normalised (stripped, lower-cased) tokens of a comma origin policy."""
+    if not raw:
+        return []
+    return [
+        tok.strip().rstrip("/").lower()
+        for tok in raw.split(",")
+        if tok.strip().rstrip("/")
+    ]
+
+
+def has_wildcard_origin_token(raw: Optional[str]) -> bool:
+    """True if any token, in any case/position, is a bare/extension wildcard.
+
+    The matcher above lower-cases tokens, so retirement checks must too:
+    ``CHROME-EXTENSION://*`` and ``chrome-extension://*,https://x`` are live
+    wildcards even though neither equals the old exact default string.
+    """
+    return any(tok in _WILDCARD_ORIGIN_TOKENS for tok in origin_policy_tokens(raw))
+
+
+def sanitize_extension_origin_policy(raw: Optional[str]) -> str:
+    """Extension policy with wildcard tokens removed (exact IDs preserved)."""
+    kept = [
+        tok for tok in origin_policy_tokens(raw)
+        if tok not in _WILDCARD_ORIGIN_TOKENS
+    ]
+    return ",".join(dict.fromkeys(kept))
+
+
+_HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+_BRACKETED_IPV6_RE = re.compile(r"^\[([0-9a-fA-F:]+)\](?::([0-9]+))?$")
+_LOCAL_LINK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "testserver"})
+
+
+def _validate_port(raw_port: Optional[str]) -> Optional[str]:
+    if raw_port is None:
+        return ""
+    if not raw_port.isdigit() or (len(raw_port) > 1 and raw_port[0] == "0"):
+        return None
+    port = int(raw_port)
+    if not 1 <= port <= 65535:
+        return None
+    return f":{port}"
+
+
+def validate_host_header_value(raw: Optional[str]) -> Optional[str]:
+    """Strict ``host[:port]`` validation for link-building.
+
+    Rejects userinfo (``@``), path/query/fragment, whitespace/controls,
+    percent-encoding, wildcards, underscores, empty/oversized labels,
+    leading/trailing dots or hyphens, malformed IPv4, unbracketed IPv6,
+    and port anomalies (empty, signed, non-numeric, 0, >65535, repeated).
+    Returns the normalised (lower-cased) host[:port] or ``None``.
+    """
+    if not raw or raw != raw.strip():
+        return None
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        return None
+    if any(ch in raw for ch in "/\\?#@%*_!~'\"<>(){}|&;=+$`^,"):
+        return None
+    if not raw.isascii():
+        return None
+
+    if raw.startswith("["):
+        match = _BRACKETED_IPV6_RE.match(raw)
+        if not match:
+            return None
+        try:
+            addr = ipaddress.IPv6Address(match.group(1))
+        except ValueError:
+            return None
+        port = _validate_port(match.group(2))
+        if port is None:
+            return None
+        return f"[{addr.compressed}]{port}"
+    if "[" in raw or "]" in raw:
+        return None
+
+    parts = raw.split(":")
+    if len(parts) > 2:
+        return None
+    host = parts[0].lower()
+    port = _validate_port(parts[1] if len(parts) == 2 else None)
+    if port is None or not host or len(host) > 253 or host.endswith("."):
+        return None
+    labels = host.split(".")
+    if any(not 1 <= len(label) <= 63 or not _HOST_LABEL_RE.match(label)
+           for label in labels):
+        return None
+    if all(label.isdigit() for label in labels):
+        # Numeric hosts must be a well-formed dotted quad (rejects 127.1,
+        # 999.1.1.1 and leading-zero forms browsers may parse differently).
+        if len(labels) != 4 or any(
+            int(label) > 255 or (len(label) > 1 and label[0] == "0")
+            for label in labels
+        ):
+            return None
+    return f"{host}{port}"
+
+
+def _rightmost_header_token(raw: Optional[str]) -> Optional[str]:
+    """Rightmost comma entry: the one appended by the nearest trusted proxy.
+
+    Client-supplied entries sit to the left when a proxy appends, so the
+    leftmost entry is attacker-controlled (same model as the XFF fix).
+    """
+    if raw is None:
+        return None
+    return raw.split(",")[-1].strip()
+
+
+def resolve_public_origin(
+    request: Any,
+    *,
+    public_base_url: str = "",
+    trust_proxy_headers: bool = False,
+) -> Optional[str]:
+    """Canonical origin for reset/invite/embed links, or ``None`` if unsafe.
+
+    Precedence: ``PUBLIC_BASE_URL`` (operator-configured, always wins) ->
+    validated rightmost ``X-Forwarded-Host``/``Proto`` (only under
+    ``TRUST_PROXY_HEADERS``) -> local/test Host only. Any forwarded-host or
+    proto anomaly returns ``None`` rather than falling back, so callers
+    fail closed instead of minting an attacker-host link.
+
+    Proxy assumption: enabling ``TRUST_PROXY_HEADERS`` requires a proxy
+    that overwrites or appends to ``X-Forwarded-*`` (so the rightmost
+    entry is the proxy's own) and an app port not directly reachable by
+    clients. A pass-through proxy that forwards client-supplied headers
+    unchanged does not satisfy this; set ``PUBLIC_BASE_URL`` instead.
+    """
+    if public_base_url and public_base_url.strip():
+        return public_base_url.strip().rstrip("/")
+    if request is None:
+        return None
+
+    if trust_proxy_headers:
+        fwd_host_raw = request.headers.get("x-forwarded-host")
+        if fwd_host_raw and fwd_host_raw.strip():
+            host = validate_host_header_value(
+                _rightmost_header_token(fwd_host_raw))
+            if host is None:
+                return None
+            fwd_proto_raw = request.headers.get("x-forwarded-proto")
+            if fwd_proto_raw and fwd_proto_raw.strip():
+                proto = (_rightmost_header_token(fwd_proto_raw) or "").lower()
+            else:
+                proto = (request.url.scheme or "https").lower()
+            if proto not in ("http", "https"):
+                return None
+            return f"{proto}://{host}"
+
+    # No canonical origin and no trusted forwarded host: only local/test
+    # Hosts may mint links; anything else is Host-header poisoning.
+    host = validate_host_header_value(
+        (request.headers.get("host") or "").strip()
+        or (request.url.netloc or "")
+    )
+    scheme = (request.url.scheme or "").lower()
+    if host is None or scheme not in ("http", "https"):
+        return None
+    hostname = host.rsplit(":", 1)[0].strip("[]") if not host.startswith("[") \
+        else host[1:].split("]", 1)[0]
+    if hostname not in _LOCAL_LINK_HOSTS:
+        return None
+    return f"{scheme}://{host}"
 
 
 def redact_url_for_log(raw_url: str) -> str:

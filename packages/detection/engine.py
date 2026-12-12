@@ -22,6 +22,7 @@ Signal Hierarchy:
 
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -224,24 +225,94 @@ class DecisionEngine:
         self.conflict_log: List[Dict[str, Any]] = []
         self.ml_init_status = "uninitialized"
         self.ml_init_error: Optional[str] = None
+        self.ml_init_warning: Optional[str] = None
+        # True when an artifact was refused by integrity verification
+        # (tamper/corruption/missing digest). Operator surfaces must show
+        # this as degraded, never as a healthy loaded model.
+        self.ml_integrity_failure = False
+        # "pinned" | "sidecar" | "unverified_allowed" | None
+        self.ml_artifact_verification: Optional[str] = None
         if not skip_bootstrap:
             self._bootstrap_ml()
+
+    def record_model_loaded(self, verification: Optional[str] = None) -> None:
+        """Record a successful artifact load (bootstrap or hot reload)."""
+        self.ml_artifact_verification = verification
+        self.ml_init_error = None
+        self.ml_integrity_failure = False
+        if verification == "unverified_allowed":
+            self.ml_init_status = "loaded_artifact_unverified"
+            self.ml_init_warning = (
+                "Model artifact loaded WITHOUT integrity verification "
+                "(ALLOW_UNVERIFIED_MODEL_ARTIFACT dev allowance)."
+            )
+        else:
+            self.ml_init_status = "loaded_artifact"
+            self.ml_init_warning = None
+
+    def record_model_load_failure(
+        self, error: str, *, integrity_failure: bool = False
+    ) -> None:
+        """Record a refused/failed artifact load so health shows degraded."""
+        self.ml_init_error = error
+        if integrity_failure:
+            self.ml_integrity_failure = True
+
+    def ml_health_status(self) -> Dict[str, Any]:
+        """Honest ML health for operator surfaces (health/readyz/dashboard).
+
+        "healthy" only for a verified loaded artifact or a clean procedural
+        bootstrap with no artifact problem. Any integrity failure, load
+        error, unverified-allowance load, or untrained classifier is
+        "degraded" -- a procedural fallback after tamper must never read
+        as healthy / "Loaded & Calibrated" just because it is trained.
+        """
+        trained = bool(getattr(self.ml, "is_trained", False))
+        degraded = (
+            not trained
+            or self.ml_integrity_failure
+            or bool(self.ml_init_error)
+            or bool(self.ml_init_warning)
+            or self.ml_init_status
+            not in ("loaded_artifact", "bootstrapped_procedural")
+        )
+        return {
+            "status": "degraded" if degraded else "healthy",
+            "model_trained": trained,
+            "init_status": self.ml_init_status,
+            "ml_init_status": self.ml_init_status,
+            "ml_init_error": self.ml_init_error,
+            "ml_init_warning": self.ml_init_warning,
+            "integrity_failure": self.ml_integrity_failure,
+            "artifact_verification": self.ml_artifact_verification,
+        }
 
     def _bootstrap_ml(self):
         """Loads pre-trained behavioral classifier artifact if present, else trains on disjoint procedural seeds (NEVER dev or frozen test data)."""
         try:
-            import pickle
             from packages.core.features import extract_all_features
+            from packages.detection.model_artifact import (
+                ModelArtifactIntegrityError,
+                load_artifact,
+                verify_artifact,
+            )
 
-            model_path = Path(__file__).resolve().parent.parent.parent / "models" / "behavioral_v1.2.joblib"
+            # MODEL_PATH (same env the retrain route honours via settings)
+            # overrides the bundled artifact, so a custom-path model does
+            # not silently revert to the bundled one on restart.
+            explicit_model_path = os.getenv("MODEL_PATH", "").strip()
+            model_path = (
+                Path(explicit_model_path)
+                if explicit_model_path
+                else Path(__file__).resolve().parent.parent.parent / "models" / "behavioral_v1.2.joblib"
+            )
             if model_path.exists():
                 try:
-                    try:
-                        import joblib
-                        artifact = joblib.load(model_path)
-                    except ImportError:
-                        with open(model_path, "rb") as mf:
-                            artifact = pickle.load(mf)
+                    # Verify first so the verification source (pin/sidecar/
+                    # unverified allowance) can be surfaced in health;
+                    # load_artifact re-verifies before unpickling.
+                    verification = verify_artifact(model_path)
+                    artifact = load_artifact(model_path)
                     loaded_clf = (
                         artifact["classifier"]
                         if isinstance(artifact, dict) and "classifier" in artifact
@@ -249,14 +320,30 @@ class DecisionEngine:
                     )
                     if isinstance(loaded_clf, BehavioralClassifier) and getattr(loaded_clf, "is_trained", False):
                         self.ml = loaded_clf
-                        self.ml_init_status = "loaded_artifact"
-                        self.ml_init_error = None
+                        self.record_model_loaded(verification)
                         return
                     logger.warning("Model artifact at %s was invalid or untrained; retraining from procedural seeds.", model_path)
-                    self.ml_init_error = f"Invalid or untrained artifact at {model_path}"
+                    self.record_model_load_failure(
+                        f"Invalid or untrained artifact at {model_path}"
+                    )
+                except ModelArtifactIntegrityError as load_exc:
+                    logger.warning("Refused model artifact %s (%s); retraining from procedural seeds. Health is DEGRADED until a verified artifact loads.", model_path, load_exc)
+                    self.record_model_load_failure(
+                        f"Artifact load failed: {type(load_exc).__name__}: {load_exc}",
+                        integrity_failure=True,
+                    )
                 except Exception as load_exc:
                     logger.warning("Failed to load model artifact %s (%s); retraining from procedural seeds.", model_path, load_exc)
-                    self.ml_init_error = f"Artifact load failed: {type(load_exc).__name__}: {load_exc}"
+                    self.record_model_load_failure(
+                        f"Artifact load failed: {type(load_exc).__name__}: {load_exc}"
+                    )
+            elif explicit_model_path:
+                # An explicitly configured artifact that is missing is an
+                # operator error / possible deletion, not a clean cold start.
+                logger.warning("MODEL_PATH artifact %s does not exist; retraining from procedural seeds. Health is DEGRADED.", model_path)
+                self.record_model_load_failure(
+                    f"MODEL_PATH artifact not found: {model_path}"
+                )
 
             # Fallback bootstrap strictly uses disjoint procedural training seeds (never dev/ or frozen holdout)
             from packages.generators.seed_data import generate_synthetic_session
@@ -287,13 +374,30 @@ class DecisionEngine:
             metrics = self.ml.train(X, y)
             if isinstance(metrics, dict) and "error" in metrics:
                 self.ml_init_status = "training_error"
-                self.ml_init_error = str(metrics["error"])
+                training_error = str(metrics["error"])
+                # Preserve any artifact integrity/load error: it is the
+                # operator-actionable root cause, not the fallback's error.
+                self.ml_init_error = (
+                    f"{self.ml_init_error}; procedural training error: {training_error}"
+                    if self.ml_init_error
+                    else training_error
+                )
                 logger.warning("Procedural ML bootstrap returned error: %s", self.ml_init_error)
+            elif self.ml_init_error:
+                # Procedural fallback is serving, but only because the
+                # artifact was refused/missing/invalid: degraded, and
+                # distinguishable from a clean no-artifact cold start.
+                self.ml_init_status = "degraded_procedural_fallback"
             else:
                 self.ml_init_status = "bootstrapped_procedural"
         except Exception as e:
             self.ml_init_status = "heuristic_fallback"
-            self.ml_init_error = f"{type(e).__name__}: {e}"
+            bootstrap_error = f"{type(e).__name__}: {e}"
+            self.ml_init_error = (
+                f"{self.ml_init_error}; bootstrap error: {bootstrap_error}"
+                if self.ml_init_error
+                else bootstrap_error
+            )
             logger.warning("ML bootstrap failed — classifier will use heuristic fallback. Error: %s", self.ml_init_error)
             print(f"[WebSense] WARNING: ML bootstrap failed — classifier will use heuristic fallback. Error: {e}")
 
