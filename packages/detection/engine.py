@@ -100,6 +100,8 @@ def build_layer_evidence_and_conflict(
     thresholds: Optional[Dict[str, float]] = None,
     override_reason: Optional[str] = None,
     rule_detail: Optional[Dict[str, Any]] = None,
+    ml_prediction_source: Optional[str] = None,
+    ml_degraded_reason: Optional[str] = None,
 ) -> tuple:
     """
     Constructs structured per-layer evidence (ML probability, Rule, Anomaly,
@@ -147,6 +149,12 @@ def build_layer_evidence_and_conflict(
             "predicted": ml_pred,
             "confidence": round(float(ml_conf), 2),
             "probabilities": {k: round(float(v), 4) for k, v in (ml_probs or {}).items()},
+            # Honest provenance: heuristic-fallback probabilities are not
+            # model output and must not be presented as such.
+            "prediction_source": ml_prediction_source,
+            "heuristic_fallback": ml_prediction_source == "heuristic_fallback",
+            "degraded": bool(ml_degraded_reason),
+            "degraded_reason": ml_degraded_reason,
         },
         "rule_evidence": {
             "score": round(float(rule_score), 2),
@@ -316,6 +324,77 @@ class DecisionEngine:
             "provenance_completeness": "complete",
         }
 
+    def _ml_explanation(
+        self,
+        features: Dict[str, Any],
+        ml_pred: str,
+        prediction_source: Optional[str] = None,
+        prediction_degraded_reason: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Occlusion explanation that can never fail verdict evaluation.
+
+        Any failure (stale artifact, broken model, wrapped classifier)
+        degrades to ``available: False`` with a reason; the verdict that
+        was already computed is returned unchanged.
+        """
+        caveat = (
+            "Per-session ML contributions are unavailable for this verdict; "
+            "occlusion deltas are model sensitivity, not causal evidence."
+        )
+        explain = getattr(self.ml, "explain_features", None)
+        if not callable(explain):
+            return {
+                "available": False,
+                "degraded": True,
+                "method": "unavailable_wrapped_classifier",
+                "predicted_label": ml_pred,
+                "prediction_source": prediction_source,
+                "base_probability": None,
+                "top_features": [],
+                "global_feature_importance": [],
+                "unavailable_reason": "classifier_wrapper_has_no_explain_features",
+                "caveat": caveat,
+            }
+        try:
+            try:
+                result = explain(
+                    features,
+                    ml_pred,
+                    prediction_source=prediction_source,
+                    prediction_degraded_reason=prediction_degraded_reason,
+                )
+            except TypeError:
+                # Wrapped/legacy classifier with the old two-arg signature.
+                result = explain(features, ml_pred)
+        except Exception as exc:
+            logger.warning("ML explanation failed; verdict unaffected: %s", exc)
+            return {
+                "available": False,
+                "degraded": True,
+                "method": "occlusion_to_zero_unavailable",
+                "predicted_label": ml_pred,
+                "prediction_source": prediction_source,
+                "base_probability": None,
+                "top_features": [],
+                "global_feature_importance": [],
+                "unavailable_reason": f"explanation_failed:{type(exc).__name__}",
+                "caveat": caveat,
+            }
+        if not isinstance(result, dict) or "available" not in result:
+            return {
+                "available": False,
+                "degraded": True,
+                "method": "occlusion_to_zero_unavailable",
+                "predicted_label": ml_pred,
+                "prediction_source": prediction_source,
+                "base_probability": None,
+                "top_features": [],
+                "global_feature_importance": [],
+                "unavailable_reason": "explanation_returned_invalid_payload",
+                "caveat": caveat,
+            }
+        return result
+
     def evaluate_session(
         self,
         session_id: str,
@@ -459,7 +538,17 @@ class DecisionEngine:
 
         # --- Layer 2: Behavioral ML ---
         t_l2 = time.perf_counter()
-        ml_pred, ml_conf, ml_probs = self.ml.predict(features)
+        if hasattr(self.ml, "predict_with_provenance"):
+            _ml_result = self.ml.predict_with_provenance(features)
+            ml_pred = _ml_result["label"]
+            ml_conf = _ml_result["confidence"]
+            ml_probs = _ml_result["probabilities"]
+            ml_prediction_source = _ml_result.get("source")
+            ml_degraded_reason = _ml_result.get("degraded_reason")
+        else:
+            ml_pred, ml_conf, ml_probs = self.ml.predict(features)
+            ml_prediction_source = "wrapped_classifier_unknown"
+            ml_degraded_reason = None
         metrics_registry.record_layer_latency("L2", (time.perf_counter() - t_l2) * 1000.0)
 
         # --- Layer 3: Anomaly Detection ---
@@ -960,6 +1049,8 @@ class DecisionEngine:
             thresholds=th,
             override_reason=override_reason,
             rule_detail=rule_detail,
+            ml_prediction_source=ml_prediction_source,
+            ml_degraded_reason=ml_degraded_reason,
         )
         # Confidence decomposition: record the actual blend/clamp used above.
         if final_verdict == "UNCERTAIN" and override_reason == "webdriver_low_ml_confidence":
@@ -977,6 +1068,14 @@ class DecisionEngine:
             confidence_decomposition = {"method": "low_confidence_shrinkage_toward_50", "calibrated_ml_confidence": round(float(calibrated_conf), 2), "final_confidence": confidence}
         else:
             confidence_decomposition = {"method": "calibrated_ml_confidence_bounded", "calibrated_ml_confidence": round(float(calibrated_conf), 2), "final_confidence": confidence}
+        # Never let a heuristic-fallback distribution read as calibrated
+        # model output in the decomposition.
+        confidence_decomposition["ml_prediction_source"] = ml_prediction_source
+        confidence_decomposition["ml_heuristic_fallback"] = (
+            ml_prediction_source == "heuristic_fallback"
+        )
+        if ml_degraded_reason:
+            confidence_decomposition["ml_degraded_reason"] = ml_degraded_reason
         risk_adjustments = []
         clamp_points = round(pre_floor_risk_score - pre_clamp_risk, 2)
         if clamp_points:
@@ -994,17 +1093,11 @@ class DecisionEngine:
             risk_adjustment_points=round(risk_score - component_total, 2),
             risk_adjustments=risk_adjustments,
             confidence_decomposition=confidence_decomposition,
-            ml_explanation=(
-                self.ml.explain_features(features, ml_pred)
-                if hasattr(self.ml, "explain_features")
-                else {
-                    "available": False,
-                    "method": "unavailable_wrapped_classifier",
-                    "predicted_label": ml_pred,
-                    "top_features": [],
-                    "global_feature_importance": [],
-                    "caveat": "The active classifier wrapper does not expose per-session contributions; this is not causal evidence.",
-                }
+            ml_explanation=self._ml_explanation(
+                features,
+                ml_pred,
+                prediction_source=ml_prediction_source,
+                prediction_degraded_reason=ml_degraded_reason,
             ),
             model_provenance=self._model_provenance(),
             uncertainty_reason=(override_reason or "insufficient_or_mixed_evidence") if final_verdict == "UNCERTAIN" else None,
@@ -1052,6 +1145,9 @@ class DecisionEngine:
             "rule_mitigations": rule_mitigations,
             "anomaly_reasons": anom_reasons,
             "fallback_used": fallback_used,
+            "ml_prediction_source": ml_prediction_source,
+            "ml_heuristic_fallback": ml_prediction_source == "heuristic_fallback",
+            "ml_degraded_reason": ml_degraded_reason,
             "model_version": MODEL_VERSION
         }
 

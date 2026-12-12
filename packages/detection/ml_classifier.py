@@ -398,46 +398,127 @@ class BehavioralClassifier:
         sum_exp = sum(exp_s.values())
         return {c: round(exp_s[c] / sum_exp, 4) for c in CLASS_LABELS}
 
-    def _raw_proba_one(self, vec: List[float]) -> Optional[Dict[str, float]]:
-        """Computes uncalibrated class probabilities for one feature vector."""
+    @staticmethod
+    def _validated_probs(probs: Dict[str, float]) -> Dict[str, float]:
+        """Reject non-finite/negative/empty probability rows from a broken model."""
+        cleaned = {}
+        for c in CLASS_LABELS:
+            value = float(probs.get(c, 0.0))
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"invalid probability for {c}: {value!r}")
+            cleaned[c] = value
+        if sum(cleaned.values()) <= 0.0:
+            raise ValueError("probability row sums to zero")
+        return cleaned
+
+    def _raw_proba_one_with_source(
+        self, vec: List[float]
+    ) -> Tuple[Optional[Dict[str, float]], str, Optional[str]]:
+        """Uncalibrated probabilities plus which model actually produced them.
+
+        Returns ``(probs, source, degraded_reason)``; ``probs`` is ``None``
+        (source ``"unavailable"``) when no trained model could predict, so
+        callers must fall back explicitly instead of inventing a uniform
+        distribution and presenting it as a model output.
+        """
+        sklearn_error: Optional[str] = None
         if self.sklearn_model is not None:
             try:
                 probs = self.sklearn_model.predict_proba([vec])[0]
                 classes = list(self.sklearn_model.classes_)
-                return {
+                return self._validated_probs({
                     c: float(probs[classes.index(c)]) if c in classes else 0.0
                     for c in CLASS_LABELS
-                }
+                }), "sklearn_model", None
             except Exception as exc:
+                sklearn_error = f"sklearn_predict_failed:{type(exc).__name__}"
                 logger.warning("sklearn predict_proba failed: %s", exc)
 
         if self.native_trees:
-            accum = {c: 0.0 for c in CLASS_LABELS}
-            for dt in self.native_trees:
-                _, p = dt.predict_one(vec)
-                for c in CLASS_LABELS:
-                    accum[c] += p.get(c, 0.0)
-            n_t = len(self.native_trees)
-            return {c: round(accum[c] / n_t, 4) for c in CLASS_LABELS}
+            try:
+                accum = {c: 0.0 for c in CLASS_LABELS}
+                for dt in self.native_trees:
+                    _, p = dt.predict_one(vec)
+                    for c in CLASS_LABELS:
+                        accum[c] += float(p.get(c, 0.0))
+                n_t = len(self.native_trees)
+                native = self._validated_probs(
+                    {c: round(accum[c] / n_t, 4) for c in CLASS_LABELS}
+                )
+            except Exception as exc:
+                logger.warning("native tree prediction failed: %s", exc)
+                reason = sklearn_error or f"native_predict_failed:{type(exc).__name__}"
+                return None, "unavailable", reason
+            if sklearn_error:
+                return native, "native_trees_fallback", sklearn_error
+            return native, "native_trees", None
 
-        return None
+        return None, "unavailable", sklearn_error
 
-    def _raw_proba_batch(self, X: List[List[float]]) -> List[Dict[str, float]]:
-        """Computes uncalibrated class probabilities for a batch of feature vectors."""
+    def _raw_proba_one(self, vec: List[float]) -> Optional[Dict[str, float]]:
+        """Computes uncalibrated class probabilities for one feature vector."""
+        probs, _source, _reason = self._raw_proba_one_with_source(vec)
+        return probs
+
+    def _raw_proba_batch_strict(
+        self, X: List[List[float]]
+    ) -> Tuple[Optional[List[Dict[str, float]]], str, Optional[str]]:
+        """Batched probabilities with no fabricated rows.
+
+        Returns ``(rows, source, degraded_reason)`` where ``rows`` is
+        ``None`` if any vector could not be predicted by a real model.
+        Explanation code must use this: substituting uniform probabilities
+        for a broken model would report a confident-looking 0.333 base
+        probability and zero deltas for a verdict the heuristic produced.
+        """
         if not X:
-            return []
+            return [], "unavailable", "empty_batch"
+        sklearn_error: Optional[str] = None
         if self.sklearn_model is not None:
             try:
                 probs_mat = self.sklearn_model.predict_proba(X)
                 classes = list(self.sklearn_model.classes_)
                 idx_map = {c: classes.index(c) for c in CLASS_LABELS if c in classes}
-                return [
-                    {c: float(row[idx_map[c]]) if c in idx_map else 0.0 for c in CLASS_LABELS}
+                rows = [
+                    self._validated_probs(
+                        {c: float(row[idx_map[c]]) if c in idx_map else 0.0 for c in CLASS_LABELS}
+                    )
                     for row in probs_mat
                 ]
+                if len(rows) != len(X):
+                    raise ValueError(
+                        f"predict_proba returned {len(rows)} rows for {len(X)} vectors"
+                    )
+                return rows, "sklearn_model", None
             except Exception as exc:
+                sklearn_error = f"sklearn_predict_failed:{type(exc).__name__}"
                 logger.warning("sklearn batch predict_proba failed: %s", exc)
 
+        rows = []
+        source = "native_trees"
+        reason = sklearn_error
+        for vec in X:
+            probs, vec_source, vec_reason = self._raw_proba_one_with_source(vec)
+            if probs is None:
+                return None, "unavailable", vec_reason or sklearn_error
+            rows.append(probs)
+            source = vec_source
+            reason = vec_reason or reason
+        return rows, source, reason
+
+    def _raw_proba_batch(self, X: List[List[float]]) -> List[Dict[str, float]]:
+        """Batched probabilities for training/calibration maths only.
+
+        Rows a broken model cannot predict become uniform so calibration
+        and training-evaluation metrics degrade to chance instead of
+        crashing. Never use this for a served verdict or its explanation;
+        use :meth:`_raw_proba_batch_strict` there.
+        """
+        if not X:
+            return []
+        rows, _source, _reason = self._raw_proba_batch_strict(X)
+        if rows is not None:
+            return rows
         uniform = {c: 1.0 / len(CLASS_LABELS) for c in CLASS_LABELS}
         return [self._raw_proba_one(vec) or dict(uniform) for vec in X]
 
@@ -793,21 +874,58 @@ class BehavioralClassifier:
         }
         return self.metrics
 
-    def predict(self, features: Dict[str, Any]) -> Tuple[str, float, Dict[str, float]]:
-        """
-        Returns (predicted_class, calibrated_confidence_score 0-100, calibrated_probability_distribution).
-        Output is one of: HUMAN, TRADITIONAL_AUTOMATION, AGENTIC_AI
+    def predict_with_provenance(self, features: Dict[str, Any]) -> Dict[str, Any]:
+        """Prediction plus honest provenance of what produced it.
+
+        ``source`` is ``sklearn_model`` / ``native_trees`` /
+        ``native_trees_fallback`` (sklearn model present but failing) /
+        ``heuristic_fallback`` (no model could predict: untrained or
+        broken). Explanations must not present heuristic-fallback
+        probabilities as model output, so the engine threads this through
+        instead of guessing from ``is_trained``.
         """
         vec = self.extract_feature_vector(features)
-        raw_prob_dict = self._raw_proba_one(vec)
+        raw_prob_dict, source, degraded_reason = self._raw_proba_one_with_source(vec)
 
         if raw_prob_dict is not None:
             calibrated_probs = self.apply_calibration(raw_prob_dict) if self.is_calibrated else raw_prob_dict
             top_class = max(calibrated_probs, key=calibrated_probs.get)
             conf = calibrated_probs[top_class] * 100.0
-            return top_class, round(conf, 2), calibrated_probs
+            return {
+                "label": top_class,
+                "confidence": round(conf, 2),
+                "probabilities": calibrated_probs,
+                "source": source,
+                "degraded": source == "native_trees_fallback",
+                "degraded_reason": degraded_reason,
+                "heuristic_fallback": False,
+            }
 
-        # Calibrated heuristic fallback if untrained
+        label, conf, probs = self._heuristic_fallback(features)
+        return {
+            "label": label,
+            "confidence": conf,
+            "probabilities": probs,
+            "source": "heuristic_fallback",
+            "degraded": True,
+            "degraded_reason": degraded_reason or (
+                "model_untrained" if not self.is_trained else "no_usable_trained_model"
+            ),
+            "heuristic_fallback": True,
+        }
+
+    def predict(self, features: Dict[str, Any]) -> Tuple[str, float, Dict[str, float]]:
+        """
+        Returns (predicted_class, calibrated_confidence_score 0-100, calibrated_probability_distribution).
+        Output is one of: HUMAN, TRADITIONAL_AUTOMATION, AGENTIC_AI
+        """
+        result = self.predict_with_provenance(features)
+        return result["label"], result["confidence"], result["probabilities"]
+
+    def _heuristic_fallback(
+        self, features: Dict[str, Any]
+    ) -> Tuple[str, float, Dict[str, float]]:
+        # Calibrated heuristic fallback if untrained or the model is broken
         straightness = features.get("straightness_ratio", 0.8)
         micro_c = features.get("micro_corrections", 0)
         key_cv = features.get("key_latency_cv", 0.4)
@@ -875,7 +993,12 @@ class BehavioralClassifier:
         return "UNCERTAIN", 33.0, {c: 0.33 for c in CLASS_LABELS}
 
     def explain_features(
-        self, features: Dict[str, Any], predicted_label: str, top_n: int = 8
+        self,
+        features: Dict[str, Any],
+        predicted_label: str,
+        top_n: int = 8,
+        prediction_source: Optional[str] = None,
+        prediction_degraded_reason: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Per-session occlusion explanation for the ML layer.
 
@@ -884,60 +1007,131 @@ class BehavioralClassifier:
         prediction; delta is the change in calibrated probability for the ML
         predicted class. This is a model-sensitivity audit, not causal proof
         and deltas are not expected to sum to the probability.
+
+        This method never raises and never fabricates probabilities: a
+        stale feature-importance artifact, a broken model, or malformed
+        feature values degrade to ``available: False`` (or a degraded
+        native-tree explanation) so the explanation layer cannot fail a
+        verdict evaluation that already succeeded.
         """
         caveat = (
             "Occlusion deltas describe this model's sensitivity to replacing a "
             "feature with 0.0; they are not causal evidence and need not sum "
             "to the class probability."
         )
-        if not self.is_trained or (self.sklearn_model is None and not self.native_trees):
+
+        def _unavailable(reason: str, importance=None) -> Dict[str, Any]:
             return {
                 "available": False,
-                "method": "occlusion_to_zero_unavailable_heuristic_fallback",
+                "degraded": True,
+                "method": "occlusion_to_zero_unavailable",
                 "predicted_label": predicted_label,
+                "prediction_source": prediction_source or "unavailable",
+                "base_probability": None,
                 "top_features": [],
-                "global_feature_importance": [],
+                "global_feature_importance": importance or [],
+                "unavailable_reason": reason,
                 "caveat": caveat,
             }
-        importance = self.get_feature_importance()
-        importance_by_feature = {
-            item["feature"]: float(item.get("importance", 0.0)) for item in importance
-        }
-        candidates = [item["feature"] for item in importance[: max(1, top_n)]]
-        if not candidates:
-            candidates = list(self.feature_names[: max(1, top_n)])
-        base_vec = self.extract_feature_vector(features)
-        vectors = [base_vec]
-        for name in candidates:
-            vec = list(base_vec)
-            vec[self.feature_names.index(name)] = 0.0
-            vectors.append(vec)
-        raw_batch = self._raw_proba_batch(vectors)
-        calibrated = [
-            self.apply_calibration(p) if self.is_calibrated else p for p in raw_batch
-        ]
-        base_probability = float(calibrated[0].get(predicted_label, 0.0)) if calibrated else 0.0
-        rows = []
-        for name, probs in zip(candidates, calibrated[1:]):
-            occluded_probability = float(probs.get(predicted_label, 0.0))
-            rows.append({
-                "feature": name,
-                "value": round(float(features.get(name, 0.0)), 6),
-                "reference_value": 0.0,
-                "global_importance": round(importance_by_feature.get(name, 0.0), 6),
-                "probability_delta": round(base_probability - occluded_probability, 6),
-                "occluded_probability": round(occluded_probability, 6),
-            })
-        rows.sort(key=lambda item: (-abs(item["probability_delta"]), item["feature"]))
-        return {
-            "available": True,
-            "method": "batched_occlusion_to_zero",
-            "predicted_label": predicted_label,
-            "base_probability": round(base_probability, 6),
-            "top_features": rows,
-            "global_feature_importance": importance[:10],
-            "caveat": caveat,
-        }
+
+        try:
+            if prediction_source == "heuristic_fallback":
+                return _unavailable(
+                    prediction_degraded_reason or "heuristic_fallback_prediction"
+                )
+            if self.sklearn_model is None and not self.native_trees:
+                return _unavailable(
+                    prediction_degraded_reason
+                    or ("model_untrained" if not self.is_trained else "no_usable_trained_model")
+                )
+
+            # Cached importance from a loaded artifact may name features a
+            # newer schema removed (or carry malformed values). Filter to
+            # the live schema instead of crashing on feature_names.index().
+            known = set(self.feature_names)
+            importance = []
+            seen = set()
+            stale_count = 0
+            for item in self.get_feature_importance() or []:
+                if not isinstance(item, dict):
+                    stale_count += 1
+                    continue
+                name = item.get("feature")
+                if name not in known or name in seen:
+                    stale_count += 1
+                    continue
+                try:
+                    value = float(item.get("importance", 0.0))
+                except (TypeError, ValueError):
+                    stale_count += 1
+                    continue
+                if not math.isfinite(value):
+                    stale_count += 1
+                    continue
+                seen.add(name)
+                importance.append({"feature": name, "importance": round(value, 6)})
+            importance_by_feature = {i["feature"]: i["importance"] for i in importance}
+            candidates = [i["feature"] for i in importance[: max(1, top_n)]]
+            if not candidates:
+                candidates = list(self.feature_names[: max(1, top_n)])
+
+            base_vec = self.extract_feature_vector(features)
+            index_by_feature = {name: idx for idx, name in enumerate(self.feature_names)}
+            vectors = [base_vec]
+            for name in candidates:
+                vec = list(base_vec)
+                vec[index_by_feature[name]] = 0.0
+                vectors.append(vec)
+
+            raw_batch, batch_source, batch_reason = self._raw_proba_batch_strict(vectors)
+            if raw_batch is None:
+                # Broken model: report unavailable, never uniform 0.333
+                # probabilities dressed up as an available explanation.
+                return _unavailable(
+                    batch_reason or prediction_degraded_reason or "model_prediction_failed",
+                    importance=importance[:10],
+                )
+            calibrated = [
+                self.apply_calibration(p) if self.is_calibrated else p for p in raw_batch
+            ]
+            base_probability = float(calibrated[0].get(predicted_label, 0.0))
+            rows = []
+            for name, probs in zip(candidates, calibrated[1:]):
+                occluded_probability = float(probs.get(predicted_label, 0.0))
+                rows.append({
+                    "feature": name,
+                    "value": round(float(features.get(name, 0.0)), 6),
+                    "reference_value": 0.0,
+                    "global_importance": round(importance_by_feature.get(name, 0.0), 6),
+                    "probability_delta": round(base_probability - occluded_probability, 6),
+                    "occluded_probability": round(occluded_probability, 6),
+                })
+            rows.sort(key=lambda item: (-abs(item["probability_delta"]), item["feature"]))
+
+            degraded_reasons = []
+            if batch_source == "native_trees_fallback" or batch_reason:
+                degraded_reasons.append(batch_reason or "native_trees_fallback")
+            if stale_count:
+                degraded_reasons.append(
+                    f"stale_feature_importance_filtered:{stale_count}"
+                )
+            if not self.is_trained:
+                degraded_reasons.append("model_not_marked_trained")
+            return {
+                "available": True,
+                "degraded": bool(degraded_reasons),
+                "degraded_reason": ";".join(degraded_reasons) or None,
+                "method": "batched_occlusion_to_zero",
+                "predicted_label": predicted_label,
+                "prediction_source": batch_source,
+                "base_probability": round(base_probability, 6),
+                "top_features": rows,
+                "global_feature_importance": importance[:10],
+                "caveat": caveat,
+            }
+        except Exception as exc:  # explanation must never fail evaluation
+            logger.warning("occlusion explanation failed: %s", exc)
+            return _unavailable(f"explanation_failed:{type(exc).__name__}")
 
     def get_feature_importance(
         self, feature_names: Optional[List[str]] = None

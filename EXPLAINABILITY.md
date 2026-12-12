@@ -13,8 +13,11 @@ Authenticated session detail (`GET /api/v1/sessions/{session_id}`) returns
 - `completeness`: `complete` for verdicts recorded with an explanation, or
   `legacy_partial` for older verdicts. Legacy rows did not persist rule
   mitigations, anomaly reasons, applied risk components, confidence blending,
-  override reason or per-session ML contributions; those fields are listed in
-  `missing_fields` and reported as unknown rather than reconstructed as empty.
+  override reason, uncertainty reason or per-session ML contributions; those
+  fields are listed in `missing_fields` and reported as unknown (`null`,
+  including nested `layer_evidence`/`conflict_analysis` fields) rather than
+  reconstructed as empty. A legacy row's stored model version is reported
+  as-is; current model/feature-schema versions are never substituted.
 - `flags` / `mitigations`: catalogue title, plain-language description,
   direction, layer, nominal points, applied points (complete explanations),
   and the evidence feature names. Unknown future/legacy codes are preserved
@@ -31,7 +34,14 @@ Authenticated session detail (`GET /api/v1/sessions/{session_id}`) returns
   features to the explicit reference value `0.0`, reporting the change in
   calibrated probability for the ML-predicted class. This is model
   sensitivity, **not causal evidence**, and deltas need not sum to the class
-  probability. Heuristic-fallback and low-signal verdicts say so explicitly.
+  probability. Heuristic-fallback and low-signal verdicts say so explicitly
+  (`prediction_source`, `heuristic_fallback`, `degraded_reason` in the ML
+  layer evidence and confidence decomposition). Explanation generation can
+  never fail verdict evaluation: a stale feature-importance artifact or a
+  broken model degrades to `available: false` with an
+  `unavailable_reason` (never fabricated uniform probabilities), or to a
+  degraded native-tree explanation when that fallback produced the
+  prediction.
 - `model_provenance`: model/feature-schema versions, ML initialisation
   status, model type, trained/calibrated state, calibration metrics, feature
   count and the decision thresholds in force for that verdict.
@@ -61,17 +71,28 @@ feedback submission additionally requires `sessions.feedback`.
   (`limit <= 1000`, with `truncated` reported in JSON), using the same scoped
   filters. Exports are audit-logged without recording the free-text search
   query, and CSV cells are neutralised against spreadsheet formula injection.
+  `explanation_completeness` comes from each session's latest verdict-history
+  row only, resolved with a bounded SQL aggregate that projects just the
+  completeness string instead of loading every chunk's evidence.
 - `GET /api/v1/sessions/{session_id}/feedback` — latest feedback plus a
   bounded labelling `history` and `history_total`.
 - `GET /api/v1/sessions/{session_id}/timeline` — per-chunk verdicts; each
   point's evidence now includes the structured explanation recorded for that
-  chunk.
+  chunk. Bounded with `limit` (<= 1000) / `offset`, plus `total` and
+  `truncated`.
 
 ## Labelling trust
 
 Analyst feedback is recorded as `REVIEWED` / `analyst_review` at 0.90 label
 confidence. Collector runner labels (`certain_runner_label|...`) are elevated
 to `VERIFIED` / `external_benchmark` only when submitted with the super-admin
-collector key; an ordinary analyst cannot self-elevate provenance, training
-or export eligibility by putting a magic prefix in free-text notes. Startup
-migration no longer re-elevates trust from a notes prefix.
+collector API key (`auth_method == "api_key"`; a super-admin cookie session
+does not qualify); an ordinary analyst cannot self-elevate provenance,
+training or export eligibility by putting a magic prefix in free-text
+notes. Startup migration no longer re-elevates trust from a notes prefix,
+and it demotes pre-existing notes-elevated `VERIFIED` /
+`external_benchmark` feedback and sessions that lack collector-key proof
+(an `<admin>:api_key` reviewer with a matching `api_key` audit entry) to
+`REVIEWED` at 0.90 — label and notes are kept, each demotion is
+audit-logged, and a collector can re-submit with the key to restore
+`VERIFIED`.

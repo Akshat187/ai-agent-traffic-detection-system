@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import and_, case, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -61,7 +61,10 @@ from apps.api.webhooks import (
     enqueue_webhook_delivery,
 )
 from packages.database.repository import build_session_summary, ingest_chunk, IngestError, apply_source_filter
-from packages.detection.explainability import build_legacy_explanation
+from packages.detection.explainability import (
+    build_legacy_explanation,
+    legacy_layer_evidence_and_conflict,
+)
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions"])
 logger = logging.getLogger("websense.ingest")
@@ -469,22 +472,53 @@ def _csv_safe(value: Any) -> Any:
 
 
 def _explanation_completeness_map(db: Session, session_ids: List[str]) -> Dict[str, str]:
-    if not session_ids:
+    """Latest verdict-history completeness per session, bounded in SQL.
+
+    A ``MAX(seq)``-per-session subquery joins back to exactly one history
+    row per requested session and projects only the completeness string
+    out of the evidence JSON, so exporting 1000 long-lived sessions loads
+    at most 1000 small values instead of every chunk's full ~8-10 KB
+    evidence. Only the latest row counts: if it carries no explanation
+    the session is legacy-partial, even if an older chunk had one.
+    """
+    unique_ids = list(dict.fromkeys(session_ids or []))
+    if not unique_ids:
         return {}
+    latest = (
+        db.query(
+            VerdictHistory.session_id.label("session_id"),
+            func.max(VerdictHistory.seq).label("max_seq"),
+        )
+        .filter(VerdictHistory.session_id.in_(unique_ids))
+        .group_by(VerdictHistory.session_id)
+        .subquery()
+    )
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        completeness_expr = VerdictHistory.evidence.op("->")("explanation").op("->>")(
+            "completeness"
+        )
+    else:  # SQLite JSON1; also the fallback for other dialects in tests
+        completeness_expr = func.json_extract(
+            VerdictHistory.evidence, "$.explanation.completeness"
+        )
     rows = (
-        db.query(VerdictHistory)
-        .filter(VerdictHistory.session_id.in_(session_ids))
-        .order_by(VerdictHistory.session_id, VerdictHistory.seq.desc())
+        db.query(VerdictHistory.session_id, completeness_expr)
+        .join(
+            latest,
+            and_(
+                VerdictHistory.session_id == latest.c.session_id,
+                VerdictHistory.seq == latest.c.max_seq,
+            ),
+        )
+        .limit(len(unique_ids))
         .all()
     )
-    result: Dict[str, str] = {}
-    for row in rows:
-        if row.session_id in result:
-            continue
-        explanation = (row.evidence or {}).get("explanation") if isinstance(row.evidence, dict) else None
-        if isinstance(explanation, dict) and explanation.get("completeness"):
-            result[row.session_id] = str(explanation["completeness"])
-    return result
+    return {
+        session_id: completeness
+        for session_id, completeness in rows
+        if isinstance(completeness, str) and completeness
+    }
 
 
 @router.get("", response_model=List[SessionSummary])
@@ -658,18 +692,32 @@ def export_sessions(
 @router.get("/{session_id}/timeline")
 def get_session_timeline(
     session_id: str,
+    limit: int = Query(1000, ge=1, le=1000),
+    offset: int = Query(0, ge=0, le=100000),
     admin: AdminPrincipal = Depends(require_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
-    """Verdict after every accepted chunk of this page visit (confidence timeline)."""
+    """Verdict after every accepted chunk of this page visit (confidence timeline).
+
+    Bounded: each point carries full evidence JSON, so at most ``limit``
+    (<= 1000) points are loaded per request; ``total``/``truncated``
+    report whether more exist beyond the returned window.
+    """
     sess_row = db.query(SessionRecord.session_id, SessionRecord.site_id).filter(SessionRecord.session_id == session_id).first()
     if not sess_row:
         raise HTTPException(status_code=404, detail="Session not found")
     assert_site_access(admin, sess_row.site_id)
+    total = (
+        db.query(func.count(VerdictHistory.seq))
+        .filter(VerdictHistory.session_id == session_id)
+        .scalar()
+    ) or 0
     rows = (
         db.query(VerdictHistory)
         .filter(VerdictHistory.session_id == session_id)
         .order_by(VerdictHistory.seq)
+        .offset(offset)
+        .limit(limit)
         .all()
     )
     points = [
@@ -690,6 +738,10 @@ def get_session_timeline(
         "session_id": session_id,
         "points": points,
         "timeline": points,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "truncated": offset + len(points) < total,
     }
 
 
@@ -764,33 +816,55 @@ def _build_session_detail_response(
             ctx_violations=v.l5_context_violations or [],
             final_verdict=v.final_verdict or "UNCERTAIN",
         )
-        verdict_dict["layer_evidence"] = _layer_ev
-        verdict_dict["conflict_analysis"] = _conflict
-        # Prefer the explanation recorded with the verdict; only use it when it
-        # matches the current verdict, otherwise report legacy-partial honestly.
+        # Prefer the explanation recorded with the verdict; only the latest
+        # history row can be current, and only when it matches the current
+        # verdict — otherwise report legacy-partial honestly instead of
+        # presenting an older chunk's explanation as current. One row's
+        # evidence is loaded, never a window of full-evidence rows, and a
+        # corrupt stored candidate degrades to legacy-partial.
         stored_explanation = None
-        history_rows = (
-            db.query(VerdictHistory)
+        latest_evidence = (
+            db.query(VerdictHistory.evidence)
             .filter(VerdictHistory.session_id == session_id)
             .order_by(VerdictHistory.seq.desc())
-            .limit(20)
-            .all()
+            .limit(1)
+            .scalar()
         )
-        for row in history_rows:
-            evidence = row.evidence if isinstance(row.evidence, dict) else {}
-            candidate = evidence.get("explanation")
-            if (
-                isinstance(candidate, dict)
-                and candidate.get("final_verdict") == v.final_verdict
-                and abs(float(candidate.get("confidence") or 0) - float(v.confidence or 0)) < 0.11
-                and abs(float(candidate.get("risk_score") or 0) - float(v.risk_score or 0)) < 0.11
-            ):
+        evidence = latest_evidence if isinstance(latest_evidence, dict) else {}
+        candidate = evidence.get("explanation")
+        if isinstance(candidate, dict) and candidate.get("final_verdict") == v.final_verdict:
+            try:
+                matches = (
+                    abs(float(candidate.get("confidence") or 0) - float(v.confidence or 0)) < 0.11
+                    and abs(float(candidate.get("risk_score") or 0) - float(v.risk_score or 0)) < 0.11
+                )
+            except (TypeError, ValueError):
+                matches = False
+            if matches:
                 stored_explanation = candidate
-                if isinstance(evidence.get("layer_evidence"), dict):
-                    verdict_dict["layer_evidence"] = evidence["layer_evidence"]
-                if isinstance(evidence.get("conflict_analysis"), dict):
-                    verdict_dict["conflict_analysis"] = evidence["conflict_analysis"]
-                break
+        if stored_explanation is not None:
+            verdict_dict["layer_evidence"] = (
+                evidence["layer_evidence"]
+                if isinstance(evidence.get("layer_evidence"), dict)
+                else stored_explanation.get("layer_evidence")
+                if isinstance(stored_explanation.get("layer_evidence"), dict)
+                else _layer_ev
+            )
+            verdict_dict["conflict_analysis"] = (
+                evidence["conflict_analysis"]
+                if isinstance(evidence.get("conflict_analysis"), dict)
+                else stored_explanation.get("conflict_analysis")
+                if isinstance(stored_explanation.get("conflict_analysis"), dict)
+                else _conflict
+            )
+        else:
+            # Legacy: nested unknowns are None, consistent with the
+            # top-level explanation — never reconstructed as empty.
+            _legacy_layer, _legacy_conflict = legacy_layer_evidence_and_conflict(
+                _layer_ev, _conflict
+            )
+            verdict_dict["layer_evidence"] = _legacy_layer
+            verdict_dict["conflict_analysis"] = _legacy_conflict
         if stored_explanation is not None:
             verdict_dict["explanation"] = stored_explanation
             rule_evidence = (stored_explanation.get("layer_evidence") or {}).get("rule_evidence") or {}
@@ -917,10 +991,15 @@ def submit_session_feedback(
         session.label_provenance = "synthetic_generator"
         session.label_confidence = 1.0
         session.label_verified_at = now
-    elif notes_str.startswith("certain_runner_label|") and admin.is_super_admin:
-        # Collector runner labels arrive with the super-admin API key. An
-        # ordinary analyst must not self-elevate provenance/trust (and thus
-        # training/export eligibility) via a magic notes prefix.
+    elif (
+        notes_str.startswith("certain_runner_label|")
+        and admin.is_super_admin
+        and admin.auth_method == "api_key"
+    ):
+        # Collector runner labels arrive with the super-admin collector
+        # API key specifically: a super-admin cookie session, and any
+        # ordinary analyst, must not self-elevate provenance/trust (and
+        # thus training/export eligibility) via a magic notes prefix.
         trust_status = LABEL_TRUST_VERIFIED
         provenance = "external_benchmark"
         label_conf = 1.0

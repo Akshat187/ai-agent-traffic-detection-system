@@ -6,9 +6,9 @@ language: feature-occlusion deltas and rule points describe this model's
 scoring, not proof of who or what controlled the browser.
 """
 
+import copy
 from typing import Any, Dict, Iterable, List, Optional
 
-from packages.version import FEATURE_SCHEMA_VERSION, MODEL_VERSION
 
 EXPLANATION_VERSION = 1
 
@@ -228,6 +228,47 @@ def build_explanation(
     }
 
 
+def legacy_layer_evidence_and_conflict(
+    layer_evidence: Optional[Dict[str, Any]],
+    conflict_analysis: Optional[Dict[str, Any]],
+) -> tuple:
+    """Null every nested field a legacy verdict did not persist.
+
+    The top-level legacy explanation already reports mitigations etc. as
+    missing; the embedded layer/conflict dicts must agree. Rebuilding them
+    with ``[]``/``None`` defaults would reconstruct unknowns as "none
+    occurred", so unknown nested fields are ``None`` here (with the field
+    named in ``missing_fields``), while values actually stored on the
+    legacy row (scores, flags, probabilities) are preserved.
+    """
+    layer = copy.deepcopy(layer_evidence) if isinstance(layer_evidence, dict) else {}
+    conflict = copy.deepcopy(conflict_analysis) if isinstance(conflict_analysis, dict) else {}
+
+    ml = layer.get("ml_probability")
+    if isinstance(ml, dict):
+        # Whether the stored probabilities came from a model or the
+        # heuristic fallback was not recorded for legacy verdicts.
+        ml["prediction_source"] = None
+        ml["heuristic_fallback"] = None
+        ml["degraded"] = None
+        ml["degraded_reason"] = None
+    rule = layer.get("rule_evidence")
+    if isinstance(rule, dict):
+        rule["mitigations"] = None
+        rule["contributions"] = None
+        rule["raw_score"] = None
+        rule["clamp_adjustment"] = None
+    anomaly = layer.get("anomaly_evidence")
+    if isinstance(anomaly, dict):
+        anomaly["reasons"] = None
+    if conflict:
+        # None here means "not recorded", not "no override happened";
+        # missing_fields carries that distinction explicitly.
+        conflict["override_reason"] = None
+        conflict["override_reason_known"] = False
+    return layer, conflict
+
+
 def build_legacy_explanation(
     *,
     final_verdict: str,
@@ -246,20 +287,27 @@ def build_legacy_explanation(
     """Honest partial explanation for verdicts stored before Phase 7.
 
     Mitigations, anomaly reasons, applied risk components, confidence
-    blending, override reason and per-session ML contributions were not
-    persisted for these rows, so they are reported as missing rather than
-    reconstructed as empty/none.
+    blending, override reason, uncertainty reason and per-session ML
+    contributions were not persisted for these rows, so they are reported
+    as missing (``None`` nested as well as top-level) rather than
+    reconstructed as empty/none. Stored model version is reported as-is;
+    the current model/feature-schema versions are never substituted for a
+    legacy row that did not record them.
     """
+    layer, conflict = legacy_layer_evidence_and_conflict(layer_evidence, conflict_analysis)
     return {
         "explanation_version": EXPLANATION_VERSION,
         "completeness": "legacy_partial",
         "missing_fields": [
             "rule_mitigations",
+            "rule_contributions",
             "anomaly_reasons",
             "risk_components",
             "confidence_components",
             "ml_top_features",
+            "ml_prediction_source",
             "override_reason",
+            "uncertainty_reason",
         ],
         "final_verdict": final_verdict,
         "confidence": round(float(confidence or 0.0), 2),
@@ -270,19 +318,23 @@ def build_legacy_explanation(
         "counter_signals": list(counter_signals or []),
         "flags": describe_flags(flags or []),
         "mitigations": None,
-        "layer_evidence": layer_evidence,
-        "conflict_analysis": conflict_analysis,
+        "layer_evidence": layer,
+        "conflict_analysis": conflict,
         "risk_decomposition": None,
         "confidence_decomposition": None,
         "ml_explanation": {
             "available": False,
+            "degraded": True,
             "method": "not_recorded_for_legacy_verdict",
+            "prediction_source": None,
+            "base_probability": None,
             "top_features": [],
+            "unavailable_reason": "not_recorded_for_legacy_verdict",
             "caveat": "Per-session ML contributions were not recorded for this verdict and are not causal evidence.",
         },
         "model_provenance": {
-            "model_version": model_version or MODEL_VERSION,
-            "feature_schema_version": FEATURE_SCHEMA_VERSION,
+            "model_version": model_version or None,
+            "feature_schema_version": None,
             "provenance_completeness": "legacy_partial",
         },
         "caveats": _caveats(is_synthetic=is_synthetic, data_source=data_source),
