@@ -2806,6 +2806,300 @@ def test_lagging_db_poll_never_redelivers_rest_acked_event_to_returning_consumer
     asyncio.run(_scenario())
 
 
+# --- ACK-ledger branch isolation (PR #13 review blocker 5) ---
+# Each case below keeps the target event out of the per-socket sent/acked
+# rings, so ring dedupe alone cannot pass it: deleting the deliver_local
+# ledger-suppression block must make these fail.
+
+
+def _ledger_cursors(db_session, sid, ev_ids):
+    db_session.expire_all()
+    rows = (
+        db_session.query(RealtimeEventRecord)
+        .filter(RealtimeEventRecord.site_id == sid)
+        .order_by(RealtimeEventRecord.commit_seq.asc())
+        .all()
+    )
+    assert [r.event_id for r in rows] == list(ev_ids)
+    return [int(r.commit_seq) for r in rows]
+
+
+def _ledger_publish(db_session, mgr, sid, ev_ids):
+    for i, eid in enumerate(ev_ids, start=1):
+        asyncio.run(
+            mgr.broadcast(
+                _make_event_payload(
+                    event_id=eid, site_id=sid, session_id=f"s_{eid}", seq=i
+                )
+            )
+        )
+    return _ledger_cursors(db_session, sid, ev_ids)
+
+
+async def _ledger_publish_async(db_session, mgr, sid, ev_ids, prior_ev_ids=()):
+    for i, eid in enumerate(ev_ids, start=1):
+        await mgr.broadcast(
+            _make_event_payload(
+                event_id=eid, site_id=sid, session_id=f"s_{eid}", seq=i
+            )
+        )
+    cursors = _ledger_cursors(db_session, sid, [*prior_ev_ids, *ev_ids])
+    return cursors[len(prior_ev_ids) :]
+
+
+def _ledger_payload(eid, sid, cursor, seq=1):
+    payload = _make_event_payload(
+        event_id=eid, site_id=sid, session_id=f"s_{eid}", seq=seq
+    )
+    payload["cursor"] = cursor
+    payload["durable"] = True
+    return payload
+
+
+def _ledger_ack(mgr, consumer_key, sid, eid, cursor, user_id, client_id):
+    mgr._record_deliveries_sync([(consumer_key, eid, cursor, sid)], channel="rest")
+    res = mgr.record_consumer_acks_sync(
+        consumer_key=consumer_key,
+        event_ids=[eid],
+        site_scope=sid,
+        user_id=user_id,
+        client_id=client_id,
+    )
+    assert eid in res["acked"], res
+    return res
+
+
+def test_ledger_suppression_ack_after_connect_isolates_branch(db_session):
+    """ACK committed after connect (in no ring) still suppresses live delivery."""
+    sid = f"site_ledgafter_{secrets.token_hex(4)}"
+    consumer_key = f"usr_ledgafter:{sid}:tab_a"
+    pub = ConnectionManager(worker_id="w_ledgafter_pub")
+    e1, e2 = [f"ev_ledgafter_{i}_{secrets.token_hex(4)}" for i in (1, 2)]
+    _ledger_publish(db_session, pub, sid, [e1, e2])
+
+    async def _scenario():
+        w2 = ConnectionManager(worker_id="w_ledgafter_app")
+        ws = _FakeWebSocket()
+        await w2.connect(
+            ws,
+            site_id=sid,
+            since_ts=time.time() - 60.0,
+            allowed_site_ids=frozenset({sid}),
+            consumer_key=consumer_key,
+            client_id="tab_a",
+            user_id="usr_ledgafter",
+        )
+        assert [f["event_id"] for f in ws.session_events()] == [e1, e2]
+
+        # e3 is published and REST-acked only after the socket connected,
+        # so neither ring on this socket knows about it.
+        e3 = f"ev_ledgafter_3_{secrets.token_hex(4)}"
+        (c3,) = await _ledger_publish_async(
+            db_session, pub, sid, [e3], prior_ev_ids=[e1, e2]
+        )
+        _ledger_ack(pub, consumer_key, sid, e3, c3, "usr_ledgafter", "tab_a")
+        assert e3 not in w2._socket_sent_ids.get(id(ws), {})
+        assert e3 not in w2._socket_acked_ids.get(id(ws), {})
+
+        sent = await w2.deliver_local(
+            _ledger_payload(e3, sid, c3, seq=3), deduplicate=False
+        )
+        assert sent == 0
+        assert [f["event_id"] for f in ws.session_events()] == [e1, e2]
+        assert e3 in w2._socket_acked_ids[id(ws)]
+        w2.disconnect(ws, site_id=sid)
+
+    asyncio.run(_scenario())
+
+
+def test_ledger_suppression_below_checkpoint_isolates_branch(db_session):
+    """Acked event below the checkpoint is not preloaded; ledger must suppress."""
+    sid = f"site_ledgbelow_{secrets.token_hex(4)}"
+    consumer_key = f"usr_ledgbelow:{sid}:tab_b"
+    pub = ConnectionManager(worker_id="w_ledgbelow_pub")
+    ev_ids = [f"ev_ledgbelow_{i}_{secrets.token_hex(4)}" for i in (1, 2, 3)]
+    cursors = _ledger_publish(db_session, pub, sid, ev_ids)
+    pub._record_deliveries_sync(
+        [(consumer_key, eid, cur, sid) for eid, cur in zip(ev_ids, cursors)],
+        channel="rest",
+    )
+    res = pub.record_consumer_acks_sync(
+        consumer_key=consumer_key,
+        event_ids=ev_ids,
+        site_scope=sid,
+        user_id="usr_ledgbelow",
+        client_id="tab_b",
+    )
+    assert res["cursor"] == cursors[-1]
+    e1, _e2, e3 = ev_ids
+    c1 = cursors[0]
+
+    async def _scenario():
+        w2 = ConnectionManager(worker_id="w_ledgbelow_app")
+        ws = _FakeWebSocket()
+        await w2.connect(
+            ws,
+            site_id=sid,
+            allowed_site_ids=frozenset({sid}),
+            consumer_key=consumer_key,
+            client_id="tab_b",
+            user_id="usr_ledgbelow",
+        )
+        assert ws.session_events() == []
+        # Preload (>= checkpoint) only carries e3; e1 is below checkpoint.
+        assert e3 in w2._socket_acked_ids.get(id(ws), {})
+        assert e1 not in w2._socket_acked_ids.get(id(ws), {})
+        assert e1 not in w2._socket_sent_ids.get(id(ws), {})
+
+        sent = await w2.deliver_local(
+            _ledger_payload(e1, sid, c1, seq=1), deduplicate=False
+        )
+        assert sent == 0
+        assert ws.session_events() == []
+        assert e1 in w2._socket_acked_ids[id(ws)]
+        w2.disconnect(ws, site_id=sid)
+
+    asyncio.run(_scenario())
+
+
+def test_ledger_suppression_two_consumers_only_acked_one_suppressed(db_session):
+    """Suppression is per-consumer: the unacked consumer still receives."""
+    sid = f"site_ledgtwo_{secrets.token_hex(4)}"
+    ck_a = f"usr_ledgtwo:{sid}:tab_a"
+    ck_b = f"usr_ledgtwo:{sid}:tab_b"
+    pub = ConnectionManager(worker_id="w_ledgtwo_pub")
+
+    async def _scenario():
+        w2 = ConnectionManager(worker_id="w_ledgtwo_app")
+        ws_a, ws_b = _FakeWebSocket(), _FakeWebSocket()
+        for ws, ck, tab in ((ws_a, ck_a, "tab_a"), (ws_b, ck_b, "tab_b")):
+            await w2.connect(
+                ws,
+                site_id=sid,
+                allowed_site_ids=frozenset({sid}),
+                consumer_key=ck,
+                client_id=tab,
+                user_id="usr_ledgtwo",
+            )
+        assert ws_a.session_events() == [] and ws_b.session_events() == []
+
+        eid = f"ev_ledgtwo_1_{secrets.token_hex(4)}"
+        (cursor,) = await _ledger_publish_async(db_session, pub, sid, [eid])
+        pub._record_deliveries_sync(
+            [(ck_a, eid, cursor, sid), (ck_b, eid, cursor, sid)], channel="rest"
+        )
+        _ledger_ack(pub, ck_a, sid, eid, cursor, "usr_ledgtwo", "tab_a")
+        for ws in (ws_a, ws_b):
+            assert eid not in w2._socket_sent_ids.get(id(ws), {})
+            assert eid not in w2._socket_acked_ids.get(id(ws), {})
+
+        sent = await w2.deliver_local(
+            _ledger_payload(eid, sid, cursor), deduplicate=False
+        )
+        assert sent == 1
+        assert ws_a.session_events() == []
+        assert [f["event_id"] for f in ws_b.session_events()] == [eid]
+        w2.disconnect(ws_a, site_id=sid)
+        w2.disconnect(ws_b, site_id=sid)
+
+    asyncio.run(_scenario())
+
+
+def test_ledger_suppression_fails_open_on_db_error(db_session, monkeypatch):
+    """DB error during ledger lookup preserves at-least-once delivery."""
+    sid = f"site_ledgopen_{secrets.token_hex(4)}"
+    consumer_key = f"usr_ledgopen:{sid}:tab_o"
+    pub = ConnectionManager(worker_id="w_ledgopen_pub")
+
+    async def _scenario():
+        w2 = ConnectionManager(worker_id="w_ledgopen_app")
+        ws = _FakeWebSocket()
+        await w2.connect(
+            ws,
+            site_id=sid,
+            allowed_site_ids=frozenset({sid}),
+            consumer_key=consumer_key,
+            client_id="tab_o",
+            user_id="usr_ledgopen",
+        )
+        eid = f"ev_ledgopen_1_{secrets.token_hex(4)}"
+        (cursor,) = await _ledger_publish_async(db_session, pub, sid, [eid])
+        _ledger_ack(pub, consumer_key, sid, eid, cursor, "usr_ledgopen", "tab_o")
+        db_session.expire_all()
+        assert (
+            db_session.query(RealtimeEventAck)
+            .filter_by(consumer_key=consumer_key, event_id=eid)
+            .count()
+            == 1
+        )
+        assert eid not in w2._socket_sent_ids.get(id(ws), {})
+        assert eid not in w2._socket_acked_ids.get(id(ws), {})
+
+        def _boom():
+            raise RuntimeError("simulated DB outage")
+
+        monkeypatch.setattr(db_module, "SessionLocal", _boom)
+        sent = await w2.deliver_local(
+            _ledger_payload(eid, sid, cursor), deduplicate=False
+        )
+        monkeypatch.undo()
+        assert sent == 1
+        assert [f["event_id"] for f in ws.session_events()] == [eid]
+        w2.disconnect(ws, site_id=sid)
+
+    asyncio.run(_scenario())
+
+
+def test_deliver_local_disconnect_or_revoke_during_ledger_lookup(db_session):
+    """Disconnect/scope-revoke during the lookup await: no frame, no orphans."""
+    for mode in ("disconnect", "revoke", "acked_disconnect"):
+        sid = f"site_ledgrace_{mode}_{secrets.token_hex(4)}"
+        consumer_key = f"usr_ledgrace:{sid}:tab_r"
+        pub = ConnectionManager(worker_id=f"w_ledgrace_pub_{mode}")
+
+        async def _scenario(mode=mode, sid=sid, consumer_key=consumer_key, pub=pub):
+            w2 = ConnectionManager(worker_id=f"w_ledgrace_app_{mode}")
+            ws = _FakeWebSocket()
+            await w2.connect(
+                ws,
+                site_id=sid,
+                allowed_site_ids=frozenset({sid}),
+                consumer_key=consumer_key,
+                client_id="tab_r",
+                user_id="usr_ledgrace",
+            )
+            eid = f"ev_ledgrace_{mode}_{secrets.token_hex(4)}"
+            (cursor,) = await _ledger_publish_async(db_session, pub, sid, [eid])
+
+            def _lookup_during_race(pairs):
+                if mode == "revoke":
+                    with w2._delivery_state_lock:
+                        w2._ws_scopes[id(ws)] = frozenset({"site_revoked_away"})
+                    return {}
+                w2.disconnect(ws, site_id=sid)
+                return {consumer_key: {eid}} if mode == "acked_disconnect" else {}
+
+            w2._lookup_already_acked_sync = _lookup_during_race
+            sent = await w2.deliver_local(
+                _ledger_payload(eid, sid, cursor), deduplicate=False
+            )
+            assert sent == 0
+            assert ws.session_events() == []
+            assert eid not in w2._socket_sent_ids.get(id(ws), {})
+            assert eid not in w2._socket_acked_ids.get(id(ws), {})
+            assert eid not in w2._pending_acks.get(id(ws), {})
+            if mode == "revoke":
+                assert w2._ws_refs.get(id(ws)) is ws
+                w2.disconnect(ws, site_id=sid)
+            else:
+                assert id(ws) not in w2._ws_refs
+                assert id(ws) not in w2._socket_sent_ids
+                assert id(ws) not in w2._socket_acked_ids
+                assert id(ws) not in w2._pending_acks
+
+        asyncio.run(_scenario())
+
+
 def test_concurrent_consumer_cursor_init_and_multiworker_resume_race(db_session):
     """
     Simulates two workers simultaneously resolving resume state for a brand-new `consumer_key`

@@ -649,6 +649,10 @@ class ConnectionManager:
             )
         self.active_connections: Dict[str, List[WebSocket]] = {}
         self._ws_refs: Dict[int, WebSocket] = {}
+        # Unique token per registration: id(ws) can be reused by a new
+        # socket after disconnect, so identity checks keyed by id alone
+        # cannot distinguish a stale holder from the new registration.
+        self._ws_tokens: Dict[int, object] = {}
         self._ws_scopes: Dict[int, Optional[FrozenSet[str]]] = {}
         self._ws_site_scopes: Dict[int, str] = {}
         self._ws_consumers: Dict[int, str] = {}
@@ -718,10 +722,35 @@ class ConnectionManager:
             self._seen_events.popitem(last=False)
         return True
 
-    def _remember_socket_event(self, ws_id: int, event_id: str) -> bool:
+    def _is_current_registration_locked(
+        self, ws: WebSocket, token: Optional[object] = None
+    ) -> bool:
+        """True iff ``ws`` is still the registered socket for its id.
+
+        Caller must hold ``_delivery_state_lock``. When ``token`` is given
+        it must also match the token issued at connect time, so a stale
+        holder cannot act on a new socket that reused the same id (or on
+        the same object re-registered after a disconnect).
+        """
+        ws_id = id(ws)
+        if self._ws_refs.get(ws_id) is not ws:
+            return False
+        return token is None or self._ws_tokens.get(ws_id) is token
+
+    def _remember_socket_event(
+        self, ws_id: int, event_id: str, *, ws: Optional[WebSocket] = None
+    ) -> bool:
         if not event_id:
             return True
         with self._delivery_state_lock:
+            # Never create a ring for an unregistered socket: an orphan
+            # ring keyed by a dead id(ws) would be inherited by whatever
+            # socket later reuses that id and could suppress its delivery.
+            if ws is not None:
+                if self._ws_refs.get(ws_id) is not ws:
+                    return False
+            elif ws_id not in self._ws_refs:
+                return False
             ring = self._socket_sent_ids.setdefault(ws_id, OrderedDict())
             if event_id in ring:
                 ring.move_to_end(event_id)
@@ -731,8 +760,15 @@ class ConnectionManager:
                 ring.popitem(last=False)
             return True
 
-    def _remember_socket_ack(self, ws_id: int, event_id: str) -> bool:
+    def _remember_socket_ack(
+        self, ws_id: int, event_id: str, *, ws: Optional[WebSocket] = None
+    ) -> bool:
         with self._delivery_state_lock:
+            if ws is not None:
+                if self._ws_refs.get(ws_id) is not ws:
+                    return False
+            elif ws_id not in self._ws_refs:
+                return False
             ring = self._socket_acked_ids.setdefault(ws_id, OrderedDict())
             if event_id in ring:
                 ring.move_to_end(event_id)
@@ -1355,6 +1391,9 @@ class ConnectionManager:
         ws_id = id(ws)
         event_id = str(clean_payload.get("event_id") or "")
         with self._delivery_state_lock:
+            if not self._is_current_registration_locked(ws):
+                return False
+            token = self._ws_tokens.setdefault(ws_id, object())
             if (
                 attempt == 1
                 and event_id
@@ -1394,8 +1433,13 @@ class ConnectionManager:
 
         now_mono = time.monotonic()
         with self._delivery_state_lock:
+            # The send awaited: if the socket disconnected (and its id may
+            # already belong to a new socket), do not recreate sent-ring /
+            # pending-ack state for the dead registration.
+            if not self._is_current_registration_locked(ws, token):
+                return False
             if event_id:
-                self._remember_socket_event(ws_id, event_id)
+                self._remember_socket_event(ws_id, event_id, ws=ws)
             if event_id and wire["durable"] and wire.get("cursor") is not None:
                 pending = self._pending_acks.setdefault(ws_id, {})
                 existing = pending.get(event_id)
@@ -1690,12 +1734,23 @@ class ConnectionManager:
         ws_id = id(websocket)
         with self._delivery_state_lock:
             self._ws_refs[ws_id] = websocket
+            token = object()
+            self._ws_tokens[ws_id] = token
+            # A fresh registration must never inherit per-socket state left
+            # under a reused id(ws).
+            self._socket_sent_ids.pop(ws_id, None)
+            self._socket_acked_ids.pop(ws_id, None)
+            self._pending_acks.pop(ws_id, None)
             self._ws_scopes[ws_id] = allowed_site_ids
             self._ws_site_scopes[ws_id] = clean_site
             if consumer_key:
                 self._ws_consumers[ws_id] = consumer_key
+            else:
+                self._ws_consumers.pop(ws_id, None)
             if revalidator is not None:
                 self._ws_revalidators[ws_id] = revalidator
+            else:
+                self._ws_revalidators.pop(ws_id, None)
 
         # Send immediate realtime health status frame before catch-up
         try:
@@ -1721,7 +1776,7 @@ class ConnectionManager:
                 self._load_recent_acked_ids_sync, consumer_key, after_cursor
             )
             for eid in acked_eids:
-                self._remember_socket_ack(ws_id, eid)
+                self._remember_socket_ack(ws_id, eid, ws=websocket)
 
         limit_n = _resolve_catchup_page_size(page_size)
         cur = after_cursor
@@ -1780,6 +1835,10 @@ class ConnectionManager:
             return
 
         with self._delivery_state_lock:
+            if not self._is_current_registration_locked(websocket, token):
+                # Disconnected (or id reused) during catch-up: do not enroll
+                # a dead socket into the live broadcast bucket.
+                return
             conns = self.active_connections.setdefault(clean_site, [])
             if websocket not in conns:
                 conns.append(websocket)
@@ -1824,7 +1883,13 @@ class ConnectionManager:
     def disconnect(self, websocket: WebSocket, site_id: Optional[str] = None) -> None:
         ws_id = id(websocket)
         with self._delivery_state_lock:
+            registered = self._ws_refs.get(ws_id)
+            if registered is not None and registered is not websocket:
+                # Stale disconnect for a dead socket whose id was reused by
+                # a newer registration; do not evict the new socket's state.
+                return
             self._ws_refs.pop(ws_id, None)
+            self._ws_tokens.pop(ws_id, None)
             self._ws_scopes.pop(ws_id, None)
             self._ws_site_scopes.pop(ws_id, None)
             self._ws_consumers.pop(ws_id, None)
@@ -2063,7 +2128,7 @@ class ConnectionManager:
             return 0
 
         target_site = clean.get("site_id")
-        candidates: List[WebSocket] = []
+        candidates: List[Tuple[WebSocket, object]] = []
         seen_sock_ids = set()
         with self._delivery_state_lock:
             for bucket_key in ("ALL", target_site):
@@ -2072,12 +2137,15 @@ class ConnectionManager:
                 for ws in list(self.active_connections.get(bucket_key, [])):
                     ws_id = id(ws)
                     if ws_id not in seen_sock_ids:
+                        if self._ws_refs.get(ws_id) is not ws:
+                            continue
                         allowed_scope = self._ws_scopes.get(ws_id)
                         if allowed_scope is not None:
                             if not target_site or target_site not in allowed_scope:
                                 continue
                         seen_sock_ids.add(ws_id)
-                        candidates.append(ws)
+                        token = self._ws_tokens.setdefault(ws_id, object())
+                        candidates.append((ws, token))
 
         if not candidates:
             return 0
@@ -2099,7 +2167,7 @@ class ConnectionManager:
             with self._delivery_state_lock:
                 candidate_consumers = {
                     ck
-                    for ws in candidates
+                    for ws, _token in candidates
                     if (ck := self._ws_consumers.get(id(ws)))
                 }
             if candidate_consumers:
@@ -2111,19 +2179,34 @@ class ConnectionManager:
                     ck for ck, ids in acked_map.items() if event_id in ids
                 }
 
-        for ws in candidates:
-            if acked_consumers:
-                with self._delivery_state_lock:
-                    ck = self._ws_consumers.get(id(ws))
+        for ws, token in candidates:
+            # The ledger lookup awaited (and earlier candidates' sends may
+            # have awaited): revalidate registration and current site scope
+            # before remembering or sending, so a socket disconnected or
+            # scope-revoked during the lookup gets no frame and no orphan
+            # ring/pending state is created for it.
+            with self._delivery_state_lock:
+                if not self._is_current_registration_locked(ws, token):
+                    continue
+                allowed_scope = self._ws_scopes.get(id(ws))
+                if allowed_scope is not None and (
+                    not target_site or target_site not in allowed_scope
+                ):
+                    continue
+                ck = self._ws_consumers.get(id(ws))
                 if ck and ck in acked_consumers:
-                    self._remember_socket_ack(id(ws), event_id)
+                    self._remember_socket_ack(id(ws), event_id, ws=ws)
                     metrics_registry.record_ws_event(deduped=1)
                     continue
             if await self._send_ws_frame(ws, clean, is_catchup=False, attempt=1):
                 sent += 1
                 if is_durable:
                     with self._delivery_state_lock:
-                        ck = self._ws_consumers.get(id(ws))
+                        ck = (
+                            self._ws_consumers.get(id(ws))
+                            if self._is_current_registration_locked(ws, token)
+                            else None
+                        )
                     if ck:
                         ws_deliveries.append(
                             (ck, event_id, int(cursor_val), target_site)
@@ -2557,12 +2640,17 @@ class ConnectionManager:
         lag_samples: List[float] = []
 
         with self._delivery_state_lock:
-            consumer_key = self._ws_consumers.get(ws_id)
-            site_scope = _normalize_site_scope(self._ws_site_scopes.get(ws_id, "ALL"))
-            allowed_scope = self._ws_scopes.get(ws_id)
-            pending = self._pending_acks.get(ws_id, {})
-            sent_ids = self._socket_sent_ids.get(ws_id, ())
-            acked_ids = self._socket_acked_ids.get(ws_id, ())
+            # If this socket is no longer the registration for its id, the
+            # per-socket state under that id belongs to a newer socket.
+            registered = self._ws_refs.get(ws_id) is websocket
+            consumer_key = self._ws_consumers.get(ws_id) if registered else None
+            site_scope = _normalize_site_scope(
+                self._ws_site_scopes.get(ws_id, "ALL") if registered else "ALL"
+            )
+            allowed_scope = self._ws_scopes.get(ws_id) if registered else None
+            pending = self._pending_acks.get(ws_id, {}) if registered else {}
+            sent_ids = self._socket_sent_ids.get(ws_id, ()) if registered else ()
+            acked_ids = self._socket_acked_ids.get(ws_id, ()) if registered else ()
 
             for eid in ids:
                 entry = pending.get(eid)
@@ -2589,7 +2677,7 @@ class ConnectionManager:
                     lag_samples.append(
                         max(0.0, (now_mono - entry.first_sent_mono) * 1000.0)
                     )
-                    self._remember_socket_ack(ws_id, eid)
+                    self._remember_socket_ack(ws_id, eid, ws=websocket)
                     fresh_verified_ids.append(eid)
                 elif eid in sent_ids and eid in acked_ids:
                     dup_verified_ids.append(eid)
@@ -2709,7 +2797,8 @@ class ConnectionManager:
                 self.disconnect(ws)
             else:
                 with self._delivery_state_lock:
-                    self._ws_scopes[ws_id] = updated_scope
+                    if self._ws_refs.get(ws_id) is ws:
+                        self._ws_scopes[ws_id] = updated_scope
         return revoked_count
 
     async def process_ack_retries_once(
@@ -2767,10 +2856,11 @@ class ConnectionManager:
             for eid, entry in items:
                 if eid in already_acked:
                     with self._delivery_state_lock:
-                        cur_map = self._pending_acks.get(ws_id)
-                        if cur_map is not None:
-                            cur_map.pop(eid, None)
-                        self._remember_socket_ack(ws_id, eid)
+                        if self._ws_refs.get(ws_id) is ws:
+                            cur_map = self._pending_acks.get(ws_id)
+                            if cur_map is not None:
+                                cur_map.pop(eid, None)
+                            self._remember_socket_ack(ws_id, eid, ws=ws)
                     continue
                 if (now_mono - entry.last_sent_mono) < timeout:
                     continue
@@ -2793,9 +2883,10 @@ class ConnectionManager:
                         details={"max_attempts": max_att},
                     )
                     with self._delivery_state_lock:
-                        cur_map = self._pending_acks.get(ws_id)
-                        if cur_map is not None:
-                            cur_map.pop(eid, None)
+                        if self._ws_refs.get(ws_id) is ws:
+                            cur_map = self._pending_acks.get(ws_id)
+                            if cur_map is not None:
+                                cur_map.pop(eid, None)
                     continue
                 next_att = entry.attempts + 1
                 ok = await self._send_ws_frame(
@@ -3150,7 +3241,8 @@ async def websocket_sessions_endpoint(
                     ws_manager.disconnect(websocket, site_id=clean_site)
                     return
                 with ws_manager._delivery_state_lock:
-                    ws_manager._ws_scopes[id(websocket)] = new_scope
+                    if ws_manager._ws_refs.get(id(websocket)) is websocket:
+                        ws_manager._ws_scopes[id(websocket)] = new_scope
                 continue
             if not raw:
                 continue
@@ -3169,7 +3261,8 @@ async def websocket_sessions_endpoint(
                     ws_manager.disconnect(websocket, site_id=clean_site)
                     return
                 with ws_manager._delivery_state_lock:
-                    ws_manager._ws_scopes[id(websocket)] = new_scope
+                    if ws_manager._ws_refs.get(id(websocket)) is websocket:
+                        ws_manager._ws_scopes[id(websocket)] = new_scope
                 ack_res = await ws_manager.handle_client_ack(websocket, frame)
                 await websocket.send_json({"type": "ack_ok", **ack_res})
     except WebSocketDisconnect:
