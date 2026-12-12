@@ -4,7 +4,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-emerald.svg)](https://fastapi.tiangolo.com)
 [![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0%2B-red.svg)](https://www.sqlalchemy.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-67%20Passed-brightgreen.svg)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-200%20Passed-brightgreen.svg)](tests/)
 
 **SentinelTrace** is an end-to-end behavioral security intelligence and active mitigation platform designed to classify modern web traffic into **Human**, **Traditional Automation**, and **Agentic AI** (plus an internal **Uncertain** state) using high-resolution browser, kinematic, and agency-cadence fingerprinting.
 
@@ -47,11 +47,13 @@ Evaluated across **600 persistent holdout traces** (200 per class, including har
 
 | Metric | Measured | Target |
 | :--- | :---: | :---: |
-| **Overall Accuracy** | **95.00%** (570/600) | $\ge 95.0\%$ |
-| **Macro-Averaged F1** | **0.9499** | $\ge 0.9500$ |
-| **Expected Calibration Error (ECE)** | **0.0002** | $\le 0.1000$ |
-| **Mean Inference Latency** | **8.52 ms** | $\le 50.0\text{ ms}$ |
-| **P95 Inference Latency** | **25.97 ms** | $\le 100.0\text{ ms}$ |
+| **Overall Accuracy** | **100.00%** (600/600) | $\ge 95.0\%$ |
+| **Macro-Averaged F1** | **1.0000** | $\ge 0.9500$ |
+| **Expected Calibration Error (ECE)** | **0.0030** | $\le 0.1000$ |
+| **Mean Inference Latency** | **10.29 ms** | $\le 50.0\text{ ms}$ |
+| **P95 Inference Latency** | **12.94 ms** | $\le 100.0\text{ ms}$ |
+
+> Synthetic traces only. On collected real-browser automation traces (`TRADITIONAL_AUTOMATION` only; 0 real `HUMAN` sessions in `data/real/`) the engine scores 97.83% (45/46) on dev and 93.33% (14/15) on test by default; the optional ghost-cursor heuristic (`ENABLE_GHOST_CURSOR_HEURISTIC=false` by default until validated against representative real-human traces) demotes the remaining stealth-humanizer trace to `UNCERTAIN` when enabled — see BENCHMARK.md §4. Latency is machine-dependent.
 
 ---
 
@@ -99,7 +101,7 @@ Open in your browser:
 ## 🧪 Testing, Benchmarking & Maintenance
 
 ```bash
-make test          # Run full pytest suite (67 tests)
+make test          # Run full pytest suite (203 tests: 200 passed, 3 skipped)
 make evaluate      # Run detection unit tests
 make retrain       # Merge analyst feedback & promote model if Macro-F1 & ECE improve
 make prune         # Strip raw coordinate/keystroke telemetry older than 14 days
@@ -144,7 +146,7 @@ ai-agent-traffic-detection-system/
 │   └── prune_telemetry.py    # GDPR/CCPA TTL raw telemetry pruning job
 ├── models/                   # Persisted Layer-2 model artifacts (behavioral_v1.2.joblib)
 ├── extension/                # Chrome Extension (Manifest V3)
-├── tests/                    # Pytest suite (67 tests)
+├── tests/                    # Pytest suite (203 tests)
 ├── API.md                    # REST API reference (v1.2.1)
 ├── ARCHITECTURE.md           # Architecture & threat model documentation
 ├── BENCHMARK.md              # 600-trace benchmark report

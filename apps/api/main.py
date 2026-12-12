@@ -522,15 +522,28 @@ _SDK_SCRIPT_HEADERS = {
 }
 
 
-@app.api_route("/sentinel.js", methods=["GET", "HEAD"], tags=["SDK"])
-def get_sentinel_script():
-    """Serves the standalone embeddable Sentinel SDK directly from root."""
+def _sentinel_script_response():
     js_path = STATIC_DIR / "sentinel.js"
     return FileResponse(
         js_path,
         media_type="application/javascript; charset=utf-8",
         headers=_SDK_SCRIPT_HEADERS,
     )
+
+
+# Separate GET/HEAD routes: one api_route listing both methods generated
+# two OpenAPI operations with the same ID
+# (get_sentinel_script_sentinel_js_get duplicate-operation warning),
+# and a GET-only route returns 405 for HEAD in this FastAPI version.
+@app.get("/sentinel.js", tags=["SDK"])
+def get_sentinel_script():
+    """Serves the standalone embeddable Sentinel SDK directly from root."""
+    return _sentinel_script_response()
+
+
+@app.head("/sentinel.js", tags=["SDK"], include_in_schema=False)
+def head_sentinel_script():
+    return _sentinel_script_response()
 
 
 @app.options("/sentinel.js", tags=["SDK"], include_in_schema=False)
