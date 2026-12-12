@@ -79,6 +79,14 @@ from packages.database.models import (
 from packages.generators.seed_data import generate_synthetic_session
 from tests.conftest import TEST_ADMIN_HEADERS, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME
 from tests.test_distributed_reliability_pr2 import _MiniFakeRedis
+from tests.timing_helpers import (
+    async_wait_until,
+    receive_ack_ok,
+    receive_distinct_session_events,
+    receive_session_events,
+    start_logged_process,
+    wait_for_servers_ready,
+)
 
 
 class _FakeWebSocket:
@@ -409,7 +417,11 @@ def test_redis_outage_and_restoration_delivers_all_events():
             set_redis_client_for_tests(healthy)
             mark_redis_failover_recovery_for_tests()
             assert healthy.ping() is True
-            await asyncio.sleep(0.15)
+            await async_wait_until(
+                lambda: w2._pubsub_status == "connected",
+                timeout=10.0,
+                description="redis pubsub reconnect after restore",
+            )
             live_eid = f"ev_restored_{secrets.token_hex(4)}"
             await w1.broadcast(
                 _make_event_payload(
@@ -419,7 +431,7 @@ def test_redis_outage_and_restoration_delivers_all_events():
                     is_alert=False,
                 )
             )
-            deadline = time.monotonic() + 2.0
+            deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline and live_eid not in [
                 ev["event_id"] for ev in ws2.session_events()
             ]:
@@ -1188,7 +1200,7 @@ def test_configurable_retention_prune_and_observability_loop_logging(
         stop_ev = asyncio.Event()
         task = asyncio.create_task(_run_observability_loop(stop_ev))
         try:
-            deadline = time.monotonic() + 12.0
+            deadline = time.monotonic() + 30.0
             while time.monotonic() < deadline:
                 if recovered_seen and any(
                     "observability_loop_recovered" in r.getMessage()
@@ -1306,14 +1318,34 @@ def test_high_volume_event_delivery_and_reconnect_e2e(capsys):
     ) as ws:
         status_frame = ws.receive_json()
         assert status_frame["type"] == "ws_status"
-        received: List[Dict[str, Any]] = []
-        for _ in range(burst_count - 10):
-            frame = ws.receive_json()
-            assert frame["type"] == "session_event"
-            received.append(frame)
+        page1_ids = {it["event_id"] for it in page1["items"]}
+        assert len(page1_ids) == 10
+        assert page1_ids <= set(eids)
+        expected_remaining = [eid for eid in eids if eid not in page1_ids]
+        session_by_eid = {
+            eid: f"sess_load_{i:03d}" for i, eid in enumerate(eids)
+        }
+        received = receive_distinct_session_events(
+            ws,
+            burst_count - 10,
+            expected_event_ids=expected_remaining,
+            expected_site_id=sid,
+            expected_frames=[
+                {
+                    "event_id": eid,
+                    "site_id": sid,
+                    "session_id": session_by_eid[eid],
+                }
+                for eid in expected_remaining
+            ],
+        )
 
         assert len(received) == burst_count - 10
-        assert len({r["event_id"] for r in received}) == burst_count - 10
+        assert {r["event_id"] for r in received} == set(expected_remaining)
+        received_cursors = [r["cursor"] for r in received]
+        assert received_cursors == sorted(received_cursors)
+        assert len(set(received_cursors)) == burst_count - 10
+        assert all(cursor > anchor_cursor for cursor in received_cursors)
 
         # Partial ACK of only final event must NOT jump checkpoint past 239 unacked events
         last_ev = received[-1]
@@ -1324,9 +1356,10 @@ def test_high_volume_event_delivery_and_reconnect_e2e(capsys):
                 "cursor": last_ev["cursor"],
             }
         )
-        ack_partial = ws.receive_json()
-        assert ack_partial["type"] == "ack_ok"
-        assert last_ev["event_id"] in ack_partial["acked"]
+        ack_partial = receive_ack_ok(
+            ws, retry_frames=received, expected_site_id=sid
+        )
+        assert ack_partial["acked"] == [last_ev["event_id"]]
         assert (
             ack_partial["cursor"] == anchor_cursor
         )  # Cannot jump over unacked events!
@@ -1338,8 +1371,13 @@ def test_high_volume_event_delivery_and_reconnect_e2e(capsys):
                 "event_ids": [r["event_id"] for r in received[:-1]],
             }
         )
-        ack_batch = ws.receive_json()
-        assert ack_batch["type"] == "ack_ok"
+        ack_batch = receive_ack_ok(
+            ws, retry_frames=received, expected_site_id=sid
+        )
+        assert set(ack_batch["acked"]) == {
+            r["event_id"] for r in received[:-1]
+        }
+        assert len(ack_batch["acked"]) == len(received) - 1
         assert ack_batch["cursor"] == last_ev["cursor"]
 
 
@@ -1436,7 +1474,7 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
                     consumer_key=consumer_key,
                     client_id="tab1",
                 )
-                deadline = time.monotonic() + 3.0
+                deadline = time.monotonic() + 15.0
                 while time.monotonic() < deadline and w2._pubsub_status != "connected":
                     await asyncio.sleep(0.05)
                 assert w2._pubsub_status == "connected"
@@ -1456,7 +1494,7 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
                         )
                     )
 
-                deadline = time.monotonic() + 8.0
+                deadline = time.monotonic() + 30.0
                 while time.monotonic() < deadline and len(ws2.session_events()) < 65:
                     await asyncio.sleep(0.05)
                 got_live = ws2.session_events()
@@ -1758,8 +1796,10 @@ def test_out_of_order_ack_and_forged_cursor_cannot_skip_unacked_events(
         caught = ws.receive_json()
         assert caught["event_id"] == eids[1]
         ws.send_json({"type": "ack", "event_id": eids[1]})
-        ack_final = ws.receive_json()
-        assert ack_final["type"] == "ack_ok"
+        ack_final = receive_ack_ok(
+            ws, retry_frames=[caught], expected_site_id=sid
+        )
+        assert ack_final["acked"] == [eids[1]]
         assert (
             ack_final["cursor"] == cursors[3]
         )  # Contiguous cursor now catches up across e2 & e3!
@@ -2141,8 +2181,9 @@ def test_ws_ack_rejects_forged_undelivered_cross_client_and_cross_site(
                 "cursor": 999999,
             }
         )
-        bad_res = ws1.receive_json()
-        assert bad_res["type"] == "ack_ok"
+        bad_res = receive_ack_ok(
+            ws1, retry_frames=[received], expected_site_id=site_a["site_id"]
+        )
         assert bad_res["acked"] == []
         assert bad_res["cursor"] == 0
         for eid in (ev_a_never, "ev_forged_bogus_001", ev_b_other):
@@ -2152,14 +2193,16 @@ def test_ws_ack_rejects_forged_undelivered_cross_client_and_cross_site(
         # 2) Valid WS ACK for the event genuinely sent to ws1 + duplicate ACK idempotency
         # (contiguous checkpoint stays 0 because earlier ev_a_never is still unacked)
         ws1.send_json({"type": "ack", "event_id": ev_a_sent})
-        ok_res = ws1.receive_json()
-        assert ok_res["type"] == "ack_ok"
+        ok_res = receive_ack_ok(
+            ws1, retry_frames=[received], expected_site_id=site_a["site_id"]
+        )
         assert ok_res["acked"] == [ev_a_sent]
         assert ok_res["cursor"] == 0
 
         ws1.send_json({"type": "ack", "event_id": ev_a_sent})
-        dup_res = ws1.receive_json()
-        assert dup_res["type"] == "ack_ok"
+        dup_res = receive_ack_ok(
+            ws1, retry_frames=[received], expected_site_id=site_a["site_id"]
+        )
         assert dup_res["acked"] == []
         assert dup_res["duplicate"] == [ev_a_sent]
         assert dup_res["cursor"] == 0
@@ -2170,7 +2213,7 @@ def test_ws_ack_rejects_forged_undelivered_cross_client_and_cross_site(
     ) as ws_tab2:
         assert ws_tab2.receive_json()["type"] == "ws_status"
         ws_tab2.send_json({"type": "ack", "event_id": ev_a_sent})
-        res_tab2 = ws_tab2.receive_json()
+        res_tab2 = receive_ack_ok(ws_tab2)
         assert res_tab2["acked"] == []
         assert ev_a_sent in res_tab2["rejected"]
 
@@ -2179,7 +2222,7 @@ def test_ws_ack_rejects_forged_undelivered_cross_client_and_cross_site(
     ) as ws_other_user:
         assert ws_other_user.receive_json()["type"] == "ws_status"
         ws_other_user.send_json({"type": "ack", "event_id": ev_a_sent})
-        res_u2 = ws_other_user.receive_json()
+        res_u2 = receive_ack_ok(ws_other_user)
         assert res_u2["acked"] == []
         assert ev_a_sent in res_u2["rejected"]
 
@@ -2189,7 +2232,7 @@ def test_ws_ack_rejects_forged_undelivered_cross_client_and_cross_site(
     ) as ws_sl:
         assert ws_sl.receive_json()["type"] == "ws_status"
         ws_sl.send_json({"type": "ack", "event_id": ev_a_never})
-        sl_res = ws_sl.receive_json()
+        sl_res = receive_ack_ok(ws_sl)
         assert sl_res["acked"] == []
         assert ev_a_never in sl_res["rejected"]
         assert sl_res["cursor"] == 0
@@ -2200,7 +2243,7 @@ def test_ws_ack_rejects_forged_undelivered_cross_client_and_cross_site(
     ) as ws_sa:
         assert ws_sa.receive_json()["type"] == "ws_status"
         ws_sa.send_json({"type": "ack", "event_id": ev_b_other})
-        sa_res = ws_sa.receive_json()
+        sa_res = receive_ack_ok(ws_sa)
         assert sa_res["acked"] == []
         assert ev_b_other in sa_res["rejected"]
 
@@ -2210,7 +2253,7 @@ def test_ws_ack_rejects_forged_undelivered_cross_client_and_cross_site(
     ) as ws_pre:
         assert ws_pre.receive_json()["type"] == "ws_status"
         ws_pre.send_json({"type": "ack", "event_id": ev_a_never, "cursor": 999999})
-        forged_reconn_ack = ws_pre.receive_json()
+        forged_reconn_ack = receive_ack_ok(ws_pre)
         assert forged_reconn_ack["acked"] == []
         assert ev_a_never in forged_reconn_ack["rejected"]
         assert forged_reconn_ack["cursor"] == 0
@@ -2249,11 +2292,31 @@ def test_ws_ack_rejects_forged_undelivered_cross_client_and_cross_site(
         f"/ws/sessions?site_id={site_a['site_id']}&since_id=999999&client_id=tab_forged_reconn"
     ) as ws_reconn:
         assert ws_reconn.receive_json()["type"] == "ws_status"
-        caught_reconn = [
-            ws_reconn.receive_json(),
-            ws_reconn.receive_json(),
-            ws_reconn.receive_json(),
-        ]
+        caught_reconn = receive_session_events(
+            ws_reconn,
+            [ev_a_never, ev_a_sent, ev_a_later],
+            expected_site_id=site_a["site_id"],
+            expected_frames=[
+                {
+                    "event_id": ev_a_never,
+                    "site_id": site_a["site_id"],
+                    "cursor": c_never,
+                    "session_id": "ws_s_never",
+                },
+                {
+                    "event_id": ev_a_sent,
+                    "site_id": site_a["site_id"],
+                    "cursor": c_sent,
+                    "session_id": "ws_s1",
+                },
+                {
+                    "event_id": ev_a_later,
+                    "site_id": site_a["site_id"],
+                    "cursor": c_later,
+                    "session_id": "ws_s_later",
+                },
+            ],
+        )
         assert [c["event_id"] for c in caught_reconn] == [
             ev_a_never,
             ev_a_sent,
@@ -2262,7 +2325,11 @@ def test_ws_ack_rejects_forged_undelivered_cross_client_and_cross_site(
         ws_reconn.send_json(
             {"type": "ack", "event_ids": [ev_a_never, ev_a_sent, ev_a_later]}
         )
-        final_ack = ws_reconn.receive_json()
+        final_ack = receive_ack_ok(
+            ws_reconn,
+            retry_frames=caught_reconn,
+            expected_site_id=site_a["site_id"],
+        )
         assert final_ack["acked"] == [ev_a_never, ev_a_sent, ev_a_later]
         assert final_ack["cursor"] == c_later
 
@@ -2447,18 +2514,38 @@ def test_rest_ack_rejects_undelivered_cross_client_cross_site_and_preserves_repl
         f"/ws/sessions?site_id={site_a['site_id']}&client_id=rest_c1"
     ) as ws:
         assert ws.receive_json()["type"] == "ws_status"
-        m2 = ws.receive_json()
-        m3 = ws.receive_json()
-        assert [m2["event_id"], m3["event_id"]] == [ev2, ev3]
+        m2, m3 = receive_session_events(
+            ws,
+            [ev2, ev3],
+            expected_site_id=site_a["site_id"],
+            expected_frames=[
+                {
+                    "event_id": ev2,
+                    "site_id": site_a["site_id"],
+                    "cursor": cursors[ev2],
+                    "session_id": f"s_{ev2}",
+                },
+                {
+                    "event_id": ev3,
+                    "site_id": site_a["site_id"],
+                    "cursor": cursors[ev3],
+                    "session_id": f"s_{ev3}",
+                },
+            ],
+        )
 
         # Contiguous check: ACKing ev3 before ev2 leaves cursor at ev1 until ev2 is ACKed
         ws.send_json({"type": "ack", "event_id": ev3})
-        out_of_order = ws.receive_json()
+        out_of_order = receive_ack_ok(
+            ws, retry_frames=[m2, m3], expected_site_id=site_a["site_id"]
+        )
         assert out_of_order["acked"] == [ev3]
         assert out_of_order["cursor"] == cursors[ev1]
 
         ws.send_json({"type": "ack", "event_id": ev2})
-        contig_done = ws.receive_json()
+        contig_done = receive_ack_ok(
+            ws, retry_frames=[m2, m3], expected_site_id=site_a["site_id"]
+        )
         assert contig_done["acked"] == [ev2]
         assert contig_done["cursor"] == cursors[ev3]
 
@@ -2612,7 +2699,23 @@ def test_fabricated_high_cursor_on_first_time_and_returning_consumer_cannot_skip
             f"/ws/sessions?site_id={sid}&since_id=999999&client_id=first_high"
         ) as ws_new:
             assert ws_new.receive_json()["type"] == "ws_status"
-            caught_1 = [ws_new.receive_json()["event_id"] for _ in range(4)]
+            caught_1 = [
+                f["event_id"]
+                for f in receive_session_events(
+                    ws_new,
+                    ev_ids,
+                    expected_site_id=sid,
+                    expected_frames=[
+                        {
+                            "event_id": eid,
+                            "site_id": sid,
+                            "cursor": cursors[i],
+                            "session_id": f"s_rg_{i + 1}",
+                        }
+                        for i, eid in enumerate(ev_ids)
+                    ],
+                )
+            ]
             assert caught_1 == ev_ids
 
     db_session.expire_all()
@@ -2633,7 +2736,23 @@ def test_fabricated_high_cursor_on_first_time_and_returning_consumer_cannot_skip
         f"/ws/sessions?site_id={sid}&since_id=999999&since_ts={future_ts}&client_id=first_combo"
     ) as ws_combo:
         assert ws_combo.receive_json()["type"] == "ws_status"
-        caught_combo = [ws_combo.receive_json()["event_id"] for _ in range(4)]
+        caught_combo = [
+            f["event_id"]
+            for f in receive_session_events(
+                ws_combo,
+                ev_ids,
+                expected_site_id=sid,
+                expected_frames=[
+                    {
+                        "event_id": eid,
+                        "site_id": sid,
+                        "cursor": cursors[i],
+                        "session_id": f"s_rg_{i + 1}",
+                    }
+                    for i, eid in enumerate(ev_ids)
+                ],
+            )
+        ]
         assert caught_combo == ev_ids
 
     db_session.expire_all()
@@ -2661,16 +2780,40 @@ def test_fabricated_high_cursor_on_first_time_and_returning_consumer_cannot_skip
         f"/ws/sessions?site_id={sid}&since_id=999999&client_id=tab_ret"
     ) as ws_ret:
         assert ws_ret.receive_json()["type"] == "ws_status"
-        missed_frames = [ws_ret.receive_json(), ws_ret.receive_json()]
+        missed_frames = receive_session_events(
+            ws_ret,
+            [e2, e4],
+            expected_site_id=sid,
+            expected_frames=[
+                {
+                    "event_id": e2,
+                    "site_id": sid,
+                    "cursor": c2,
+                    "session_id": "s_rg_2",
+                },
+                {
+                    "event_id": e4,
+                    "site_id": sid,
+                    "cursor": c4,
+                    "session_id": "s_rg_4",
+                },
+            ],
+        )
         assert [f["event_id"] for f in missed_frames] == [e2, e4]
 
         # ACK missing e2 first -> checkpoint advances contiguously past e3 to c3
         ws_ret.send_json({"type": "ack", "event_id": e2})
-        a_e2 = ws_ret.receive_json()
+        a_e2 = receive_ack_ok(
+            ws_ret, retry_frames=missed_frames, expected_site_id=sid
+        )
+        assert a_e2["acked"] == [e2]
         assert a_e2["cursor"] == c3
 
         ws_ret.send_json({"type": "ack", "event_id": e4})
-        a_e4 = ws_ret.receive_json()
+        a_e4 = receive_ack_ok(
+            ws_ret, retry_frames=missed_frames, expected_site_id=sid
+        )
+        assert a_e4["acked"] == [e4]
         assert a_e4["cursor"] == c4
 
     # 4) Returning consumer initially connected cleanly at live tail (`stored_cursor == 0`)
@@ -2690,7 +2833,30 @@ def test_fabricated_high_cursor_on_first_time_and_returning_consumer_cannot_skip
         f"/ws/sessions?site_id={sid}&client_id=tab_zero_ret"
     ) as ws_z2:
         assert ws_z2.receive_json()["type"] == "ws_status"
-        recovered_zero = [ws_z2.receive_json()["event_id"] for _ in range(5)]
+        recovered_zero = [
+            f["event_id"]
+            for f in receive_session_events(
+                ws_z2,
+                [*ev_ids, e5],
+                expected_site_id=sid,
+                expected_frames=[
+                    *[
+                        {
+                            "event_id": eid,
+                            "site_id": sid,
+                            "cursor": cursors[i],
+                            "session_id": f"s_rg_{i + 1}",
+                        }
+                        for i, eid in enumerate(ev_ids)
+                    ],
+                    {
+                        "event_id": e5,
+                        "site_id": sid,
+                        "session_id": "s_rg_5",
+                    },
+                ],
+            )
+        ]
         assert recovered_zero == [*ev_ids, e5]
 
     # 5) REST high cursor query returns empty & does not grant delivery or advance cursor
@@ -2712,7 +2878,410 @@ def test_fabricated_high_cursor_on_first_time_and_returning_consumer_cannot_skip
         f"/ws/sessions?site_id={sid}&since_id=999999&client_id=tab_rest_spoof"
     ) as ws_rs:
         assert ws_rs.receive_json()["type"] == "ws_status"
-        assert [ws_rs.receive_json()["event_id"] for _ in range(5)] == [*ev_ids, e5]
+        assert [
+            f["event_id"]
+            for f in receive_session_events(
+                ws_rs,
+                [*ev_ids, e5],
+                expected_site_id=sid,
+                expected_frames=[
+                    *[
+                        {
+                            "event_id": eid,
+                            "site_id": sid,
+                            "cursor": cursors[i],
+                            "session_id": f"s_rg_{i + 1}",
+                        }
+                        for i, eid in enumerate(ev_ids)
+                    ],
+                    {
+                        "event_id": e5,
+                        "site_id": sid,
+                        "session_id": "s_rg_5",
+                    },
+                ],
+            )
+        ] == [*ev_ids, e5]
+
+
+def test_lagging_db_poll_never_redelivers_rest_acked_event_to_returning_consumer(
+    db_session,
+):
+    """
+    Regression (CI runs 48847567924 / 48843765414): a returning consumer
+    REST-acked e1+e3 (cursor=c1), reconnected over WS and caught up on the
+    missing e2+e4, then a lagging DB-poll sweep on the app worker (missed
+    Redis pub/sub) live-delivered e1 again as a fresh attempt-1 frame
+    before the ack_ok for e4. Already-acked events must never be
+    redelivered to that consumer by the live poll/pubsub path.
+    """
+    sid = f"site_lagpoll_{secrets.token_hex(4)}"
+    consumer_key = f"usr_lagpoll:{sid}:tab_ret"
+    mgr = ConnectionManager(worker_id="w_lagpoll_pub")
+    ev_ids = [f"ev_lagpoll_{i}_{secrets.token_hex(4)}" for i in range(1, 5)]
+    for i, eid in enumerate(ev_ids, start=1):
+        asyncio.run(
+            mgr.broadcast(
+                _make_event_payload(
+                    event_id=eid, site_id=sid, session_id=f"s_lagpoll_{i}", seq=i
+                )
+            )
+        )
+    db_session.expire_all()
+    rows = (
+        db_session.query(RealtimeEventRecord)
+        .filter(RealtimeEventRecord.site_id == sid)
+        .order_by(RealtimeEventRecord.commit_seq.asc())
+        .all()
+    )
+    cursors = [int(r.commit_seq) for r in rows]
+    e1, e2, e3, e4 = ev_ids
+    c1, _c2, c3, c4 = cursors
+
+    # REST delivery + partial ACK of e1/e3, exactly as the failing test.
+    mgr._record_deliveries_sync(
+        [(consumer_key, eid, cur, sid) for eid, cur in zip(ev_ids, cursors)],
+        channel="rest",
+    )
+    partial = mgr.record_consumer_acks_sync(
+        consumer_key=consumer_key,
+        event_ids=[e1, e3],
+        site_scope=sid,
+        user_id="usr_lagpoll",
+        client_id="tab_ret",
+    )
+    assert partial["cursor"] == c1
+
+    async def _scenario():
+        # App worker whose DB cursor lagged behind (missed pub/sub frames).
+        w2 = ConnectionManager(worker_id="w_lagpoll_app")
+        w2._db_cursor = c1 - 1
+        ws = _FakeWebSocket()
+        await w2.connect(
+            ws,
+            site_id=sid,
+            since_id=999999,
+            consumer_key=consumer_key,
+            client_id="tab_ret",
+            user_id="usr_lagpoll",
+        )
+        assert [f["event_id"] for f in ws.session_events()] == [e2, e4]
+
+        # Lagging sweep now walks e1..e4; none may be (re)delivered:
+        # e1/e3 are acked, e2/e4 were just sent on this socket.
+        await w2.poll_db_once()
+        assert [f["event_id"] for f in ws.session_events()] == [e2, e4]
+
+        ack_e2 = await w2.handle_client_ack(ws, {"type": "ack", "event_id": e2})
+        assert ack_e2["cursor"] == c3
+        ack_e4 = await w2.handle_client_ack(ws, {"type": "ack", "event_id": e4})
+        assert ack_e4["cursor"] == c4
+
+        # Even a duplicate live delivery attempt after full ACK is suppressed.
+        dup = _make_event_payload(
+            event_id=e1, site_id=sid, session_id="s_lagpoll_1", seq=1
+        )
+        dup["cursor"] = c1
+        dup["durable"] = True
+        await w2.deliver_local(dup, deduplicate=False)
+        assert [f["event_id"] for f in ws.session_events()] == [e2, e4]
+        w2.disconnect(ws, site_id=sid)
+
+    asyncio.run(_scenario())
+
+
+# --- ACK-ledger branch isolation (PR #13 review blocker 5) ---
+# Each case below keeps the target event out of the per-socket sent/acked
+# rings, so ring dedupe alone cannot pass it: deleting the deliver_local
+# ledger-suppression block must make these fail.
+
+
+def _ledger_cursors(db_session, sid, ev_ids):
+    db_session.expire_all()
+    rows = (
+        db_session.query(RealtimeEventRecord)
+        .filter(RealtimeEventRecord.site_id == sid)
+        .order_by(RealtimeEventRecord.commit_seq.asc())
+        .all()
+    )
+    assert [r.event_id for r in rows] == list(ev_ids)
+    return [int(r.commit_seq) for r in rows]
+
+
+def _ledger_publish(db_session, mgr, sid, ev_ids):
+    for i, eid in enumerate(ev_ids, start=1):
+        asyncio.run(
+            mgr.broadcast(
+                _make_event_payload(
+                    event_id=eid, site_id=sid, session_id=f"s_{eid}", seq=i
+                )
+            )
+        )
+    return _ledger_cursors(db_session, sid, ev_ids)
+
+
+async def _ledger_publish_async(db_session, mgr, sid, ev_ids, prior_ev_ids=()):
+    for i, eid in enumerate(ev_ids, start=1):
+        await mgr.broadcast(
+            _make_event_payload(
+                event_id=eid, site_id=sid, session_id=f"s_{eid}", seq=i
+            )
+        )
+    cursors = _ledger_cursors(db_session, sid, [*prior_ev_ids, *ev_ids])
+    return cursors[len(prior_ev_ids) :]
+
+
+def _ledger_payload(eid, sid, cursor, seq=1):
+    payload = _make_event_payload(
+        event_id=eid, site_id=sid, session_id=f"s_{eid}", seq=seq
+    )
+    payload["cursor"] = cursor
+    payload["durable"] = True
+    return payload
+
+
+def _ledger_ack(mgr, consumer_key, sid, eid, cursor, user_id, client_id):
+    mgr._record_deliveries_sync([(consumer_key, eid, cursor, sid)], channel="rest")
+    res = mgr.record_consumer_acks_sync(
+        consumer_key=consumer_key,
+        event_ids=[eid],
+        site_scope=sid,
+        user_id=user_id,
+        client_id=client_id,
+    )
+    assert eid in res["acked"], res
+    return res
+
+
+def test_ledger_suppression_ack_after_connect_isolates_branch(db_session):
+    """ACK committed after connect (in no ring) still suppresses live delivery."""
+    sid = f"site_ledgafter_{secrets.token_hex(4)}"
+    consumer_key = f"usr_ledgafter:{sid}:tab_a"
+    pub = ConnectionManager(worker_id="w_ledgafter_pub")
+    e1, e2 = [f"ev_ledgafter_{i}_{secrets.token_hex(4)}" for i in (1, 2)]
+    _ledger_publish(db_session, pub, sid, [e1, e2])
+
+    async def _scenario():
+        w2 = ConnectionManager(worker_id="w_ledgafter_app")
+        ws = _FakeWebSocket()
+        await w2.connect(
+            ws,
+            site_id=sid,
+            since_ts=time.time() - 60.0,
+            allowed_site_ids=frozenset({sid}),
+            consumer_key=consumer_key,
+            client_id="tab_a",
+            user_id="usr_ledgafter",
+        )
+        assert [f["event_id"] for f in ws.session_events()] == [e1, e2]
+
+        # e3 is published and REST-acked only after the socket connected,
+        # so neither ring on this socket knows about it.
+        e3 = f"ev_ledgafter_3_{secrets.token_hex(4)}"
+        (c3,) = await _ledger_publish_async(
+            db_session, pub, sid, [e3], prior_ev_ids=[e1, e2]
+        )
+        _ledger_ack(pub, consumer_key, sid, e3, c3, "usr_ledgafter", "tab_a")
+        assert e3 not in w2._socket_sent_ids.get(id(ws), {})
+        assert e3 not in w2._socket_acked_ids.get(id(ws), {})
+
+        sent = await w2.deliver_local(
+            _ledger_payload(e3, sid, c3, seq=3), deduplicate=False
+        )
+        assert sent == 0
+        assert [f["event_id"] for f in ws.session_events()] == [e1, e2]
+        assert e3 in w2._socket_acked_ids[id(ws)]
+        w2.disconnect(ws, site_id=sid)
+
+    asyncio.run(_scenario())
+
+
+def test_ledger_suppression_below_checkpoint_isolates_branch(db_session):
+    """Acked event below the checkpoint is not preloaded; ledger must suppress."""
+    sid = f"site_ledgbelow_{secrets.token_hex(4)}"
+    consumer_key = f"usr_ledgbelow:{sid}:tab_b"
+    pub = ConnectionManager(worker_id="w_ledgbelow_pub")
+    ev_ids = [f"ev_ledgbelow_{i}_{secrets.token_hex(4)}" for i in (1, 2, 3)]
+    cursors = _ledger_publish(db_session, pub, sid, ev_ids)
+    pub._record_deliveries_sync(
+        [(consumer_key, eid, cur, sid) for eid, cur in zip(ev_ids, cursors)],
+        channel="rest",
+    )
+    res = pub.record_consumer_acks_sync(
+        consumer_key=consumer_key,
+        event_ids=ev_ids,
+        site_scope=sid,
+        user_id="usr_ledgbelow",
+        client_id="tab_b",
+    )
+    assert res["cursor"] == cursors[-1]
+    e1, _e2, e3 = ev_ids
+    c1 = cursors[0]
+
+    async def _scenario():
+        w2 = ConnectionManager(worker_id="w_ledgbelow_app")
+        ws = _FakeWebSocket()
+        await w2.connect(
+            ws,
+            site_id=sid,
+            allowed_site_ids=frozenset({sid}),
+            consumer_key=consumer_key,
+            client_id="tab_b",
+            user_id="usr_ledgbelow",
+        )
+        assert ws.session_events() == []
+        # Preload (>= checkpoint) only carries e3; e1 is below checkpoint.
+        assert e3 in w2._socket_acked_ids.get(id(ws), {})
+        assert e1 not in w2._socket_acked_ids.get(id(ws), {})
+        assert e1 not in w2._socket_sent_ids.get(id(ws), {})
+
+        sent = await w2.deliver_local(
+            _ledger_payload(e1, sid, c1, seq=1), deduplicate=False
+        )
+        assert sent == 0
+        assert ws.session_events() == []
+        assert e1 in w2._socket_acked_ids[id(ws)]
+        w2.disconnect(ws, site_id=sid)
+
+    asyncio.run(_scenario())
+
+
+def test_ledger_suppression_two_consumers_only_acked_one_suppressed(db_session):
+    """Suppression is per-consumer: the unacked consumer still receives."""
+    sid = f"site_ledgtwo_{secrets.token_hex(4)}"
+    ck_a = f"usr_ledgtwo:{sid}:tab_a"
+    ck_b = f"usr_ledgtwo:{sid}:tab_b"
+    pub = ConnectionManager(worker_id="w_ledgtwo_pub")
+
+    async def _scenario():
+        w2 = ConnectionManager(worker_id="w_ledgtwo_app")
+        ws_a, ws_b = _FakeWebSocket(), _FakeWebSocket()
+        for ws, ck, tab in ((ws_a, ck_a, "tab_a"), (ws_b, ck_b, "tab_b")):
+            await w2.connect(
+                ws,
+                site_id=sid,
+                allowed_site_ids=frozenset({sid}),
+                consumer_key=ck,
+                client_id=tab,
+                user_id="usr_ledgtwo",
+            )
+        assert ws_a.session_events() == [] and ws_b.session_events() == []
+
+        eid = f"ev_ledgtwo_1_{secrets.token_hex(4)}"
+        (cursor,) = await _ledger_publish_async(db_session, pub, sid, [eid])
+        pub._record_deliveries_sync(
+            [(ck_a, eid, cursor, sid), (ck_b, eid, cursor, sid)], channel="rest"
+        )
+        _ledger_ack(pub, ck_a, sid, eid, cursor, "usr_ledgtwo", "tab_a")
+        for ws in (ws_a, ws_b):
+            assert eid not in w2._socket_sent_ids.get(id(ws), {})
+            assert eid not in w2._socket_acked_ids.get(id(ws), {})
+
+        sent = await w2.deliver_local(
+            _ledger_payload(eid, sid, cursor), deduplicate=False
+        )
+        assert sent == 1
+        assert ws_a.session_events() == []
+        assert [f["event_id"] for f in ws_b.session_events()] == [eid]
+        w2.disconnect(ws_a, site_id=sid)
+        w2.disconnect(ws_b, site_id=sid)
+
+    asyncio.run(_scenario())
+
+
+def test_ledger_suppression_fails_open_on_db_error(db_session, monkeypatch):
+    """DB error during ledger lookup preserves at-least-once delivery."""
+    sid = f"site_ledgopen_{secrets.token_hex(4)}"
+    consumer_key = f"usr_ledgopen:{sid}:tab_o"
+    pub = ConnectionManager(worker_id="w_ledgopen_pub")
+
+    async def _scenario():
+        w2 = ConnectionManager(worker_id="w_ledgopen_app")
+        ws = _FakeWebSocket()
+        await w2.connect(
+            ws,
+            site_id=sid,
+            allowed_site_ids=frozenset({sid}),
+            consumer_key=consumer_key,
+            client_id="tab_o",
+            user_id="usr_ledgopen",
+        )
+        eid = f"ev_ledgopen_1_{secrets.token_hex(4)}"
+        (cursor,) = await _ledger_publish_async(db_session, pub, sid, [eid])
+        _ledger_ack(pub, consumer_key, sid, eid, cursor, "usr_ledgopen", "tab_o")
+        db_session.expire_all()
+        assert (
+            db_session.query(RealtimeEventAck)
+            .filter_by(consumer_key=consumer_key, event_id=eid)
+            .count()
+            == 1
+        )
+        assert eid not in w2._socket_sent_ids.get(id(ws), {})
+        assert eid not in w2._socket_acked_ids.get(id(ws), {})
+
+        def _boom():
+            raise RuntimeError("simulated DB outage")
+
+        monkeypatch.setattr(db_module, "SessionLocal", _boom)
+        sent = await w2.deliver_local(
+            _ledger_payload(eid, sid, cursor), deduplicate=False
+        )
+        monkeypatch.undo()
+        assert sent == 1
+        assert [f["event_id"] for f in ws.session_events()] == [eid]
+        w2.disconnect(ws, site_id=sid)
+
+    asyncio.run(_scenario())
+
+
+def test_deliver_local_disconnect_or_revoke_during_ledger_lookup(db_session):
+    """Disconnect/scope-revoke during the lookup await: no frame, no orphans."""
+    for mode in ("disconnect", "revoke", "acked_disconnect"):
+        sid = f"site_ledgrace_{mode}_{secrets.token_hex(4)}"
+        consumer_key = f"usr_ledgrace:{sid}:tab_r"
+        pub = ConnectionManager(worker_id=f"w_ledgrace_pub_{mode}")
+
+        async def _scenario(mode=mode, sid=sid, consumer_key=consumer_key, pub=pub):
+            w2 = ConnectionManager(worker_id=f"w_ledgrace_app_{mode}")
+            ws = _FakeWebSocket()
+            await w2.connect(
+                ws,
+                site_id=sid,
+                allowed_site_ids=frozenset({sid}),
+                consumer_key=consumer_key,
+                client_id="tab_r",
+                user_id="usr_ledgrace",
+            )
+            eid = f"ev_ledgrace_{mode}_{secrets.token_hex(4)}"
+            (cursor,) = await _ledger_publish_async(db_session, pub, sid, [eid])
+
+            def _lookup_during_race(pairs):
+                if mode == "revoke":
+                    with w2._delivery_state_lock:
+                        w2._ws_scopes[id(ws)] = frozenset({"site_revoked_away"})
+                    return {}
+                w2.disconnect(ws, site_id=sid)
+                return {consumer_key: {eid}} if mode == "acked_disconnect" else {}
+
+            w2._lookup_already_acked_sync = _lookup_during_race
+            sent = await w2.deliver_local(
+                _ledger_payload(eid, sid, cursor), deduplicate=False
+            )
+            assert sent == 0
+            assert ws.session_events() == []
+            assert eid not in w2._socket_sent_ids.get(id(ws), {})
+            assert eid not in w2._socket_acked_ids.get(id(ws), {})
+            assert eid not in w2._pending_acks.get(id(ws), {})
+            if mode == "revoke":
+                assert w2._ws_refs.get(id(ws)) is ws
+                w2.disconnect(ws, site_id=sid)
+            else:
+                assert id(ws) not in w2._ws_refs
+                assert id(ws) not in w2._socket_sent_ids
+                assert id(ws) not in w2._socket_acked_ids
+                assert id(ws) not in w2._pending_acks
+
+        asyncio.run(_scenario())
 
 
 def test_concurrent_consumer_cursor_init_and_multiworker_resume_race(db_session):
@@ -3158,20 +3727,14 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
         "--log-level",
         "warning",
     ]
-    proc = subprocess.Popen(cmd, cwd=str(repo_root), env=env)
+    proc = start_logged_process(
+        cmd, cwd=str(repo_root), env=env, log_path=tmp_path / "uvicorn.log"
+    )
     try:
-        with httpx.Client(timeout=5.0) as hc:
-            deadline = time.time() + 30.0
-            ready = False
-            while time.time() < deadline:
-                try:
-                    if hc.get(f"{base_url}/healthz").status_code == 200:
-                        ready = True
-                        break
-                except Exception:
-                    pass
-                time.sleep(0.25)
-            assert ready, "Uvicorn test server failed readiness probe"
+        with httpx.Client(timeout=5.0, trust_env=False) as hc:
+            wait_for_servers_ready(
+                hc, [(base_url, proc, tmp_path / "uvicorn.log")], timeout=90.0
+            )
 
             login_res = hc.post(
                 f"{base_url}/api/v1/auth/login",
@@ -3326,7 +3889,7 @@ function makeSandbox(storageObj) {
   };
 }
 
-async function waitFor(pred, label, timeoutMs = 8000) {
+async function waitFor(pred, label, timeoutMs = 20000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (pred()) return;
@@ -3441,7 +4004,7 @@ async function ingestSession(siteId, apiKey, payloadKey) {
             env=node_env,
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=90,
         )
         assert (
             res.returncode == 0

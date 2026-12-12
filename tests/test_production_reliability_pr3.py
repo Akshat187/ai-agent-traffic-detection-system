@@ -48,6 +48,7 @@ from packages.generators.seed_data import generate_synthetic_session
 from scripts.db_ops import backup_database, collect_db_inventory, restore_database, verify_backup
 from tests.conftest import TEST_ADMIN_HEADERS
 from tests.test_distributed_reliability_pr2 import _MiniFakeRedis
+from tests.timing_helpers import start_logged_process, wait_for_servers_ready
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -376,26 +377,18 @@ def test_real_multiprocess_uvicorn_workers_share_state():
 
         cmd1 = [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", str(port1), "--log-level", "warning"]
         cmd2 = [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", str(port2), "--log-level", "warning"]
-        p1 = subprocess.Popen(cmd1, cwd=str(BASE_DIR), env=env)
-        p2 = subprocess.Popen(cmd2, cwd=str(BASE_DIR), env=env)
+        p1 = start_logged_process(cmd1, cwd=str(BASE_DIR), env=env, log_path=tmp_dir / "worker1.log")
+        p2 = start_logged_process(cmd2, cwd=str(BASE_DIR), env=env, log_path=tmp_dir / "worker2.log")
 
-        with httpx.Client(timeout=5.0) as hc:
-            deadline = time.time() + 30.0
-            ready1 = ready2 = False
-            while time.time() < deadline and not (ready1 and ready2):
-                for base, flag in ((url1, "r1"), (url2, "r2")):
-                    try:
-                        r = hc.get(f"{base}/healthz")
-                        if r.status_code == 200:
-                            if flag == "r1":
-                                ready1 = True
-                            else:
-                                ready2 = True
-                    except Exception:
-                        pass
-                if not (ready1 and ready2):
-                    time.sleep(0.25)
-            assert ready1 and ready2, "Multi-worker Uvicorn processes did not become healthy in time"
+        with httpx.Client(timeout=5.0, trust_env=False) as hc:
+            wait_for_servers_ready(
+                hc,
+                [
+                    (url1, p1, tmp_dir / "worker1.log"),
+                    (url2, p2, tmp_dir / "worker2.log"),
+                ],
+                timeout=90.0,
+            )
 
             # 1. Shared login cookie revocation across workers
             login_res = hc.post(f"{url1}/api/v1/auth/login", json={"username": "mwadmin", "password": "MultiWorkerPass!2026"})

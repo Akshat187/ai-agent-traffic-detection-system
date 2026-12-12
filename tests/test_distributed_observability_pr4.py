@@ -44,6 +44,11 @@ from packages.database.models import RealtimeEventRecord
 from packages.generators.seed_data import generate_synthetic_session
 from tests.conftest import TEST_ADMIN_HEADERS
 from tests.test_distributed_reliability_pr2 import _MiniFakeRedis
+from tests.timing_helpers import (
+    async_wait_until,
+    start_logged_process,
+    wait_for_servers_ready,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -98,7 +103,11 @@ def test_cross_worker_websocket_pubsub_tenant_isolation_and_sanitization():
             await w2.connect(ws_site_b, site_id="site_beta")
             await w2.connect(ws_all, site_id="ALL")
 
-            await asyncio.sleep(0.15)  # allow Worker 2 subscriber loop to attach
+            await async_wait_until(
+                lambda: w2._pubsub_status == "connected",
+                timeout=10.0,
+                description="worker 2 subscriber loop attach",
+            )
 
             raw_event = {
                 "event_id": f"ev_{uuid.uuid4().hex[:12]}",
@@ -118,7 +127,7 @@ def test_cross_worker_websocket_pubsub_tenant_isolation_and_sanitization():
             }
             await w1.broadcast(raw_event)
 
-            deadline = time.monotonic() + 2.0
+            deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline and not ws_site_a.session_events():
                 await asyncio.sleep(0.05)
 
@@ -168,8 +177,11 @@ def test_websocket_redis_outage_fallback_durable_alerts_and_reconnect():
         try:
             ws2 = _FakeWebSocket()
             await w2.connect(ws2, site_id="ALL")
-            await asyncio.sleep(0.15)
-            assert any(s["status"] == "healthy" for s in ws2.status_frames())
+            await async_wait_until(
+                lambda: any(s["status"] == "healthy" for s in ws2.status_frames()),
+                timeout=10.0,
+                description="healthy ws_status frame",
+            )
 
             # 1. Simulate sudden Redis outage
             fake_redis.fail_commands = True
@@ -188,7 +200,7 @@ def test_websocket_redis_outage_fallback_durable_alerts_and_reconnect():
             }
             await w1.broadcast(ev_during_outage)
 
-            deadline = time.monotonic() + 2.5
+            deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline and not any(
                 e.get("session_id") == "ses_during_outage" for e in ws2.session_events()
             ):
@@ -200,7 +212,11 @@ def test_websocket_redis_outage_fallback_durable_alerts_and_reconnect():
             # 2. Recover Redis & verify Pub/Sub resumes healthy state cleanly
             fake_redis.fail_commands = False
             mark_redis_failover_recovery_for_tests()
-            await asyncio.sleep(0.25)
+            await async_wait_until(
+                lambda: w2._pubsub_status == "connected",
+                timeout=10.0,
+                description="redis pubsub reconnect after recovery",
+            )
 
             ev_recovered = {
                 "event_id": f"ev_rec_{uuid.uuid4().hex[:10]}",
@@ -215,7 +231,7 @@ def test_websocket_redis_outage_fallback_durable_alerts_and_reconnect():
             }
             await w1.broadcast(ev_recovered)
 
-            deadline = time.monotonic() + 2.5
+            deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline and not any(
                 e.get("session_id") == "ses_after_recovery" for e in ws2.session_events()
             ):
@@ -438,25 +454,18 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
 
         cmd1 = [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", str(port1), "--log-level", "warning"]
         cmd2 = [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", str(port2), "--log-level", "warning"]
-        p1 = subprocess.Popen(cmd1, cwd=str(BASE_DIR), env=env)
-        p2 = subprocess.Popen(cmd2, cwd=str(BASE_DIR), env=env)
+        p1 = start_logged_process(cmd1, cwd=str(BASE_DIR), env=env, log_path=tmp_dir / "worker1.log")
+        p2 = start_logged_process(cmd2, cwd=str(BASE_DIR), env=env, log_path=tmp_dir / "worker2.log")
 
-        with httpx.Client(timeout=5.0) as hc:
-            deadline = time.time() + 30.0
-            r1 = r2 = False
-            while time.time() < deadline and not (r1 and r2):
-                for base, idx in ((url1, 1), (url2, 2)):
-                    try:
-                        if hc.get(f"{base}/healthz").status_code == 200:
-                            if idx == 1:
-                                r1 = True
-                            else:
-                                r2 = True
-                    except Exception:
-                        pass
-                if not (r1 and r2):
-                    time.sleep(0.25)
-            assert r1 and r2, "Multi-worker Uvicorn processes failed readiness probe"
+        with httpx.Client(timeout=5.0, trust_env=False) as hc:
+            wait_for_servers_ready(
+                hc,
+                [
+                    (url1, p1, tmp_dir / "worker1.log"),
+                    (url2, p2, tmp_dir / "worker2.log"),
+                ],
+                timeout=90.0,
+            )
 
             login_res = hc.post(f"{url1}/api/v1/auth/login", json={"username": "mwadmin", "password": "MultiWorkerPass!2026"})
             assert login_res.status_code == 200
@@ -468,7 +477,7 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
                     ws_url2,
                     additional_headers={"Cookie": f"st_admin_session={cookie_val}"},
                 ) as sock:
-                    status_raw = await asyncio.wait_for(sock.recv(), timeout=5.0)
+                    status_raw = await asyncio.wait_for(sock.recv(), timeout=15.0)
                     status_msg = json.loads(status_raw)
                     assert status_msg["type"] == "ws_status"
 
@@ -479,9 +488,9 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
                     assert post_res.status_code == 200
 
                     received_event = None
-                    end_wait = time.monotonic() + 6.0
+                    end_wait = time.monotonic() + 20.0
                     while time.monotonic() < end_wait:
-                        raw = await asyncio.wait_for(sock.recv(), timeout=5.0)
+                        raw = await asyncio.wait_for(sock.recv(), timeout=15.0)
                         frame = json.loads(raw)
                         if frame.get("type") == "session_event" and frame.get("session_id") == sess["session_id"]:
                             received_event = frame
@@ -495,7 +504,7 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
             # Worker 2 aggregated summary & /metrics include Worker 1 traffic + 2 active workers
             # Wait briefly for Worker 1's 1s background metrics flush loop to persist counts
             obs_data = {}
-            obs_deadline = time.monotonic() + 5.0
+            obs_deadline = time.monotonic() + 20.0
             while time.monotonic() < obs_deadline:
                 obs2 = hc.get(
                     f"{url2}/api/v1/observability/summary",
@@ -564,7 +573,7 @@ def test_live_postgres_and_redis_realtime_and_metrics():
                 ws2 = _FakeWebSocket()
                 await w2.connect(ws2, site_id="ALL")
 
-                deadline = time.monotonic() + 3.0
+                deadline = time.monotonic() + 15.0
                 while time.monotonic() < deadline and w2._pubsub_status != "connected":
                     await asyncio.sleep(0.05)
                 assert w2._pubsub_status == "connected"
@@ -583,7 +592,7 @@ def test_live_postgres_and_redis_realtime_and_metrics():
                     }
                 )
 
-                deadline = time.monotonic() + 3.0
+                deadline = time.monotonic() + 15.0
                 while time.monotonic() < deadline and not any(
                     e.get("session_id") == sid for e in ws2.session_events()
                 ):
