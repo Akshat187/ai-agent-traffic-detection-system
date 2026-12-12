@@ -28,6 +28,7 @@ from apps.api.auth import (
 )
 from apps.api.config import settings
 from apps.api.mailer import send_auth_email
+from apps.api.security import resolve_public_origin
 from packages.database.db import get_db
 from packages.database.models import (
     AdminAuditLog,
@@ -63,30 +64,22 @@ def _utcnow() -> datetime:
 
 
 def _public_origin(request: Request) -> str:
-    if settings.PUBLIC_BASE_URL:
-        return settings.PUBLIC_BASE_URL.rstrip("/")
-    if settings.TRUST_PROXY_HEADERS:
-        fwd_host = request.headers.get("x-forwarded-host")
-        if fwd_host:
-            proto = (
-                (
-                    request.headers.get("x-forwarded-proto")
-                    or request.url.scheme
-                    or "https"
-                )
-                .split(",")[0]
-                .strip()
-            )
-            return f"{proto}://{fwd_host.split(',')[0].strip()}".rstrip("/")
-    host = (request.url.hostname or "").lower()
-    if host not in ("localhost", "127.0.0.1", "::1", "testserver"):
-        # Host-header poisoning: never build reset/invite links from an
-        # attacker-controlled Host when no canonical origin is configured.
+    # Shared resolver: PUBLIC_BASE_URL wins; otherwise only a validated
+    # rightmost X-Forwarded-Host/Proto (under TRUST_PROXY_HEADERS, which
+    # requires an overwriting/appending proxy -- see security.py) or a
+    # local/test Host may mint account links. Anything else fails closed
+    # instead of building reset/invite links on an attacker host.
+    origin = resolve_public_origin(
+        request,
+        public_base_url=settings.PUBLIC_BASE_URL,
+        trust_proxy_headers=settings.TRUST_PROXY_HEADERS,
+    )
+    if origin is None:
         raise HTTPException(
             status_code=503,
             detail="PUBLIC_BASE_URL must be configured to send account links.",
         )
-    return str(request.base_url).rstrip("/")
+    return origin
 
 
 def _serialize_user(u: UserRecord) -> UserSummaryResponse:
@@ -237,6 +230,11 @@ def invite_user(
     db: Session = Depends(get_db),
 ):
     """Issues a single-use hashed email invitation with strict privilege-escalation guards."""
+    # Resolve the link origin BEFORE any DB write (RBAC seed, superseding
+    # prior invitations, committing the new one): a misconfigured
+    # deployment returns 503 atomically, with no pending invitation whose
+    # raw token was lost and no prior invitation revoked.
+    public_origin = _public_origin(request)
     ensure_default_rbac_seeded(db)
     client_ip = extract_client_ip(request)
     rate_key = f"inv:{principal.user_id or client_ip}"
@@ -359,7 +357,7 @@ def invite_user(
     db.commit()
     db.refresh(inv)
 
-    invite_url = f"{_public_origin(request)}/invite?token={raw_token}"
+    invite_url = f"{public_origin}/invite?token={raw_token}"
     mail_res = send_auth_email(
         to_email=email_clean,
         subject="You have been invited to SentinelTrace",

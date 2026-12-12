@@ -13,7 +13,6 @@ so those splits stay 100% leak-free for threshold tuning and evaluation.
 
 import argparse
 import json
-import pickle
 import random
 import sys
 from pathlib import Path
@@ -63,17 +62,11 @@ ALL_SUBTYPES = {
 
 
 def _save_artifact(artifact: Any, output_path: Path) -> None:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        import joblib
-        joblib.dump(artifact, output_path)
-    except ImportError:
-        with open(output_path, "wb") as fp:
-            pickle.dump(artifact, fp)
-    # Integrity sidecar verified before any future unpickling.
-    from packages.detection.model_artifact import write_sidecar
+    # Artifact + integrity sidecar are written as a consistent pair
+    # (temp file + atomic replace; sidecar verified before unpickling).
+    from packages.detection.model_artifact import save_artifact
 
-    write_sidecar(output_path)
+    save_artifact(output_path, artifact)
 
 
 def load_labeled_dataset_with_subtypes(

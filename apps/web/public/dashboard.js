@@ -2386,8 +2386,8 @@ async function fetchSystemHealth() {
     const mlMeta = document.getElementById("health-ml-meta");
     if (mlTitle) mlTitle.textContent = `${mlInfo.model_name || "ExtraTrees"} ${mlInfo.model_version || ""}`.trim();
     if (mlMeta) {
-      const mlOk = Boolean(mlInfo.model_trained);
-      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Loaded & Calibrated" : escapeHTML(String(mlInfo.init_status || "Fallback"))}`;
+      const mlOk = mlInfo.status === "healthy" && Boolean(mlInfo.model_trained);
+      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Loaded & Calibrated" : escapeHTML(String(mlInfo.ml_init_error || mlInfo.init_status || "Fallback"))}`;
       mlMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${mlOk ? "text-emerald-400" : "text-amber-400"}`;
     }
 
