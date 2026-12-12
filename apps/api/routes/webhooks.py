@@ -125,6 +125,11 @@ def retry_webhook_delivery(
     if not existing:
         raise HTTPException(status_code=404, detail=f"Webhook delivery {delivery_id} not found.")
     assert_site_access(admin, existing.site_id)
+    if existing.status in ("pending", "retrying", "delivering"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Webhook delivery {delivery_id} is already {existing.status}; retry is only available for failed or delivered deliveries.",
+        )
     row = requeue_webhook_delivery(db, delivery_id)
     if not row:
         raise HTTPException(status_code=404, detail=f"Webhook delivery {delivery_id} not found.")
