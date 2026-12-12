@@ -19,9 +19,14 @@ Training (`scripts/train_model.py`) uses procedural simulator sessions
 with seeds 1,000,000–9,999,999, disjoint from benchmark item seeds
 (1,000–999,999), and never loads dev/test/real splits by default.
 Dev/test/real session, visitor, and event overlap is zero; the only
-overlap is benchmarks↔test by construction. Exact feature-vector
-overlap between training corpus and eval splits is checked by
-`scripts/check_leakage.py`.
+overlap is benchmarks↔test by construction. `scripts/check_leakage.py`
+audits every split pair (benchmarks/dev/test/real-dev/real-test) for
+session/visitor overlap — reporting benchmarks↔test as expected, not
+as independent-holdout evidence — and the training corpus against
+every eval split, including benchmarks, for visitor and exact
+feature-vector overlap. Empty/missing splits fail that audit, and
+`scripts/validate_dataset.py` currently exits 1 on the legacy
+provenance defects and synthetic-split anomalies above.
 
 ## Honest limits
 
