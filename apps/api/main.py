@@ -596,9 +596,9 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
             frame_ancestors = "'none'" if path in no_frame_paths else "'self'"
             csp = (
                 "default-src 'self'; "
-                "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; "
-                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
-                "font-src 'self' https://fonts.gstatic.com data:; "
+                "script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; "
+                "font-src 'self' data:; "
                 "img-src 'self' data: blob:; "
                 "connect-src 'self' ws: wss:; "
                 f"frame-ancestors {frame_ancestors}; "

@@ -4,7 +4,6 @@
  * Theme: System / Light / Dark — persisted via localStorage.
  */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,300;0,14..32,400;0,14..32,500;0,14..32,600;0,14..32,700;0,14..32,800;1,14..32,400&family=Caveat:wght@500&display=swap');
 
 /* ─── DARK THEME (DEFAULT) ─────────────────────────────────────────────────── */
 :root {
