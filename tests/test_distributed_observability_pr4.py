@@ -43,6 +43,11 @@ from apps.api.routes.ws import ConnectionManager
 from packages.database.models import RealtimeEventRecord
 from packages.generators.seed_data import generate_synthetic_session
 from tests.conftest import TEST_ADMIN_HEADERS
+from tests.subprocess_helpers import (
+    popen_group_kwargs,
+    stop_subprocess,
+    subprocess_env_without_proxies,
+)
 from tests.test_distributed_reliability_pr2 import _MiniFakeRedis
 from tests.timing_helpers import (
     async_wait_until,
@@ -327,7 +332,7 @@ def test_health_endpoints_distinguish_healthy_degraded_unavailable(client):
     requires admin authentication.
     """
     set_redis_client_for_tests(None)
-    r_ok = client.get("/readyz")
+    r_ok = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
     assert r_ok.status_code == 200
     d_ok = r_ok.json()
     assert d_ok["status"] == "ready"
@@ -339,7 +344,7 @@ def test_health_endpoints_distinguish_healthy_degraded_unavailable(client):
     fake_redis = _MiniFakeRedis()
     set_redis_client_for_tests(fake_redis)
     try:
-        r_redis = client.get("/readyz")
+        r_redis = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
         assert r_redis.status_code == 200
         d_redis = r_redis.json()
         assert d_redis["status"] == "ready"
@@ -348,7 +353,7 @@ def test_health_endpoints_distinguish_healthy_degraded_unavailable(client):
 
         # Redis failure -> condition=degraded, status=degraded, telemetry ingestion still works!
         fake_redis.fail_commands = True
-        r_deg = client.get("/readyz")
+        r_deg = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
         assert r_deg.status_code == 200
         d_deg = r_deg.json()
         assert d_deg["status"] == "degraded"
@@ -438,7 +443,7 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
         url2 = f"http://127.0.0.1:{port2}"
         ws_url2 = f"ws://127.0.0.1:{port2}/ws/sessions?site_id=ALL"
 
-        env = os.environ.copy()
+        env = subprocess_env_without_proxies()
         env["DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
         env["REDIS_URL"] = ""
         env["MODEL_PATH"] = str(model_file)
@@ -476,6 +481,7 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
                 async with websockets.connect(
                     ws_url2,
                     additional_headers={"Cookie": f"st_admin_session={cookie_val}"},
+                    proxy=None,
                 ) as sock:
                     status_raw = await asyncio.wait_for(sock.recv(), timeout=15.0)
                     status_msg = json.loads(status_raw)
@@ -521,18 +527,16 @@ def test_real_multiprocess_uvicorn_workers_ws_and_metrics():
             assert obs_data["workers_active"] >= 2
             assert obs_data["detection"]["total_classified"] >= 1
 
-            prom2 = hc.get(f"{url2}/metrics")
+            prom2 = hc.get(
+                f"{url2}/metrics",
+                headers={"X-Admin-Key": "mw_admin_key_secret_2026"},
+            )
             assert prom2.status_code == 200
             assert "sentineltrace_workers_active" in prom2.text
             assert "sentineltrace_http_request_duration_ms_sum" in prom2.text
     finally:
         for proc in (p1, p2):
-            if proc is not None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+            stop_subprocess(proc)
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 

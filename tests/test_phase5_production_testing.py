@@ -15,6 +15,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+from tests.conftest import TEST_ADMIN_HEADERS
+
 
 def test_openapi_critical_paths_contract(client):
     spec = client.get("/openapi.json")
@@ -51,7 +53,7 @@ def test_health_and_readiness_contract(client):
     assert body["version"]
     assert body["model_version"]
 
-    ready = client.get("/readyz")
+    ready = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
     assert ready.status_code in (200, 503)
     rbody = ready.json()
     assert rbody["status"] in ("ready", "degraded", "unavailable")
