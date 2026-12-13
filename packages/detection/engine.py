@@ -31,7 +31,8 @@ from packages.detection.ml_classifier import BehavioralClassifier
 from packages.detection.anomaly import AnomalyDetector
 from packages.detection.replay import ReplayDetector
 from packages.detection.context import ContextValidator
-from packages.version import MODEL_VERSION
+from packages.detection.explainability import build_explanation
+from packages.version import FEATURE_SCHEMA_VERSION, MODEL_VERSION
 
 logger = logging.getLogger("websense.engine")
 
@@ -58,6 +59,13 @@ DEFAULT_THRESHOLDS: Dict[str, float] = {
     "human_max_risk_score": 30.0,
     "human_max_rule_score": 30.0,
 }
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
 def load_thresholds(thresholds_path: Optional[Path] = None) -> Dict[str, float]:
@@ -99,6 +107,9 @@ def build_layer_evidence_and_conflict(
     final_verdict: str,
     thresholds: Optional[Dict[str, float]] = None,
     override_reason: Optional[str] = None,
+    rule_detail: Optional[Dict[str, Any]] = None,
+    ml_prediction_source: Optional[str] = None,
+    ml_degraded_reason: Optional[str] = None,
 ) -> tuple:
     """
     Constructs structured per-layer evidence (ML probability, Rule, Anomaly,
@@ -146,11 +157,20 @@ def build_layer_evidence_and_conflict(
             "predicted": ml_pred,
             "confidence": round(float(ml_conf), 2),
             "probabilities": {k: round(float(v), 4) for k, v in (ml_probs or {}).items()},
+            # Honest provenance: heuristic-fallback probabilities are not
+            # model output and must not be presented as such.
+            "prediction_source": ml_prediction_source,
+            "heuristic_fallback": ml_prediction_source == "heuristic_fallback",
+            "degraded": bool(ml_degraded_reason),
+            "degraded_reason": ml_degraded_reason,
         },
         "rule_evidence": {
             "score": round(float(rule_score), 2),
+            "raw_score": (rule_detail or {}).get("raw_score"),
+            "clamp_adjustment": (rule_detail or {}).get("clamp_adjustment"),
             "flags": flags,
             "mitigations": mitigations,
+            "contributions": (rule_detail or {}).get("contributions", []),
             "implied_class": rule_implied,
         },
         "anomaly_evidence": {
@@ -210,6 +230,7 @@ class DecisionEngine:
         thresholds: Optional[Dict[str, float]] = None,
         thresholds_path: Optional[Path] = None,
         skip_bootstrap: bool = False,
+        enable_ghost_cursor_heuristic: Optional[bool] = None,
     ):
         self.thresholds = dict(DEFAULT_THRESHOLDS)
         self.thresholds.update(load_thresholds(thresholds_path))
@@ -217,6 +238,11 @@ class DecisionEngine:
             for k, v in thresholds.items():
                 if k in self.thresholds:
                     self.thresholds[k] = float(v)
+        self._ghost_cursor_flag_explicit: Optional[bool] = (
+            None
+            if enable_ghost_cursor_heuristic is None
+            else bool(enable_ghost_cursor_heuristic)
+        )
         self.rules = RuleEngine()
         self.ml = BehavioralClassifier()
         self.anomaly = AnomalyDetector()
@@ -286,6 +312,23 @@ class DecisionEngine:
             "integrity_failure": self.ml_integrity_failure,
             "artifact_verification": self.ml_artifact_verification,
         }
+
+    @property
+    def enable_ghost_cursor_heuristic(self) -> bool:
+        """Feature flag for the ghost-cursor HUMAN->UNCERTAIN demotion heuristic.
+
+        Disabled by default (`ENABLE_GHOST_CURSOR_HEURISTIC=false`) until
+        representative real-human traces confirm acceptable false-positive rates
+        for trackpad reading pauses, password managers, assistive pointers, and
+        mobile compatibility events.
+        """
+        if self._ghost_cursor_flag_explicit is not None:
+            return self._ghost_cursor_flag_explicit
+        return _env_bool("ENABLE_GHOST_CURSOR_HEURISTIC", False)
+
+    @enable_ghost_cursor_heuristic.setter
+    def enable_ghost_cursor_heuristic(self, value: Optional[bool]) -> None:
+        self._ghost_cursor_flag_explicit = None if value is None else bool(value)
 
     def _bootstrap_ml(self):
         """Loads pre-trained behavioral classifier artifact if present, else trains on disjoint procedural seeds (NEVER dev or frozen test data)."""
@@ -401,6 +444,91 @@ class DecisionEngine:
             logger.warning("ML bootstrap failed — classifier will use heuristic fallback. Error: %s", self.ml_init_error)
             print(f"[WebSense] WARNING: ML bootstrap failed — classifier will use heuristic fallback. Error: {e}")
 
+    def _model_provenance(self) -> Dict[str, Any]:
+        return {
+            "model_version": MODEL_VERSION,
+            "feature_schema_version": FEATURE_SCHEMA_VERSION,
+            "ml_init_status": self.ml_init_status,
+            "ml_model_type": getattr(self.ml, "model_type", None),
+            "ml_is_trained": bool(getattr(self.ml, "is_trained", False)),
+            "ml_is_calibrated": bool(getattr(self.ml, "is_calibrated", False)),
+            "calibration_metrics": getattr(self.ml, "calibration_metrics", {}) or {},
+            "feature_count": len(getattr(self.ml, "feature_names", []) or []),
+            "thresholds": dict(self.thresholds),
+            "provenance_completeness": "complete",
+        }
+
+    def _ml_explanation(
+        self,
+        features: Dict[str, Any],
+        ml_pred: str,
+        prediction_source: Optional[str] = None,
+        prediction_degraded_reason: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Occlusion explanation that can never fail verdict evaluation.
+
+        Any failure (stale artifact, broken model, wrapped classifier)
+        degrades to ``available: False`` with a reason; the verdict that
+        was already computed is returned unchanged.
+        """
+        caveat = (
+            "Per-session ML contributions are unavailable for this verdict; "
+            "occlusion deltas are model sensitivity, not causal evidence."
+        )
+        explain = getattr(self.ml, "explain_features", None)
+        if not callable(explain):
+            return {
+                "available": False,
+                "degraded": True,
+                "method": "unavailable_wrapped_classifier",
+                "predicted_label": ml_pred,
+                "prediction_source": prediction_source,
+                "base_probability": None,
+                "top_features": [],
+                "global_feature_importance": [],
+                "unavailable_reason": "classifier_wrapper_has_no_explain_features",
+                "caveat": caveat,
+            }
+        try:
+            try:
+                result = explain(
+                    features,
+                    ml_pred,
+                    prediction_source=prediction_source,
+                    prediction_degraded_reason=prediction_degraded_reason,
+                )
+            except TypeError:
+                # Wrapped/legacy classifier with the old two-arg signature.
+                result = explain(features, ml_pred)
+        except Exception as exc:
+            logger.warning("ML explanation failed; verdict unaffected: %s", exc)
+            return {
+                "available": False,
+                "degraded": True,
+                "method": "occlusion_to_zero_unavailable",
+                "predicted_label": ml_pred,
+                "prediction_source": prediction_source,
+                "base_probability": None,
+                "top_features": [],
+                "global_feature_importance": [],
+                "unavailable_reason": f"explanation_failed:{type(exc).__name__}",
+                "caveat": caveat,
+            }
+        if not isinstance(result, dict) or "available" not in result:
+            return {
+                "available": False,
+                "degraded": True,
+                "method": "occlusion_to_zero_unavailable",
+                "predicted_label": ml_pred,
+                "prediction_source": prediction_source,
+                "base_probability": None,
+                "top_features": [],
+                "global_feature_importance": [],
+                "unavailable_reason": "explanation_returned_invalid_payload",
+                "caveat": caveat,
+            }
+        return result
+
     def evaluate_session(
         self,
         session_id: str,
@@ -434,7 +562,10 @@ class DecisionEngine:
         is_synthetic = bool(session_data.get("is_synthetic"))
 
         # Layer 1 Rules: evaluate flags and environmental signals
-        rule_score, rule_flags, rule_mitigations = self.rules.evaluate(features)
+        rule_detail = self.rules.evaluate_detailed(features)
+        rule_score = rule_detail["score"]
+        rule_flags = rule_detail["flags"]
+        rule_mitigations = rule_detail["mitigations"]
 
         # Minimum interaction gating:
         # A session must have minimum behavioral signal to perform reliable classification.
@@ -474,9 +605,32 @@ class DecisionEngine:
                 final_verdict="UNCERTAIN",
                 thresholds=self.thresholds,
                 override_reason="low_signal_gate",
+                rule_detail=rule_detail,
             )
             from apps.api.observability import metrics_registry
             metrics_registry.record_detection_latency((time.perf_counter() - t_eval_start) * 1000.0)
+            low_signal_signals = [
+                f"Low-signal telemetry: {reason}. Classified as UNCERTAIN to prevent false positive attribution on sparse interaction data."
+            ]
+            low_signal_explanation_text = (
+                f"Classification is Uncertain (50% confidence). "
+                f"Low-signal telemetry: {reason}. "
+                f"The session does not contain sufficient kinematic or temporal data to reliably determine actor class. "
+                f"Classification is an evidence-based behavioral estimate."
+            )
+            explanation = build_explanation(
+                final_verdict="UNCERTAIN", confidence=50.0, risk_score=0.0,
+                summary=low_signal_explanation_text,
+                layer_evidence=layer_evidence, conflict_analysis=conflict_analysis,
+                contributing_signals=low_signal_signals, counter_signals=[],
+                risk_components=[{"code": "low_signal_gate", "label": "Low-signal gate (risk not scored)", "points": 0.0}],
+                risk_adjustment_points=0.0, risk_adjustments=[],
+                confidence_decomposition={"method": "fixed_low_signal_gate", "final_confidence": 50.0},
+                ml_explanation={"available": False, "method": "not_run_low_signal_gate", "top_features": [], "caveat": "ML was not run because the low-signal gate fired; this is not causal evidence."},
+                model_provenance=self._model_provenance(),
+                uncertainty_reason="low_signal_gate", is_synthetic=is_synthetic,
+                data_source=session_data.get("data_source"),
+            )
             return {
                 "final_verdict": "UNCERTAIN",
                 "decision_status": "UNCERTAIN",
@@ -494,18 +648,14 @@ class DecisionEngine:
                 "l4_is_replay": False,
                 "l5_context_valid": True,
                 "l5_status": "not_applicable",
-                "contributing_signals": [
-                    f"Low-signal telemetry: {reason}. Classified as UNCERTAIN to prevent false positive attribution on sparse interaction data."
-                ],
+                "contributing_signals": low_signal_signals,
                 "counter_signals": [],
-                "human_explanation": (
-                    f"Classification is Uncertain (50% confidence). "
-                    f"Low-signal telemetry: {reason}. "
-                    f"The session does not contain sufficient kinematic or temporal data to reliably determine actor class. "
-                    f"Classification is an evidence-based behavioral estimate."
-                ),
+                "human_explanation": low_signal_explanation_text,
                 "layer_evidence": layer_evidence,
                 "conflict_analysis": conflict_analysis,
+                "explanation": explanation,
+                "rule_mitigations": rule_mitigations,
+                "anomaly_reasons": [],
                 "fallback_used": True,
                 "model_version": MODEL_VERSION,
             }
@@ -514,12 +664,25 @@ class DecisionEngine:
 
         # --- Layer 1: Rules ---
         t_l1 = time.perf_counter()
-        rule_score, rule_flags, rule_mitigations = self.rules.evaluate(features)
+        rule_detail = self.rules.evaluate_detailed(features)
+        rule_score = rule_detail["score"]
+        rule_flags = rule_detail["flags"]
+        rule_mitigations = rule_detail["mitigations"]
         metrics_registry.record_layer_latency("L1", (time.perf_counter() - t_l1) * 1000.0)
 
         # --- Layer 2: Behavioral ML ---
         t_l2 = time.perf_counter()
-        ml_pred, ml_conf, ml_probs = self.ml.predict(features)
+        if hasattr(self.ml, "predict_with_provenance"):
+            _ml_result = self.ml.predict_with_provenance(features)
+            ml_pred = _ml_result["label"]
+            ml_conf = _ml_result["confidence"]
+            ml_probs = _ml_result["probabilities"]
+            ml_prediction_source = _ml_result.get("source")
+            ml_degraded_reason = _ml_result.get("degraded_reason")
+        else:
+            ml_pred, ml_conf, ml_probs = self.ml.predict(features)
+            ml_prediction_source = "wrapped_classifier_unknown"
+            ml_degraded_reason = None
         metrics_registry.record_layer_latency("L2", (time.perf_counter() - t_l2) * 1000.0)
 
         # --- Layer 3: Anomaly Detection ---
@@ -555,6 +718,12 @@ class DecisionEngine:
         contributing_signals = []
         counter_signals = []
         risk = 0.0
+        risk_components: List[Dict[str, Any]] = []
+
+        def _add_risk(points: float, code: str, label: str) -> None:
+            nonlocal risk
+            risk += points
+            risk_components.append({"code": code, "label": label, "points": float(points)})
 
         # ── BEHAVIORAL SIGNALS (primary — full weight) ────────────────────────
 
@@ -583,33 +752,33 @@ class DecisionEngine:
             contributing_signals.append(
                 f"Artificial coordinate jitter detected (target decel: {target_decel:.2f}, micro-corrections: {features.get('micro_corrections', 0)}) — evasive bot spoofing human tremor"
             )
-            risk += 35.0
+            _add_risk(35.0, "artificial_jitter", "Artificial coordinate jitter")
 
         # Fitts's Law Target Approach Deceleration (human motor control confirmation)
         if target_decel < th["target_decel_human_max"] and straightness < 0.90 and not is_artificial_jitter:
             counter_signals.append("Fitts's law target deceleration verified (natural neuromuscular motor control)")
-            risk -= 20.0
+            _add_risk(-20.0, "fitts_deceleration", "Fitts-law target deceleration")
 
         if straightness > th["linear_straightness_high"] and features.get("micro_corrections", 0) <= 2 and path_len > 100:
             contributing_signals.append(
                 f"Abnormally linear mouse trajectory (straightness: {straightness:.2f}) — consistent with scripted automation"
             )
-            risk += 25.0
+            _add_risk(25.0, "linear_trajectory", "Abnormally linear mouse trajectory")
         elif (straightness < 0.90 or features.get("micro_corrections", 0) >= 3) and not is_artificial_jitter and (key_count < 4 or (key_cv >= 0.18 and not has_robotic_hold)):
             counter_signals.append(
                 f"Natural human trajectory dynamics with {features.get('micro_corrections', 0)} micro-corrections"
             )
-            risk -= 25.0
+            _add_risk(-25.0, "natural_trajectory", "Natural trajectory dynamics")
 
         # Keystroke cadence
         if key_count >= 4 and (is_uniform_keys or has_robotic_hold):
             contributing_signals.append(
                 f"Synthetic uniform typing cadence (CV: {key_cv:.3f}, hold: {key_hold:.0f}ms) — characteristic of automation"
             )
-            risk += 30.0
+            _add_risk(30.0, "uniform_typing", "Synthetic uniform typing cadence")
         elif key_count >= 4 and key_cv >= 0.18 and not has_robotic_hold:
             counter_signals.append(f"Organic typing rhythm variation (CV: {key_cv:.2f}, hold: {key_hold:.0f}ms)")
-            risk -= 15.0
+            _add_risk(-15.0, "organic_typing", "Organic typing rhythm")
 
         # Keyboard-only / assistive navigation: natural typing rhythm without mouse movement
         is_keyboard_human = (path_len == 0 and key_count >= 4 and key_cv >= 0.20 and not has_robotic_hold)
@@ -617,7 +786,7 @@ class DecisionEngine:
             counter_signals.append(
                 f"Organic keyboard-only interaction pattern (CV: {key_cv:.2f}) — assistive or keyboard-centric navigation"
             )
-            risk -= 15.0
+            _add_risk(-15.0, "keyboard_human", "Organic keyboard-only pattern")
 
         # Mobile / touch interaction: only when actual pointer_type is 'touch' (never touch_support alone)
         is_touch_human = (
@@ -629,7 +798,7 @@ class DecisionEngine:
             counter_signals.append(
                 "Mobile/touch pointer interaction detected — zero-mouse trajectory penalty suppressed"
             )
-            risk -= 15.0
+            _add_risk(-15.0, "touch_human", "Mobile/touch pointer interaction")
 
         # Agentic agency profile signals
         planning_pause_ratio = features.get("planning_pause_ratio", 0.0)
@@ -649,13 +818,13 @@ class DecisionEngine:
             pending_agentic_signals.append(
                 f"Goal-directed deliberation pauses ({planning_pause_ratio:.0%} of session time, LLM gap ratio: {llm_gap_ratio:.0%}) — agentic planning signature"
             )
-            risk += 15.0  # Shifts toward AGENTIC_AI, not TRADITIONAL_AUTOMATION
+            _add_risk(15.0, "planning_pauses", "Goal-directed deliberation pauses")  # Shifts toward AGENTIC_AI
 
         if nav_segments >= 3:
             pending_agentic_signals.append(
                 f"Segmented cursor navigation ({nav_segments} distinct path segments) — autonomous task navigation"
             )
-            risk += 10.0
+            _add_risk(10.0, "segmented_navigation", "Segmented cursor navigation")
 
         if adaptation_score > 0.4:
             pending_agentic_signals.append(
@@ -667,29 +836,36 @@ class DecisionEngine:
             contributing_signals.append(
                 f"High-confidence trajectory replay match ({replay_sim * 100:.1f}% DTW similarity to session {matched_id})"
             )
-            risk += 50.0
+            _add_risk(50.0, "trajectory_replay", "Trajectory replay match")
 
         # Context violations
         if not ctx_valid:
             for v in ctx_violations:
                 contributing_signals.append(f"Task workflow violation: {v}")
-            risk += 35.0
+            _add_risk(35.0, "context_violations", "Task workflow violations")
 
         # Anomaly signal
         if is_anom:
             for r in anom_reasons:
                 contributing_signals.append(f"Behavioral anomaly: {r}")
-            risk += 15.0
+            _add_risk(15.0, "behavioral_anomaly", "Behavioral anomaly")
 
         # Dwell time — human positive signal
         if features.get("duration_ms", 0) > 3000 and features.get("pause_count", 0) >= 1:
             counter_signals.append("Normal human cognitive dwell time and pause distribution")
-            risk -= 10.0
+            _add_risk(-10.0, "human_dwell", "Human cognitive dwell time")
 
         # ── ENVIRONMENTAL SIGNALS (supporting — reduced weight 0.25x) ─────────
         # webdriver_flag contributes at 25% of its rule_score weight
         env_contribution = rule_score * 0.25
-        risk_score = round(max(0.0, min(100.0, risk + env_contribution)), 1)
+        risk_components.append({
+            "code": "rule_score_quarter_weight",
+            "label": "Layer-1 rule score at 0.25 weight (includes rule mitigations and clamp)",
+            "points": round(float(env_contribution), 2),
+        })
+        pre_clamp_risk = risk + env_contribution
+        risk_score = round(max(0.0, min(100.0, pre_clamp_risk)), 1)
+        pre_floor_risk_score = risk_score
 
         # Note: env signals are summarized in rule_flags but NOT used as primary classifier
 
@@ -718,15 +894,24 @@ class DecisionEngine:
             or is_artificial_jitter
         )
 
+        # Diluted same-event synthetic injection (rules.py): one script-set
+        # value among organic typing. Extension password-manager fills and
+        # site prefill share this exact signature, so on its own it is
+        # challenge evidence, not automation proof (see cap below).
+        diluted_injection = "DILUTED_SYNTHETIC_INPUT_INJECTION" in rule_flags
+
         # Calibrated ML strength flags (tuned against dev/real conflicts rather than blind overrides)
+        # Within the diluted band (ratios already <=0.30/<=0.50) a strong
+        # HUMAN ML prediction rescues regardless of the tighter 0.15/0.25
+        # caps, which otherwise made rescue impossible for exactly the
+        # password-manager-shaped sessions it exists to protect.
         strong_human_ml = (
             ml_pred == "HUMAN"
             and ml_conf >= th["ml_human_override_conf"]
             and not features.get("webdriver_flag")
             and not is_artificial_jitter
             and not has_robotic_hold
-            and untrusted_ratio <= 0.15
-            and prog_input_ratio <= 0.25
+            and ((untrusted_ratio <= 0.15 and prog_input_ratio <= 0.25) or diluted_injection)
         )
         strong_agentic_ml = (
             ml_pred == "AGENTIC_AI"
@@ -825,9 +1010,52 @@ class DecisionEngine:
             replay_sim >= 0.995
             or (not strong_organic_human and not strong_human_ml)
         )
+        # Scripted task pacing (the ghost-cursor agency pattern without
+        # the micro-correction bound): planning pauses, segmented
+        # navigation, adaptation, late first action, smooth curved path.
+        # Alone it only demotes to UNCERTAIN (ghost heuristic, flag-gated);
+        # combined with a same-event synthetic value-set it corroborates
+        # automation — that combination is the real stealth-humanizer
+        # shape (dev traces st_mx1nnj40/st_mx4f09vk, ML HUMAN 71-73).
+        scripted_agency_pattern = (
+            planning_pause_ratio > 0.80
+            and nav_segments >= 4
+            and adaptation_score >= 0.6
+            and features.get("first_action_delay_ms", 0) > 3000
+            and straightness < 0.25
+            and features.get("mouse_event_count", 0) >= 50
+            and features.get("click_count", 0) >= 3
+            and not is_touch_human
+            and not is_keyboard_human
+            and not features.get("webdriver_flag")
+        )
+        # A diluted flag with no independent corroboration must not reach
+        # TRADITIONAL_AUTOMATION/risk>=50 on aggregation alone: extension
+        # password-manager fill and site prefill are indistinguishable
+        # from script-set input at the event level. Cap it at
+        # UNCERTAIN/challenge (branch below) until real-human FP data
+        # exists. Corroboration = any independent automation evidence.
+        diluted_corroborated = (
+            bool(features.get("webdriver_flag"))
+            or is_artificial_jitter
+            or has_scripted_input
+            or effective_replay
+            or scripted_agency_pattern
+            or rule_score >= th["rule_automation_high"]
+            or (path_len > 100 and straightness > th["linear_straightness_med"]
+                and features.get("micro_corrections", 0) <= 1 and ml_pred != "HUMAN")
+            or (ml_pred in ("TRADITIONAL_AUTOMATION", "AGENTIC_AI")
+                and ml_conf >= th["ml_automation_conf"])
+            or (features.get("duration_ms", 1000) < 500
+                and features.get("total_event_count", 0) >= 5)
+        )
+        diluted_only_challenge = (
+            diluted_injection and not diluted_corroborated and not strong_human_ml
+        )
         rule_automation_trigger = (
             rule_score >= th["rule_automation_high"]
-            or (rule_score >= th["rule_automation_med"] and not strong_human_ml)
+            or (rule_score >= th["rule_automation_med"]
+                and not strong_human_ml and not diluted_only_challenge)
         )
         linear_script_trigger = (
             path_len > 100
@@ -853,6 +1081,28 @@ class DecisionEngine:
             and not (is_touch_human and rule_score < 50.0 and not is_artificial_jitter)
         )
 
+        # Ghost-cursor stealth pattern with no synthetic-input evidence:
+        # the remaining real misses typed entirely with trusted events, so
+        # there is no hard evidence to call them automation. What they do
+        # share is scripted task pacing (planning_pause_ratio > 0.80,
+        # >=4 mouse segments separated by >400ms pauses, adaptation
+        # >= 0.6, first action after >3s) with a smooth curved cursor
+        # (straightness < 0.25) but almost no hand tremor
+        # (micro_corrections <= 6 over >=50 mouse events) — python-
+        # ghost-cursor paths, not organic mouse control (synthetic
+        # organic/copy-paste/fast-power humans have median 70-156
+        # micro-corrections; no synthetic human in benchmarks/dev/test
+        # matches this combination). A real human reading then acting
+        # could in principle match, so this only demotes a confident
+        # HUMAN to UNCERTAIN (challenge, never hard-blocked), and
+        # touch / keyboard-only / strong-organic humans are exempt.
+        suspicious_ghost_cursor_agency = (
+            self.enable_ghost_cursor_heuristic
+            and scripted_agency_pattern
+            and features.get("micro_corrections", 0) <= 6
+            and not strong_organic_human
+        )
+
         # Calibrated confidence computation:
         # Harmonize Layer-2 calibrated posterior probability (65%) with multi-layer corroboration (35%)
         calibrated_conf = ml_conf
@@ -860,7 +1110,7 @@ class DecisionEngine:
             top_prob = ml_probs.get(ml_pred, 0.5)
             calibrated_conf = top_prob * 100.0 if top_prob <= 1.0 else top_prob
 
-        if is_agentic_profile:
+        if is_agentic_profile and not diluted_only_challenge:
             final_verdict = "AGENTIC_AI"
             c_target = ml_probs.get("AGENTIC_AI", calibrated_conf / 100.0) * 100.0 if ml_probs else calibrated_conf
             heuristic_conf = min(94.0, max(55.0, 38.0 + (risk_score * 0.93)))
@@ -912,6 +1162,38 @@ class DecisionEngine:
                 if ml_pred != "UNCERTAIN":
                     override_reason = "webdriver_low_ml_confidence"
 
+        elif diluted_only_challenge:
+            # Same-event synthetic value-set with no independent
+            # corroboration: flagged and challenged, never automation.
+            # Extension password-manager fill / site prefill share this
+            # signature; real-human FP rate is unmeasured.
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "diluted_synthetic_injection_uncorroborated"
+            contributing_signals.append(
+                "Diluted synthetic input injection without corroborating "
+                "automation evidence — indistinguishable from extension "
+                "password-manager fill or site prefill, so challenged "
+                "rather than classified as automation"
+            )
+
+        elif suspicious_ghost_cursor_agency and ml_pred == "HUMAN":
+            # See definition above: demote confident HUMAN to UNCERTAIN
+            # rather than asserting automation without hard evidence.
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "ghost_cursor_agency_pattern"
+            contributing_signals.append(
+                "Scripted task pacing with smooth ghost-cursor trajectory "
+                f"(planning pauses {planning_pause_ratio:.0%}, {nav_segments} nav segments, "
+                f"{features.get('micro_corrections', 0)} micro-corrections) — "
+                "insufficient evidence for confident human classification"
+            )
+
         elif (
             strong_human_ml
             or (risk_score <= th["human_max_risk_score"] and rule_score < th["human_max_rule_score"] and ml_pred == "HUMAN")
@@ -960,28 +1242,28 @@ class DecisionEngine:
         )
 
         if final_verdict == "HUMAN":
-            explanation = (
+            explanation_text = (
                 f"Classified as Human ({confidence:.0f}% confidence, risk {risk_score:.0f}/100). "
                 f"Demonstrated organic motor variability: {features.get('micro_corrections', 0)} micro-corrections, "
                 f"natural trajectory curvature ({straightness:.2f} straightness), and realistic cognitive pacing. "
                 f"{disclaimer}"
             )
         elif final_verdict == "TRADITIONAL_AUTOMATION":
-            explanation = (
+            explanation_text = (
                 f"Classified as Traditional Automation ({confidence:.0f}% confidence, risk {risk_score:.0f}/100). "
                 f"Exhibits deterministic automation indicators: "
                 f"{', '.join(contributing_signals[:2]) if contributing_signals else 'high rule score'}. "
                 f"{disclaimer}"
             )
         elif final_verdict == "AGENTIC_AI":
-            explanation = (
+            explanation_text = (
                 f"Classified as Agentic AI ({confidence:.0f}% confidence, risk {risk_score:.0f}/100). "
                 f"Exhibits autonomous agent behavioral profile: goal-directed multi-step navigation, "
                 f"deliberate planning pauses, and context-sensitive action selection. "
                 f"{disclaimer}"
             )
         else:
-            explanation = (
+            explanation_text = (
                 f"Classification is Uncertain ({confidence:.0f}% confidence). "
                 f"Mixed signals observed — insufficient behavioral evidence for confident actor classification. "
                 f"{disclaimer}"
@@ -1006,6 +1288,60 @@ class DecisionEngine:
             final_verdict=final_verdict,
             thresholds=th,
             override_reason=override_reason,
+            rule_detail=rule_detail,
+            ml_prediction_source=ml_prediction_source,
+            ml_degraded_reason=ml_degraded_reason,
+        )
+        # Confidence decomposition: record the actual blend/clamp used above.
+        if final_verdict == "UNCERTAIN" and override_reason == "webdriver_low_ml_confidence":
+            confidence_decomposition = {"method": "fixed_webdriver_low_ml_confidence", "ml_confidence": round(float(ml_conf), 2), "final_confidence": confidence}
+        elif "c_target" in locals() and "heuristic_conf" in locals():
+            confidence_decomposition = {
+                "method": "ml_probability_65_heuristic_35",
+                "ml_target_probability_pct": round(float(c_target), 2),
+                "heuristic_confidence": round(float(heuristic_conf), 2),
+                "ml_weight": 0.65, "heuristic_weight": 0.35,
+                "final_confidence": confidence,
+                "note": "Final confidence is bounded after blending; bounds are visible from final vs blended inputs.",
+            }
+        elif final_verdict == "UNCERTAIN":
+            confidence_decomposition = {"method": "low_confidence_shrinkage_toward_50", "calibrated_ml_confidence": round(float(calibrated_conf), 2), "final_confidence": confidence}
+        else:
+            confidence_decomposition = {"method": "calibrated_ml_confidence_bounded", "calibrated_ml_confidence": round(float(calibrated_conf), 2), "final_confidence": confidence}
+        # Never let a heuristic-fallback distribution read as calibrated
+        # model output in the decomposition.
+        confidence_decomposition["ml_prediction_source"] = ml_prediction_source
+        confidence_decomposition["ml_heuristic_fallback"] = (
+            ml_prediction_source == "heuristic_fallback"
+        )
+        if ml_degraded_reason:
+            confidence_decomposition["ml_degraded_reason"] = ml_degraded_reason
+        risk_adjustments = []
+        clamp_points = round(pre_floor_risk_score - pre_clamp_risk, 2)
+        if clamp_points:
+            risk_adjustments.append({"code": "risk_clamp_0_100", "label": "Risk clamped to 0-100", "points": clamp_points})
+        floor_points = round(risk_score - pre_floor_risk_score, 2)
+        if floor_points:
+            risk_adjustments.append({"code": "verdict_risk_floor", "label": f"Minimum risk floor for {final_verdict}", "points": floor_points})
+        component_total = sum(item["points"] for item in risk_components)
+        structured_explanation = build_explanation(
+            final_verdict=final_verdict, confidence=confidence, risk_score=risk_score,
+            summary=explanation_text, layer_evidence=layer_evidence,
+            conflict_analysis=conflict_analysis,
+            contributing_signals=contributing_signals, counter_signals=counter_signals,
+            risk_components=risk_components,
+            risk_adjustment_points=round(risk_score - component_total, 2),
+            risk_adjustments=risk_adjustments,
+            confidence_decomposition=confidence_decomposition,
+            ml_explanation=self._ml_explanation(
+                features,
+                ml_pred,
+                prediction_source=ml_prediction_source,
+                prediction_degraded_reason=ml_degraded_reason,
+            ),
+            model_provenance=self._model_provenance(),
+            uncertainty_reason=(override_reason or "insufficient_or_mixed_evidence") if final_verdict == "UNCERTAIN" else None,
+            is_synthetic=is_synthetic, data_source=session_data.get("data_source"),
         )
         if conflict_analysis["ml_overridden"]:
             self.conflict_log.append({
@@ -1042,10 +1378,16 @@ class DecisionEngine:
             "risk_score": risk_score,
             "contributing_signals": contributing_signals,
             "counter_signals": counter_signals,
-            "human_explanation": explanation,
+            "human_explanation": explanation_text,
             "layer_evidence": layer_evidence,
             "conflict_analysis": conflict_analysis,
+            "explanation": structured_explanation,
+            "rule_mitigations": rule_mitigations,
+            "anomaly_reasons": anom_reasons,
             "fallback_used": fallback_used,
+            "ml_prediction_source": ml_prediction_source,
+            "ml_heuristic_fallback": ml_prediction_source == "heuristic_fallback",
+            "ml_degraded_reason": ml_degraded_reason,
             "model_version": MODEL_VERSION
         }
 

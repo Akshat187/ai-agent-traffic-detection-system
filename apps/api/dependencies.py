@@ -2,18 +2,24 @@
 Dependency Injection Providers for FastAPI Routes.
 """
 
-from apps.api.config import settings
+from apps.api.config import resolve_bool_setting, settings
 from apps.api.distributed import shared_replay_store, shared_runtime_config
 from packages.database.db import get_db
 from packages.detection.engine import DecisionEngine
 
 # Global singleton DecisionEngine instance with shared multi-worker replay store
-detection_engine = DecisionEngine()
+detection_engine = DecisionEngine(
+    enable_ghost_cursor_heuristic=settings.ENABLE_GHOST_CURSOR_HEURISTIC
+)
 detection_engine.replay.attach_store(shared_replay_store)
 
 
 def sync_detection_engine_config(engine: DecisionEngine) -> None:
     """Applies persisted multi-worker threshold overrides to the local DecisionEngine."""
+    engine.enable_ghost_cursor_heuristic = resolve_bool_setting(
+        "ENABLE_GHOST_CURSOR_HEURISTIC",
+        bool(settings.ENABLE_GHOST_CURSOR_HEURISTIC),
+    )
     overrides = shared_runtime_config.load_thresholds()
     if not overrides:
         return

@@ -443,7 +443,7 @@ def test_readyz_and_summary_surface_ml_integrity_degradation(client, monkeypatch
     monkeypatch.setattr(
         detection_engine, "ml_init_error", "integrity check failed: sidecar missing"
     )
-    ready = client.get("/readyz")
+    ready = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
     assert ready.status_code == 200
     body = ready.json()
     assert body["components"]["ml_engine"]["status"] == "degraded"

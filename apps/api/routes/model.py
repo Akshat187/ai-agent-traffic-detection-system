@@ -3,9 +3,10 @@ Active-Learning Model Retrain, Threshold Configuration & Hot-Reload Endpoint for
 """
 
 import pickle
+import threading
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -20,6 +21,9 @@ from packages.detection.ml_classifier import BehavioralClassifier
 from packages.version import MODEL_VERSION
 
 router = APIRouter(prefix="/api/v1/model", tags=["Model"])
+# One retrain at a time per process: concurrent retrains race writing the
+# same model artifact and hot-reloading the engine.
+_retrain_lock = threading.Lock()
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
 
 
@@ -158,6 +162,15 @@ def trigger_model_retrain(
     regression-gated training on the dev set, and hot-reloads the updated
     classifier into the running DecisionEngine without restarting Uvicorn.
     """
+    if not _retrain_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="A model retrain is already in progress.")
+    try:
+        return _retrain_locked(request, payload, admin, db, engine)
+    finally:
+        _retrain_lock.release()
+
+
+def _retrain_locked(request, payload, admin, db, engine):
     if payload is not None:
         _apply_thresholds(engine, payload)
 

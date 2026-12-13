@@ -14,6 +14,9 @@ let animationFrameId = null;
 
 let selectedSite = "ALL";
 let selectedSource = "ALL";
+let selectedRange = "24h";
+let overviewFetchToken = 0;
+let feedbackFetchToken = 0;
 let registeredSites = [];
 let selectedInstallSite = null;
 let oneTimeMintedSiteKeys = {};
@@ -247,6 +250,29 @@ document.addEventListener("DOMContentLoaded", async function () {
     });
   }
 
+  document.querySelectorAll("#overview-timerange-pills [data-range]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", btn.dataset.range === selectedRange ? "true" : "false");
+    btn.addEventListener("click", () => {
+      selectedRange = btn.dataset.range;
+      document.querySelectorAll("#overview-timerange-pills [data-range]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      invalidateFeedbackStats();
+      fetchOverviewStats();
+    });
+  });
+  document.querySelectorAll("#overview-traffic-filters [data-traffic-filter]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", btn.classList.contains("active") ? "true" : "false");
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#overview-traffic-filters [data-traffic-filter]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      applyTrafficFilterToChart(btn.dataset.trafficFilter);
+    });
+  });
+
   const sessionSiteFilter = document.getElementById("session-filter-site");
   if (sessionSiteFilter) {
     sessionSiteFilter.addEventListener("change", function(e) {
@@ -372,6 +398,7 @@ function setSiteFilter(value) {
   const sessionSel = document.getElementById("session-filter-site");
   if (globalSel && globalSel.value !== selectedSite) globalSel.value = selectedSite;
   if (sessionSel && sessionSel.value !== selectedSite) sessionSel.value = selectedSite;
+  invalidateFeedbackStats();
   fetchOverviewStats();
   fetchSessions();
   fetchWebhookDeliveries();
@@ -384,6 +411,7 @@ function setSourceFilter(value) {
   const sessionSel = document.getElementById("session-filter-source");
   if (globalSel && globalSel.value !== selectedSource) globalSel.value = selectedSource;
   if (sessionSel && sessionSel.value !== selectedSource) sessionSel.value = selectedSource;
+  invalidateFeedbackStats();
   fetchOverviewStats();
   fetchSessions();
   fetchWebhookDeliveries();
@@ -391,7 +419,8 @@ function setSourceFilter(value) {
 
 function isDemoSession(s) {
   const src = (s.data_source || "").toLowerCase();
-  return !!(s.is_synthetic || src === "synthetic_demo" || src.startsWith("synthetic"));
+  return !!(s.is_synthetic || src.startsWith("synthetic")
+    || String(s.label_trust || "").trim().toUpperCase() === "SYNTHETIC");
 }
 
 // Load Registered Sites
@@ -426,7 +455,11 @@ async function fetchSites() {
     registeredSites = data.sites || [];
     populateSiteFilterDropdowns();
 
-    selectedSite = document.getElementById("global-site-select")?.value || "ALL";
+    const refreshedSite = document.getElementById("global-site-select")?.value || "ALL";
+    if (refreshedSite !== selectedSite) {
+      selectedSite = refreshedSite;
+      invalidateFeedbackStats();
+    }
     renderSitesTable(registeredSites);
 
     if (selectedInstallSite) {
@@ -878,14 +911,34 @@ function openSitesTab() {
   document.getElementById("reg-site-name")?.focus();
 }
 
+function applyTrafficFilterToChart(filter) {
+  if (!timelineChart) return;
+  const wanted = { HUMAN: 0, TRADITIONAL_AUTOMATION: 1, AGENTIC_AI: 2, UNCERTAIN: 3 }[filter];
+  timelineChart.data.datasets.forEach((_, i) => {
+    timelineChart.setDatasetVisibility(i, wanted === undefined || i === wanted);
+  });
+  timelineChart.update();
+}
+
+function setOverviewStale(message) {
+  const el = document.getElementById("overview-stale-indicator");
+  if (!el) return;
+  el.textContent = message || "";
+  el.classList.toggle("hidden", !message);
+}
+
 // Fetch Overview Stats
 async function fetchOverviewStats() {
+  const token = ++overviewFetchToken;
   try {
-    const url = `/api/v1/stats/overview${buildFilterQuery()}`;
+    const url = `/api/v1/stats/overview${buildFilterQuery({ range: selectedRange })}`;
 
     const res = await apiFetch(url);
-    if (!res.ok) return;
+    if (token !== overviewFetchToken) return; // superseded by a newer request
+    if (!res.ok) { setOverviewStale(`Stats unavailable (HTTP ${res.status}) — showing last loaded values`); return; }
     const data = await res.json();
+    if (token !== overviewFetchToken) return;
+    setOverviewStale("");
 
     document.getElementById("stat-total").textContent = data.total_sessions || 0;
     const totalDeltaEl = document.getElementById("stat-total-delta");
@@ -894,8 +947,13 @@ async function fetchOverviewStats() {
         totalDeltaEl.textContent = "DEMO MODE active (synthetic included)";
         totalDeltaEl.className = "text-[11px] text-amber-400 mt-1 font-medium";
       } else if (data.synthetic_excluded && (data.synthetic_session_count || 0) > 0) {
-        totalDeltaEl.textContent = `Live traffic only (${data.synthetic_session_count} synthetic excluded)`;
+        const rangeLabel = data.range === "all" ? "all time" : `last ${data.range}`;
+        totalDeltaEl.textContent = `Live traffic only (${data.synthetic_session_count} synthetic excluded, ${rangeLabel})`;
         totalDeltaEl.className = "text-[11px] text-emerald-400 mt-1 font-medium";
+      } else if (!data.synthetic_excluded && (data.synthetic_session_count || 0) > 0) {
+        const rangeLabel = data.range === "all" ? "all time" : `last ${data.range}`;
+        totalDeltaEl.textContent = `Synthetic included (${data.synthetic_session_count} synthetic, ${rangeLabel})`;
+        totalDeltaEl.className = "text-[11px] text-amber-400 mt-1 font-medium";
       } else {
         totalDeltaEl.textContent = "Live traffic stream active";
         totalDeltaEl.className = "text-[11px] text-emerald-400 mt-1 font-medium";
@@ -912,9 +970,9 @@ async function fetchOverviewStats() {
         : "Demo seeding disabled in production (set ENABLE_DEMO_SEED=true or DEMO_MODE=true)";
     }
     document.getElementById("stat-human").textContent = `${data.human_count} (${data.human_pct.toFixed(1)}%)`;
-    document.getElementById("stat-bot").textContent = `${(data.automation_count ?? data.bot_count)} (${(data.automation_pct ?? data.bot_pct).toFixed(1)}%)`;
+    document.getElementById("stat-bot").textContent = `${data.high_risk_count ?? 0} high-risk · ${(data.automation_count ?? data.bot_count)} automation`;
     document.getElementById("stat-agent").textContent = `${(data.agentic_count ?? data.ai_agent_count)} (${(data.agentic_pct ?? data.ai_agent_pct).toFixed(1)}%)`;
-    document.getElementById("stat-conf").textContent = `${data.avg_confidence.toFixed(1)}%`;
+    document.getElementById("stat-conf").textContent = data.total_sessions > 0 ? `${data.avg_confidence.toFixed(1)}%` : "--%";
     document.getElementById("stat-risk").textContent = `Avg Risk: ${data.avg_risk_score.toFixed(0)} / 100`;
 
     document.getElementById("dist-human-val").textContent = `${data.human_pct.toFixed(0)}%`;
@@ -929,16 +987,27 @@ async function fetchOverviewStats() {
     const ph = document.getElementById("prop-bar-human");
     const pb = document.getElementById("prop-bar-bot");
     const pa = document.getElementById("prop-bar-agent");
+    const pu = document.getElementById("prop-bar-uncertain");
+    const po = document.getElementById("prop-bar-other");
     if (ph) ph.style.width = `${hPct.toFixed(1)}%`;
     if (pb) pb.style.width = `${bPct.toFixed(1)}%`;
     if (pa) pa.style.width = `${aPct.toFixed(1)}%`;
+    // Other is its own segment/share — never folded into Uncertain.
+    if (pu) pu.style.width = `${Math.max(0, data.uncertain_pct || 0).toFixed(1)}%`;
+    if (po) po.style.width = `${Math.max(0, data.other_pct || 0).toFixed(1)}%`;
+    const distUnc = document.getElementById("dist-uncertain-val");
+    if (distUnc) distUnc.textContent = `${(data.uncertain_pct || 0).toFixed(0)}%`;
+    const distOther = document.getElementById("dist-other-val");
+    if (distOther) distOther.textContent = `${(data.other_pct || 0).toFixed(0)}%`;
 
     if (distributionChart) {
+      // All five categories, so slices sum to the centre total.
       distributionChart.data.datasets[0].data = [
         data.human_count,
         (data.automation_count ?? data.bot_count),
         (data.agentic_count ?? data.ai_agent_count),
-        data.uncertain_count
+        data.uncertain_count,
+        data.other_count || 0
       ];
       distributionChart.update();
     }
@@ -948,9 +1017,12 @@ async function fetchOverviewStats() {
       timelineChart.data.datasets[0].data = data.detection_timeline.map(b => b.human || 0);
       timelineChart.data.datasets[1].data = data.detection_timeline.map(b => b.automation || 0);
       timelineChart.data.datasets[2].data = data.detection_timeline.map(b => b.agentic || 0);
+      if (timelineChart.data.datasets[3]) timelineChart.data.datasets[3].data = data.detection_timeline.map(b => (b.uncertain || 0) + (b.other || 0));
+      const winEl = document.getElementById("trend-window-val");
+      if (winEl && data.window_start) winEl.textContent = `${data.range} · bucket ${Math.round((data.bucket_seconds || 0) / 60)}m UTC`;
       const peakEl = document.getElementById("trend-peak-val");
       if (peakEl) {
-        const maxBucket = Math.max(...data.detection_timeline.map(b => (b.human || 0) + (b.automation || 0) + (b.agentic || 0)), 0);
+        const maxBucket = Math.max(...data.detection_timeline.map(b => (b.human || 0) + (b.automation || 0) + (b.agentic || 0) + (b.uncertain || 0) + (b.other || 0)), 0);
         peakEl.textContent = `${maxBucket}/bucket`;
       }
       timelineChart.update();
@@ -960,21 +1032,65 @@ async function fetchOverviewStats() {
     fetchFeedbackStats();
   } catch (err) {
     console.warn("Failed to fetch stats:", err);
+    if (token === overviewFetchToken) setOverviewStale("Stats refresh failed — showing last loaded values");
   }
 }
 
+function feedbackScopeLabel(range, source) {
+  const rangeLabel = range === "all" ? "all time" : range;
+  const sourceLabel = !source || source === "ALL" ? "all sources" : source;
+  const syntheticView = source === "DEMO"
+    || String(source || "").toLowerCase().startsWith("synthetic");
+  return `${rangeLabel} · ${sourceLabel} · ${syntheticView ? "synthetic included" : "live-only"}`;
+}
+
+function invalidateFeedbackStats() {
+  // Site/source/range changed: any in-flight feedback response is for the
+  // old scope and must not paint; clear the KPI until the new scope loads.
+  feedbackFetchToken++;
+  const el = document.getElementById("stat-live-accuracy");
+  if (el) el.textContent = `Verified Accuracy (${feedbackScopeLabel(selectedRange, selectedSource)}): --`;
+}
+
 async function fetchFeedbackStats() {
+  const token = ++feedbackFetchToken;
+  const capturedSite = selectedSite;
+  const capturedSource = selectedSource;
+  const capturedRange = selectedRange;
+  const scopeLabel = feedbackScopeLabel(capturedRange, capturedSource);
+  const isCurrent = () => token === feedbackFetchToken
+    && capturedSite === selectedSite
+    && capturedSource === selectedSource
+    && capturedRange === selectedRange;
+  const syntheticView = capturedSource === "DEMO"
+    || String(capturedSource || "").toLowerCase().startsWith("synthetic");
   try {
-    const res = await apiFetch("/api/v1/stats/feedback");
-    if (!res.ok) return;
-    const fb = await res.json();
+    const params = new URLSearchParams();
+    params.set("include_synthetic", syntheticView ? "true" : "false");
+    params.set("range", capturedRange);
+    params.set("source", capturedSource);
+    if (capturedSite && capturedSite !== "ALL") params.set("site_id", capturedSite);
+    const res = await apiFetch(`/api/v1/stats/feedback?${params.toString()}`);
+    if (!isCurrent()) return; // superseded / scope changed while in flight
     const el = document.getElementById("stat-live-accuracy");
+    if (!res.ok) {
+      if (el) el.textContent = `Verified Accuracy (${scopeLabel}): unavailable (HTTP ${res.status})`;
+      return;
+    }
+    const fb = await res.json();
+    if (!isCurrent()) return;
     if (el) {
       const acc = fb.accuracy_pct !== null && fb.accuracy_pct !== undefined ? `${fb.accuracy_pct.toFixed(1)}%` : "--";
       const disputedSuffix = fb.disputed_count > 0 ? ` · ${fb.disputed_count} disputed` : "";
-      el.textContent = `Verified Accuracy: ${acc} (${fb.correct_count}/${fb.total_verified})${disputedSuffix}`;
+      const ciSuffix = Array.isArray(fb.accuracy_ci95) ? ` · 95% CI ${fb.accuracy_ci95[0]}–${fb.accuracy_ci95[1]}%` : "";
+      const smallSuffix = fb.small_sample ? " · small sample" : "";
+      el.textContent = `Verified Accuracy (${scopeLabel}): ${acc} (${fb.correct_count}/${fb.scorable_count ?? fb.total_verified})${ciSuffix}${smallSuffix}${disputedSuffix}`;
     }
-  } catch (_) {}
+  } catch (_) {
+    if (!isCurrent()) return;
+    const el = document.getElementById("stat-live-accuracy");
+    if (el) el.textContent = `Verified Accuracy (${scopeLabel}): unavailable`;
+  }
 }
 
 function formatTabPageCell(s) {
@@ -1149,7 +1265,11 @@ function renderRecentOverviewTable(sessions) {
 // Fetch All Sessions (respects selectedSite / selectedSource global filters)
 async function fetchSessions() {
   try {
-    const url = `/api/v1/sessions${buildFilterQuery({ limit: "100" })}`;
+    const search = document.getElementById("session-search-input")?.value.trim() || "";
+    const sortBy = document.getElementById("session-sort-select")?.value || "recent";
+    const extra = { limit: "100", sort: sortBy };
+    if (search) extra.q = search;
+    const url = `/api/v1/sessions${buildFilterQuery(extra)}`;
     const res = await apiFetch(url);
     if (!res.ok) return;
     allSessions = await res.json();
@@ -1555,11 +1675,12 @@ function initCharts() {
     timelineChart = new Chart(ctxTimeline, {
       type: "line",
       data: {
-        labels: ["T-5", "T-4", "T-3", "T-2", "T-1", "Now"],
+        labels: [],
         datasets: [
-          { label: "Human", data: [4, 6, 8, 5, 9, 12], borderColor: "#10B981", backgroundColor: makeGrad("rgba(16, 185, 129, 0.34)", "rgba(16, 185, 129, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
-          { label: "Scripted Automation", data: [2, 3, 5, 2, 4, 3], borderColor: "#EF4444", backgroundColor: makeGrad("rgba(239, 68, 68, 0.30)", "rgba(239, 68, 68, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
-          { label: "AI Agents", data: [1, 2, 4, 3, 5, 7], borderColor: "#F59E0B", backgroundColor: makeGrad("rgba(245, 158, 11, 0.30)", "rgba(245, 158, 11, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 }
+          { label: "Human", data: [], borderColor: "#10B981", backgroundColor: makeGrad("rgba(16, 185, 129, 0.34)", "rgba(16, 185, 129, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
+          { label: "Scripted Automation", data: [], borderColor: "#EF4444", backgroundColor: makeGrad("rgba(239, 68, 68, 0.30)", "rgba(239, 68, 68, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
+          { label: "AI Agents", data: [], borderColor: "#F59E0B", backgroundColor: makeGrad("rgba(245, 158, 11, 0.30)", "rgba(245, 158, 11, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 },
+          { label: "Uncertain/Other", data: [], borderColor: "#64748B", backgroundColor: makeGrad("rgba(100, 116, 139, 0.30)", "rgba(100, 116, 139, 0.02)"), tension: 0.38, fill: true, borderWidth: 2, pointRadius: 2, pointHoverRadius: 5 }
         ]
       },
       options: {
@@ -1578,7 +1699,7 @@ function initCharts() {
         },
         scales: {
           x: { grid: { color: gridColor }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 11 } } },
-          y: { stacked: true, grid: { color: gridColor }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 11 }, stepSize: 1 } }
+          y: { stacked: true, beginAtZero: true, grid: { color: gridColor }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 11 }, stepSize: 1 } }
         }
       }
     });
@@ -1590,10 +1711,10 @@ function initCharts() {
     distributionChart = new Chart(ctxDist, {
       type: "doughnut",
       data: {
-        labels: ["Human", "Automation", "Agentic AI", "Uncertain"],
+        labels: ["Human", "Automation", "Agentic AI", "Uncertain", "Other"],
         datasets: [{
-          data: [45, 30, 20, 5],
-          backgroundColor: ["#10B981", "#EF4444", "#F59E0B", "#64748B"],
+          data: [0, 0, 0, 0, 0],
+          backgroundColor: ["#10B981", "#EF4444", "#F59E0B", "#64748B", "#A78BFA"],
           borderWidth: 3,
           borderColor: isLight ? "#ffffff" : "#1A2536"
         }]
@@ -1613,10 +1734,10 @@ function initCharts() {
     keystrokeChart = new Chart(ctxKey, {
       type: "bar",
       data: {
-        labels: ["K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8"],
+        labels: [],
         datasets: [{
           label: "Latency (ms)",
-          data: [120, 150, 110, 240, 130, 180, 95, 140],
+          data: [],
           backgroundColor: "#3B82F6",
           borderRadius: 6
         }]
@@ -1824,7 +1945,17 @@ async function loadSessionDetails(sessionId) {
         : "";
       const pos = (v.contributing_signals || []).map(s => `<div class="text-rose-400 font-semibold">+ ${escapeHTML(s)}</div>`).join("");
       const neg = (v.counter_signals || []).map(s => `<div class="text-emerald-300 font-semibold">- ${escapeHTML(s)}</div>`).join("");
-      sigList.innerHTML = conflictNote + pos + neg || '<div class="text-slate-500">No strong anomalies flagged.</div>';
+      const ex = v.explanation || {};
+      const flagRows = (ex.flags || []).map(f => `<div class="text-slate-300"><span class="font-semibold">${escapeHTML(f.title || f.code || "")}</span>${f.applied_points != null ? ` (${Number(f.applied_points) > 0 ? "+" : ""}${Number(f.applied_points).toFixed(0)} pts)` : ""}<div class="text-slate-500">${escapeHTML(f.description || "")}</div></div>`).join("");
+      const mitigationRows = Array.isArray(ex.mitigations)
+        ? ex.mitigations.map(f => `<div class="text-emerald-300"><span class="font-semibold">${escapeHTML(f.title || f.code || "")}</span>${f.applied_points != null ? ` (${Number(f.applied_points).toFixed(0)} pts)` : ""}</div>`).join("")
+        : '<div class="text-amber-300">Mitigations were not recorded for this legacy verdict (unknown, not none).</div>';
+      const riskRows = ((ex.risk_decomposition || {}).components || []).map(c => `<div class="text-slate-400">risk ${Number(c.points) > 0 ? "+" : ""}${Number(c.points).toFixed(1)} — ${escapeHTML(c.label || c.code || "")}</div>`).join("")
+        + ((ex.risk_decomposition || {}).adjustments || []).map(c => `<div class="text-amber-300">risk ${Number(c.points) > 0 ? "+" : ""}${Number(c.points).toFixed(1)} — ${escapeHTML(c.label || c.code || "")}</div>`).join("");
+      const mlRows = (((ex.ml_explanation || {}).top_features) || []).slice(0, 5).map(f => `<div class="text-slate-400">ML feature ${escapeHTML(f.feature || "")}: value ${Number(f.value).toFixed(3)}, occlusion delta ${Number(f.probability_delta).toFixed(3)}</div>`).join("");
+      const caveatRows = (ex.caveats || []).map(c => `<div class="text-slate-500">${escapeHTML(c)}</div>`).join("");
+      const completeness = ex.completeness ? `<div class="text-slate-500">Explanation completeness: ${escapeHTML(ex.completeness)}${ex.uncertainty_reason ? ` · uncertainty: ${escapeHTML(ex.uncertainty_reason)}` : ""}</div>` : "";
+      sigList.innerHTML = conflictNote + pos + neg + flagRows + mitigationRows + riskRows + mlRows + completeness + caveatRows || '<div class="text-slate-500">No strong anomalies flagged.</div>';
     }
 
     // Kinematic Feature Grid
@@ -2312,12 +2443,37 @@ function reconnectWebSocketForSiteChange() {
   initWebSocket();
 }
 
+function _applyHealthBadge(el, level, prefix = "") {
+  if (!el) return;
+  const norm = String(level || "unknown").toLowerCase();
+  const styles = {
+    healthy: { label: "Healthy", cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" },
+    warning: { label: "Warning", cls: "bg-amber-500/15 text-amber-400 border-amber-500/30" },
+    critical: { label: "Critical", cls: "bg-rose-500/15 text-rose-400 border-rose-500/30" },
+    unknown: { label: "Unknown", cls: "bg-slate-700/40 text-slate-300 border-slate-600/40" },
+  };
+  const cfg = styles[norm] || styles.unknown;
+  el.textContent = prefix ? `${prefix}${cfg.label}` : cfg.label;
+  el.className = `px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${cfg.cls}`;
+}
+
+async function acknowledgeOperationalAlert(alertId) {
+  if (!alertId) return;
+  try {
+    const res = await apiFetch(`/api/v1/observability/alerts/${encodeURIComponent(alertId)}/acknowledge`, {
+      method: "POST",
+    });
+    if (res.ok) await fetchSystemHealth();
+  } catch (_) {}
+}
+
 async function fetchSystemHealth() {
   try {
     const res = await apiFetch("/api/v1/observability/summary");
     if (!res.ok) return;
     const d = await res.json();
     const comps = d.components || {};
+    const indicators = d.health_indicators || {};
     const dbInfo = comps.database || {};
     const rInfo = comps.redis || {};
     const rtInfo = comps.realtime || {};
@@ -2328,35 +2484,50 @@ async function fetchSystemHealth() {
     const repInfo = d.replay_cache || {};
 
     const overallBadge = document.getElementById("health-overall-badge");
-    const cond = d.condition || "healthy";
+    const cond = d.condition || "unknown";
     if (overallBadge) {
       if (cond === "healthy") {
         overallBadge.textContent = "Healthy";
         overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
       } else if (cond === "degraded") {
-        overallBadge.textContent = "Degraded (Fallback)";
+        overallBadge.textContent = "Warning (Degraded)";
         overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30";
-      } else {
-        overallBadge.textContent = "Unavailable";
+      } else if (cond === "unavailable") {
+        overallBadge.textContent = "Critical";
         overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30";
+      } else {
+        overallBadge.textContent = "Unknown";
+        overallBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40";
       }
     }
 
-    const wCount = Number(d.workers_active ?? 1);
+    _applyHealthBadge(document.getElementById("health-badge-api"), indicators.api || "unknown");
+    _applyHealthBadge(document.getElementById("health-badge-database"), indicators.database || "unknown");
+    _applyHealthBadge(document.getElementById("health-badge-redis"), indicators.redis || "unknown");
+    _applyHealthBadge(document.getElementById("health-badge-workers"), indicators.workers || "unknown");
+    _applyHealthBadge(document.getElementById("health-badge-spool"), indicators.spool || "unknown", "Spool: ");
+
+    const wCount = Number(d.workers_active ?? 0);
+    const wStale = Number(d.workers_stale ?? 0);
+    const wFailures = Number(d.worker_processing_failures_total ?? 0);
     const workersTitle = document.getElementById("health-workers-title");
     if (workersTitle) workersTitle.textContent = `${wCount} Active Worker${wCount === 1 ? "" : "s"}`;
     const apiStatus = document.getElementById("health-api-status");
+    const apiLevel = String(indicators.api || "healthy");
     if (apiStatus) {
-      apiStatus.innerHTML = `<span class="w-2 h-2 rounded-full ${cond === "unavailable" ? "bg-rose-400" : "bg-emerald-400"}"></span>${cond === "unavailable" ? "Unavailable" : "Healthy (FastAPI)"}`;
-      apiStatus.className = `text-[11px] font-mono flex items-center gap-1.5 ${cond === "unavailable" ? "text-rose-400" : "text-emerald-400"}`;
+      const apiDot = apiLevel === "critical" ? "bg-rose-400" : (apiLevel === "warning" ? "bg-amber-400" : "bg-emerald-400");
+      const apiTxtCls = apiLevel === "critical" ? "text-rose-400" : (apiLevel === "warning" ? "text-amber-400" : "text-emerald-400");
+      const apiLabel = apiLevel === "critical" ? "Critical" : (apiLevel === "warning" ? "Warning" : "Healthy (FastAPI)");
+      apiStatus.innerHTML = `<span class="w-2 h-2 rounded-full ${apiDot}"></span>${apiLabel}`;
+      apiStatus.className = `text-[11px] font-mono flex items-center gap-1.5 ${apiTxtCls}`;
     }
 
     const dbTitle = document.getElementById("health-db-status");
     const dbMeta = document.getElementById("health-db-meta");
-    if (dbTitle) dbTitle.textContent = dbInfo.backend || "SQLite";
+    if (dbTitle) dbTitle.textContent = dbInfo.backend || "Unknown";
     if (dbMeta) {
       const dbOk = dbInfo.status === "healthy";
-      dbMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${dbOk ? "bg-emerald-400" : "bg-rose-400"}"></span>${dbOk ? `Connected · ${dbInfo.latency_ms ?? 0}ms · ${escapeHTML(String(dbInfo.schema_version || "-"))}` : "Unavailable"}`;
+      dbMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${dbOk ? "bg-emerald-400" : "bg-rose-400"}"></span>${dbOk ? `Healthy · ${dbInfo.latency_ms ?? 0}ms · ${escapeHTML(String(dbInfo.schema_version || "-"))}` : "Critical · Unavailable"}`;
       dbMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${dbOk ? "text-emerald-400" : "text-rose-400"}`;
     }
 
@@ -2371,13 +2542,13 @@ async function fetchSystemHealth() {
     }
     if (rMeta) {
       if (!rInfo.configured) {
-        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span>Not Configured (DB Sync)`;
+        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span>Unknown / Not Configured`;
         rMeta.className = "text-[11px] font-mono text-slate-400 flex items-center gap-1.5";
       } else if (rInfo.status === "healthy") {
         rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy · ${rInfo.latency_ms ?? 0}ms · ${escapeHTML(String(rtInfo.pubsub_status || "connected"))}`;
         rMeta.className = "text-[11px] font-mono text-emerald-400 flex items-center gap-1.5";
       } else {
-        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span>Unavailable · DB Fallback`;
+        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span>Warning · DB Fallback`;
         rMeta.className = "text-[11px] font-mono text-amber-400 flex items-center gap-1.5";
       }
     }
@@ -2387,7 +2558,7 @@ async function fetchSystemHealth() {
     if (mlTitle) mlTitle.textContent = `${mlInfo.model_name || "ExtraTrees"} ${mlInfo.model_version || ""}`.trim();
     if (mlMeta) {
       const mlOk = mlInfo.status === "healthy" && Boolean(mlInfo.model_trained);
-      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Loaded & Calibrated" : escapeHTML(String(mlInfo.ml_init_error || mlInfo.init_status || "Fallback"))}`;
+      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Healthy · Loaded & Calibrated" : escapeHTML(String(mlInfo.ml_init_error || mlInfo.init_status || "Fallback"))}`;
       mlMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${mlOk ? "text-emerald-400" : "text-amber-400"}`;
     }
 
@@ -2399,9 +2570,9 @@ async function fetchSystemHealth() {
 
     const errEl = document.getElementById("health-metric-error-rate");
     if (errEl) {
-      const rate = Number(httpInfo.error_rate_pct ?? 0);
-      errEl.textContent = `${httpInfo.requests_total ?? 0} req · ${httpInfo.errors_total ?? 0} err (${rate.toFixed(2)}%)`;
-      errEl.className = `font-semibold ${rate > 5 ? "text-amber-400" : "text-emerald-400"}`;
+      const rate = Number(httpInfo.recent_5xx_rate_pct ?? httpInfo.error_rate_pct ?? 0);
+      errEl.textContent = `${httpInfo.requests_total ?? 0} req · ${httpInfo.errors_total ?? 0} err (${rate.toFixed(2)}% 5xx)`;
+      errEl.className = `font-semibold ${rate >= 15 ? "text-rose-400" : (rate >= 5 ? "text-amber-400" : "text-emerald-400")}`;
     }
 
     const detEl = document.getElementById("health-metric-detection");
@@ -2413,10 +2584,97 @@ async function fetchSystemHealth() {
     const wsMetEl = document.getElementById("health-metric-ws");
     if (wsMetEl) wsMetEl.textContent = `${rtInfo.cluster_connections ?? 0} active · ${rtInfo.events_published ?? 0} pub · ${rtInfo.events_deduped ?? 0} dedup`;
 
+    const wsQueueEl = document.getElementById("health-metric-ws-queue");
+    if (wsQueueEl) {
+      const qDepth = Number(rtInfo.queue_depth ?? 0);
+      const recEvents = Number(rtInfo.recovery_events_total ?? rtInfo.catchup_sent ?? 0);
+      const failCnt = Number(rtInfo.delivery_failures_total ?? 0);
+      wsQueueEl.textContent = `${qDepth} pending · ${recEvents} recovered · ${failCnt} fail`;
+      wsQueueEl.className = `font-semibold ${failCnt > 0 || qDepth > 100 ? "text-amber-400" : "text-slate-200"}`;
+    }
+
+    const wsLagEl = document.getElementById("health-metric-ws-lag");
+    if (wsLagEl) {
+      const lagSec = Number(rtInfo.delivery_lag_seconds ?? 0);
+      const pAcks = Number(rtInfo.pending_acks ?? 0);
+      const ackDelay = Number(rtInfo.ack_processing_delay_seconds ?? 0);
+      wsLagEl.textContent = `${lagSec.toFixed(2)}s lag · ${pAcks} pending ACKs · ${ackDelay.toFixed(2)}s ack`;
+      wsLagEl.className = `font-semibold ${lagSec >= 15 ? "text-rose-400" : (lagSec >= 5 ? "text-amber-400" : "text-slate-200")}`;
+    }
+
+    const spoolEl = document.getElementById("health-metric-spool");
+    if (spoolEl) {
+      const sDepth = Number(rtInfo.spooled_queue_depth ?? 0);
+      const sCap = Number(rtInfo.spool_capacity ?? 2048);
+      const sPct = Number(rtInfo.spool_utilization_pct ?? 0);
+      const sDrop = Number(rtInfo.spool_dropped ?? 0);
+      const sWriteOk = rtInfo.spool_write_healthy !== false;
+      const sPersist = Boolean(rtInfo.spool_persistent_configured);
+      const sPersistReq = Boolean(rtInfo.spool_persistent_required);
+      const sModeLabel = !sWriteOk ? "write-error" : (sPersist ? "persistent" : "ephemeral");
+      spoolEl.textContent = `${sPct.toFixed(1)}% (${sDepth}/${sCap}) · ${sModeLabel} · dropped: ${sDrop}`;
+      spoolEl.className = `font-semibold ${!sWriteOk || sDrop > 0 || sPct >= 90 ? "text-rose-400" : ((sPct >= 70 || (sPersistReq && !sPersist)) ? "text-amber-400" : "text-slate-200")}`;
+    }
+
+    const wDetEl = document.getElementById("health-metric-workers-detail");
+    if (wDetEl) {
+      const wRestarts = Number(d.worker_restarts_total ?? 0);
+      wDetEl.textContent = `${wCount} active · ${wStale} stale · ${wFailures} failures · ${wRestarts} restarts`;
+      wDetEl.className = `font-semibold ${wStale > 0 ? "text-rose-400" : (wFailures > 0 ? "text-amber-400" : "text-emerald-400")}`;
+    }
+
     const whMetEl = document.getElementById("health-metric-webhooks");
     if (whMetEl) {
       const q = whInfo.queue || {};
       whMetEl.textContent = `${q.pending ?? 0} / ${q.retrying ?? 0} / ${q.delivered ?? 0} / ${q.failed ?? 0} (retries: ${whInfo.retries_total ?? 0})`;
+    }
+
+    const alertSummary = d.alerts_summary || {};
+    const activeAlertsCount = Number(alertSummary.active_total ?? 0);
+    const alertsBadge = document.getElementById("health-alerts-badge");
+    if (alertsBadge) {
+      const critCount = Number((alertSummary.active_by_severity || {}).critical ?? 0);
+      alertsBadge.textContent = `${activeAlertsCount} Active`;
+      if (critCount > 0) {
+        alertsBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30";
+      } else if (activeAlertsCount > 0) {
+        alertsBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30";
+      } else {
+        alertsBadge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
+      }
+    }
+
+    const alertsListEl = document.getElementById("health-alerts-list");
+    if (alertsListEl) {
+      const items = Array.isArray(d.recent_alerts) ? d.recent_alerts : [];
+      if (items.length === 0) {
+        alertsListEl.innerHTML = `<div class="text-slate-400 font-mono py-2">No operational alerts recorded. System healthy.</div>`;
+      } else {
+        alertsListEl.innerHTML = items.slice(0, 15).map((al) => {
+          const sev = String(al.severity || "warning").toLowerCase();
+          const st = String(al.status || "active").toLowerCase();
+          const sevCls = sev === "critical"
+            ? "bg-rose-500/15 text-rose-400 border-rose-500/30"
+            : (sev === "warning" ? "bg-amber-500/15 text-amber-400 border-amber-500/30" : "bg-sky-500/15 text-sky-400 border-sky-500/30");
+          const ackBtn = st === "active"
+            ? `<button type="button" onclick="acknowledgeOperationalAlert('${escapeHTML(String(al.id || ""))}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[10px] font-mono text-slate-200">Acknowledge</button>`
+            : `<span class="text-[10px] font-mono text-slate-500">${escapeHTML(st)}</span>`;
+          return `
+            <div class="flex items-start justify-between gap-3 p-3 rounded-lg bg-[#111a2b] border border-slate-700/50">
+              <div class="space-y-1 min-w-0">
+                <div class="flex items-center flex-wrap gap-2">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${sevCls}">${escapeHTML(sev.toUpperCase())}</span>
+                  <span class="text-[11px] font-mono text-slate-300">${escapeHTML(String(al.component || "system"))} · ${escapeHTML(String(al.event_type || "alert"))}</span>
+                  <span class="text-[10px] font-mono text-slate-500">x${Number(al.occurrence_count ?? 1)}</span>
+                  <span class="text-[10px] font-mono text-slate-500">${escapeHTML(String(al.last_seen_at || ""))}</span>
+                </div>
+                <div class="text-xs text-slate-200 break-words">${escapeHTML(String(al.message || ""))}</div>
+              </div>
+              <div class="shrink-0">${ackBtn}</div>
+            </div>
+          `;
+        }).join("");
+      }
     }
   } catch (_) {}
 }

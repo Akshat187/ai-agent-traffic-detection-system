@@ -261,6 +261,14 @@ def _execute_claimed_delivery(
         row = db.query(WebhookDelivery).filter(WebhookDelivery.id == delivery_id).first()
         if not row:
             return None
+        if row.status != "delivering" or row.locked_by != _WORKER_ID:
+            # Fencing: our claim expired and another worker reclaimed (or
+            # finished) this delivery. Never deliver or overwrite its state.
+            logger.warning(
+                "webhook_delivery_fenced delivery_id=%d status=%s locked_by=%s",
+                delivery_id, row.status, row.locked_by,
+            )
+            return row
         site = db.query(SiteRecord).filter(SiteRecord.site_id == row.site_id).first()
         secret_key = (site.api_key_hash or "") if site else ""
         target_url = row.target_url
@@ -278,14 +286,28 @@ def _execute_claimed_delivery(
 
     started_at = now or _utcnow()
     t0 = time.perf_counter()
-    attempt_res = deliver_safe_webhook(
-        target_url,
-        secret_key,
-        payload,
-        event_id=event_id,
-        delivery_id=delivery_id,
-        attempt=attempt_number,
-    )
+    try:
+        attempt_res = deliver_safe_webhook(
+            target_url,
+            secret_key,
+            payload,
+            event_id=event_id,
+            delivery_id=delivery_id,
+            attempt=attempt_number,
+        )
+    except Exception as exc:
+        # An unexpected dispatcher error must still count as an attempt
+        # and reschedule/fail the row; otherwise it stays `delivering`
+        # until stale recovery and poisons every subsequent sweep.
+        from apps.api.security import WebhookAttemptResult
+
+        logger.exception("webhook_delivery_unexpected_error delivery_id=%d", delivery_id)
+        attempt_res = WebhookAttemptResult(
+            success=False,
+            retryable=True,
+            error_code=type(exc).__name__,
+            error_message=f"{type(exc).__name__}: {exc}"[:300],
+        )
     duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     finish_now = now or _utcnow()
 
@@ -294,6 +316,12 @@ def _execute_claimed_delivery(
         row = db2.query(WebhookDelivery).filter(WebhookDelivery.id == delivery_id).first()
         if not row:
             return None
+        if row.status != "delivering" or row.locked_by != _WORKER_ID:
+            logger.warning(
+                "webhook_delivery_fenced_after_attempt delivery_id=%d status=%s locked_by=%s",
+                delivery_id, row.status, row.locked_by,
+            )
+            return row
 
         attempt_error = None
         if not attempt_res.success:
@@ -384,12 +412,18 @@ def dispatch_specific_delivery(
 
     if not claimed:
         return None
-    return _execute_claimed_delivery(
-        delivery_id,
-        now=now,
-        base_backoff_seconds=base_backoff_seconds,
-        max_backoff_seconds=max_backoff_seconds,
-    )
+    try:
+        return _execute_claimed_delivery(
+            delivery_id,
+            now=now,
+            base_backoff_seconds=base_backoff_seconds,
+            max_backoff_seconds=max_backoff_seconds,
+        )
+    except Exception:
+        # BackgroundTask/manual-retry callers must not crash on a single
+        # delivery; stale-lock recovery will reschedule the row.
+        logger.exception("webhook_dispatch_specific_failed delivery_id=%d", delivery_id)
+        return None
 
 
 def process_due_webhook_deliveries(
@@ -435,31 +469,54 @@ def process_due_webhook_deliveries(
             db_claim.close()
         if not claimed:
             continue
-        _execute_claimed_delivery(
-            delivery_id,
-            now=now,
-            base_backoff_seconds=base_backoff_seconds,
-            max_backoff_seconds=max_backoff_seconds,
-        )
+        try:
+            _execute_claimed_delivery(
+                delivery_id,
+                now=now,
+                base_backoff_seconds=base_backoff_seconds,
+                max_backoff_seconds=max_backoff_seconds,
+            )
+        except Exception:
+            # One poison delivery must not abort the rest of the batch.
+            logger.exception("webhook_delivery_batch_item_failed delivery_id=%d", delivery_id)
+            continue
         processed += 1
     return processed
 
 
 def requeue_webhook_delivery(db: Session, delivery_id: int) -> Optional[WebhookDelivery]:
-    """Resets a failed/completed delivery so an admin can trigger immediate replay."""
-    row = db.query(WebhookDelivery).filter(WebhookDelivery.id == delivery_id).first()
-    if not row:
-        return None
+    """Resets a failed/completed delivery so an admin can trigger immediate replay.
+
+    Queued or in-flight deliveries (pending/retrying/delivering) are never
+    reset: clearing a live worker's lock would cause duplicate sends.
+    The transition is an atomic compare-and-swap so a worker claiming the
+    row concurrently cannot be raced. Returns the unchanged row when the
+    delivery is queued/in-flight, and None when it does not exist.
+    """
     now = _utcnow()
-    row.status = "pending"
-    row.attempt_count = 0
-    row.next_attempt_at = now
-    row.last_error = None
-    row.locked_by = None
-    row.locked_at = None
-    row.updated_at = now
+    res = db.execute(
+        update(WebhookDelivery)
+        .where(
+            WebhookDelivery.id == delivery_id,
+            WebhookDelivery.status.notin_(("pending", "retrying", "delivering")),
+        )
+        .values(
+            status="pending",
+            attempt_count=0,
+            next_attempt_at=now,
+            last_error=None,
+            locked_by=None,
+            locked_at=None,
+            updated_at=now,
+        )
+    )
     db.commit()
-    db.refresh(row)
+    row = db.query(WebhookDelivery).filter(WebhookDelivery.id == delivery_id).first()
+    if row is not None and (res.rowcount or 0) == 0:
+        logger.warning(
+            "webhook_requeue_refused_in_flight delivery_id=%d status=%s",
+            delivery_id, row.status,
+        )
     return row
 
 
