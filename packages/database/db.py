@@ -89,12 +89,30 @@ def _add_missing_columns_and_indexes() -> None:
                     logger.exception("migration: failed to add column %s.%s", table.name, col.name)
                     raise
 
-            present_idx = {i["name"] for i in insp.get_indexes(table.name)}
+            if is_sqlite:
+                present_idx = {
+                    str(r[0])
+                    for r in conn.execute(
+                        text(
+                            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = :t"
+                        ),
+                        {"t": table.name},
+                    ).fetchall()
+                    if r and r[0]
+                }
+            else:
+                present_idx = {i["name"] for i in insp.get_indexes(table.name)}
+            if (
+                table.name == "operational_alerts"
+                and "uq_op_alerts_unresolved_key" in present_idx
+            ):
+                conn.execute(text("DROP INDEX IF EXISTS uq_op_alerts_unresolved_key"))
+                present_idx.discard("uq_op_alerts_unresolved_key")
             for idx in table.indexes:
                 if idx.name in present_idx:
                     continue
                 try:
-                    idx.create(bind=conn, checkfirst=True)
+                    idx.create(bind=conn, checkfirst=(not is_sqlite))
                     logger.info("migration: created index %s", idx.name)
                 except Exception:
                     logger.exception("migration: failed to create index %s", idx.name)
@@ -202,7 +220,7 @@ def _add_missing_columns_and_indexes() -> None:
                 )
 
 
-EXPECTED_SCHEMA_REVISION = "0005_durable_ws_delivery"
+EXPECTED_SCHEMA_REVISION = "0006_observability_alerts"
 
 
 def get_schema_revision(bind=None) -> str:

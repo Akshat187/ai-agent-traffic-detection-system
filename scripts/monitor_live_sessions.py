@@ -6,7 +6,7 @@ Prints incoming real-time sessions received by the API backend.
 import time
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
@@ -21,7 +21,7 @@ def monitor(poll_interval: float = 1.0, max_duration: int = 3600):
     print("=" * 70)
 
     db = SessionLocal()
-    start_time = datetime.utcnow()
+    start_time = datetime.now(timezone.utc).replace(tzinfo=None)
     seen_ids = set()
 
     print(f"[{datetime.now().strftime('%H:%M:%S')}] Monitoring active. Waiting for incoming telemetry...")
