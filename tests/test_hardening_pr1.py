@@ -298,8 +298,8 @@ def test_webhook_ssrf_blocked_on_registration_and_delivery(client, monkeypatch):
     assert "pw" not in redacted
 
 
-def test_security_headers_csp_hsts_and_pinned_cdn_sri(client, monkeypatch):
-    """Security headers, non-breaking CSP, conditional HSTS, and pinned Chart.js/Lucide SRI render cleanly."""
+def test_security_headers_csp_hsts_and_self_hosted_assets(client, monkeypatch):
+    """Security headers, self-only CSP, conditional HSTS, and self-hosted Chart.js/Lucide/Tailwind render cleanly."""
     login_res = client.get("/login")
     assert login_res.status_code == 200
     assert login_res.headers.get("x-content-type-options") == "nosniff"
@@ -315,9 +315,22 @@ def test_security_headers_csp_hsts_and_pinned_cdn_sri(client, monkeypatch):
     csp = dash_res.headers.get("content-security-policy", "")
     assert "frame-ancestors 'self'" in csp
     assert "object-src 'none'" in csp
-    assert "lucide@0.468.0" in dash_res.text
-    assert "lucide@latest" not in dash_res.text
+    # Dashboard assets are self-hosted: no CDN/font origins anywhere.
+    for external in ("cdn.tailwindcss.com", "cdn.jsdelivr.net", "unpkg.com",
+                     "fonts.googleapis.com", "fonts.gstatic.com"):
+        assert external not in dash_res.text
+        assert external not in login_res.text
+        assert external not in csp
+    assert "/static/vendor/tailwind.css" in dash_res.text
+    assert "/static/vendor/chart.umd.min.js" in dash_res.text
+    assert "/static/vendor/lucide.min.js" in dash_res.text
     assert 'integrity="sha384-' in dash_res.text
+    assert "script-src 'self' 'unsafe-inline';" in csp
+    assert "style-src 'self' 'unsafe-inline';" in csp
+    for asset in ("tailwind.css", "chart.umd.min.js", "lucide.min.js"):
+        asset_res = client.get(f"/static/vendor/{asset}")
+        assert asset_res.status_code == 200
+        assert len(asset_res.content) > 1000
 
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", True)
     https_res = client.get("/healthz", headers={"X-Forwarded-Proto": "https"})
