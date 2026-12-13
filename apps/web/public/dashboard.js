@@ -16,6 +16,9 @@ let selectedSite = "ALL";
 let selectedSource = "ALL";
 let selectedRange = "24h";
 let overviewFetchToken = 0;
+let liveFeedPaused = false;
+let sessionsFetchToken = 0;
+function refreshAll(){ if(typeof fetchOverviewStats==="function") fetchOverviewStats(); if(typeof fetchSessions==="function") fetchSessions(); }
 let feedbackFetchToken = 0;
 let registeredSites = [];
 let selectedInstallSite = null;
@@ -210,7 +213,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   // Fallback poll every 15 seconds (WebSocket pushes live updates instantaneously)
   setInterval(() => {
-    if (document.visibilityState === "visible") {
+    if (document.visibilityState === "visible" && !liveFeedPaused) {
       if (hasPerm("sessions.read")) {
         fetchOverviewStats();
         fetchSessions();
@@ -224,7 +227,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   // When the user switches back to this tab, refresh immediately
   // so data isn't stale from while the tab was hidden
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
+    if (document.visibilityState === "visible" && !liveFeedPaused) {
       if (hasPerm("sessions.read")) {
         fetchOverviewStats();
         fetchSessions();
@@ -972,6 +975,10 @@ async function fetchOverviewStats() {
     document.getElementById("stat-human").textContent = `${data.human_count} (${data.human_pct.toFixed(1)}%)`;
     document.getElementById("stat-bot").textContent = `${data.high_risk_count ?? 0} high-risk · ${(data.automation_count ?? data.bot_count)} automation`;
     document.getElementById("stat-agent").textContent = `${(data.agentic_count ?? data.ai_agent_count)} (${(data.agentic_pct ?? data.ai_agent_pct).toFixed(1)}%)`;
+    const uncEl=document.getElementById("stat-uncertain"); if(uncEl) uncEl.textContent=`${data.uncertain_count ?? 0} (${(data.uncertain_pct||0).toFixed(1)}%)`;
+    const ah=document.getElementById("attn-highrisk"); if(ah) ah.textContent=data.high_risk_count ?? 0;
+    const au=document.getElementById("attn-uncertain"); if(au) au.textContent=data.uncertain_count ?? 0;
+    const ae=document.getElementById("attn-engine"); if(ae) ae.textContent="Active";
     document.getElementById("stat-conf").textContent = data.total_sessions > 0 ? `${data.avg_confidence.toFixed(1)}%` : "--%";
     document.getElementById("stat-risk").textContent = `Avg Risk: ${data.avg_risk_score.toFixed(0)} / 100`;
 
@@ -1249,7 +1256,7 @@ function renderRecentOverviewTable(sessions) {
     return `
       <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" onclick="inspectSession('${s.session_id}')">
         <td class="py-3 px-4 font-mono font-semibold text-blue-400">${escapeHTML(String(s.session_id).substring(0, 14))}</td>
-        <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${labelShort}</span></td>
+        <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHTML(labelShort)}</span></td>
         <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
         <td class="py-3 px-4 font-mono text-slate-300">${s.confidence.toFixed(0)}%</td>
         <td class="py-3 px-4 text-slate-300 font-medium">${escapeHTML(siteDisplay)}</td>
@@ -1264,15 +1271,21 @@ function renderRecentOverviewTable(sessions) {
 
 // Fetch All Sessions (respects selectedSite / selectedSource global filters)
 async function fetchSessions() {
+  const token = ++sessionsFetchToken;
   try {
     const search = document.getElementById("session-search-input")?.value.trim() || "";
     const sortBy = document.getElementById("session-sort-select")?.value || "recent";
     const extra = { limit: "100", sort: sortBy };
+    const classFilter = document.getElementById("session-filter-class")?.value || "ALL";
+    if (classFilter !== "ALL") extra.label = classFilter;
     if (search) extra.q = search;
     const url = `/api/v1/sessions${buildFilterQuery(extra)}`;
     const res = await apiFetch(url);
-    if (!res.ok) return;
-    allSessions = await res.json();
+    if (token !== sessionsFetchToken) return;
+    if (!res.ok) { const tb=document.getElementById("sessions-table-tbody"); if(tb && !allSessions.length) tb.innerHTML=`<tr><td colspan="8" class="py-8 text-center text-amber-400">Sessions unavailable (HTTP ${res.status}) — retrying automatically.</td></tr>`; return; }
+    const payload = await res.json();
+    if (token !== sessionsFetchToken) return;
+    allSessions = payload;
     applySessionFilters();
     updateExplorerDropdown(allSessions);
     syncSourceOptionsFromSessions(allSessions);
@@ -1321,7 +1334,7 @@ function applySessionFilters() {
     if (selectedSource !== "ALL" && selectedSource !== "LIVE" && selectedSource !== "DEMO"
         && (s.data_source || "") !== selectedSource) return false;
 
-    if (search && !s.session_id.toLowerCase().includes(search) && !s.task.toLowerCase().includes(search)
+    if (search && !s.session_id.toLowerCase().includes(search) && !(s.task || "").toLowerCase().includes(search)
         && !(s.page_path || '').toLowerCase().includes(search) && !(s.page_title || '').toLowerCase().includes(search)
         && !(s.tab_id || '').toLowerCase().includes(search) && !(s.visitor_id || '').toLowerCase().includes(search)
         && !(s.site_id || '').toLowerCase().includes(search)
@@ -1351,7 +1364,7 @@ function applySessionFilters() {
     return `
       <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" onclick="inspectSession('${s.session_id}')">
         <td class="py-3 px-4 font-mono font-semibold text-blue-400">${escapeHTML(String(s.session_id).substring(0, 16))}</td>
-        <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${labelShort}</span></td>
+        <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHTML(labelShort)}</span></td>
         <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
         <td class="py-3 px-4 font-mono text-slate-300">${s.confidence.toFixed(0)}%</td>
         <td class="py-3 px-4 text-slate-300 font-medium">${escapeHTML(siteDisplay)}</td>
@@ -2702,7 +2715,7 @@ function initWebSocket() {
     liveWebSocket = ws;
 
     ws.onopen = function () {
-      wsReconnectAttempt = 0;
+      setTimeout(() => { if (liveWebSocket === ws && ws.readyState === WebSocket.OPEN) wsReconnectAttempt = 0; }, 5000);
     };
 
     ws.onmessage = function (event) {
@@ -2723,6 +2736,8 @@ function initWebSocket() {
           return;
         }
         if (!msg.session_id) return;
+        if (selectedSite && selectedSite !== "ALL" && msg.site_id && msg.site_id !== selectedSite) return;
+        if (liveFeedPaused) return;
 
         const isDurableEvent = msg.durable !== false && typeof msg.cursor === "number";
         if (msg.event_id) {
@@ -2735,7 +2750,7 @@ function initWebSocket() {
               }));
             } catch (_) {}
           }
-          if (seenWsEventIds.has(msg.event_id)) return;
+          if (seenWsEventIds.has(msg.event_id)) return; // ACKed above; dedupe render only
           seenWsEventIds.add(msg.event_id);
           if (seenWsEventIds.size > 500) {
             const firstKey = seenWsEventIds.values().next().value;
@@ -2748,34 +2763,24 @@ function initWebSocket() {
 
         // Prepend or update live session in allSessions without full-page refresh
         const idx = allSessions.findIndex((s) => s.session_id === msg.session_id);
-        const entry = {
+        const prev = idx >= 0 ? allSessions[idx] : {};
+        const entry = Object.assign({}, prev, {
           session_id: msg.session_id,
-          site_id: msg.site_id || selectedSite,
-          task: "live",
+          site_id: msg.site_id || prev.site_id || selectedSite,
+          task: prev.task || "",
           predicted_label: msg.predicted_label,
           risk_score: msg.risk_score,
           confidence: msg.confidence,
-          duration_ms: 0,
-          data_source: "realtime_sdk",
-          action: msg.action || "ALLOW",
-        };
+          duration_ms: prev.duration_ms || 0,
+          data_source: prev.data_source || msg.data_source || "",
+          created_at: prev.created_at || msg.created_at || null,
+          action: msg.action || prev.action || "ALLOW",
+        });
         if (idx >= 0) {
           allSessions[idx] = Object.assign({}, allSessions[idx], entry);
         } else {
           allSessions.unshift(entry);
           if (allSessions.length > 200) allSessions.pop();
-          const totalEl = document.getElementById("kpi-total");
-          if (totalEl) totalEl.textContent = String((parseInt(totalEl.textContent, 10) || 0) + 1);
-          const lblMap = {
-            HUMAN: "kpi-human",
-            TRADITIONAL_AUTOMATION: "kpi-bot",
-            AGENTIC_AI: "kpi-agent",
-          };
-          const kpiId = lblMap[msg.predicted_label];
-          if (kpiId) {
-            const el = document.getElementById(kpiId);
-            if (el) el.textContent = String((parseInt(el.textContent, 10) || 0) + 1);
-          }
         }
         if (typeof applySessionFilters === "function") {
           applySessionFilters();
@@ -2783,9 +2788,13 @@ function initWebSocket() {
       } catch (_) {}
     };
 
-    ws.onclose = function () {
+    ws.onclose = function (ev) {
       if (liveWebSocket !== ws) return;
       liveWebSocket = null;
+      if (ev && (ev.code === 4401 || ev.code === 4403)) {
+        updateWsStatusUI({ status: "unavailable", realtime_backend: "unauthorized" });
+        return;
+      }
       if (!isLoggingOut) {
         updateWsStatusUI({ status: "unavailable", realtime_backend: "reconnecting" });
         const delay = Math.min(15000, 1000 * Math.pow(2, wsReconnectAttempt));
@@ -3952,3 +3961,28 @@ window.revokeOtherSessions = revokeOtherSessions;
 
 
 
+
+// Enterprise UI: live pause/resume + nav aria-current + attention WS mirror
+document.addEventListener("DOMContentLoaded", () => {
+  const btn = document.getElementById("live-pause-btn");
+  const status = document.getElementById("live-feed-status");
+  if (btn) btn.addEventListener("click", () => {
+    liveFeedPaused = !liveFeedPaused;
+    btn.textContent = liveFeedPaused ? "Resume live" : "Pause live";
+    btn.setAttribute("aria-pressed", String(liveFeedPaused));
+    if (status) { status.textContent = liveFeedPaused ? "❚❚ Paused" : "● Live"; status.className = `text-[11px] font-mono ${liveFeedPaused ? "text-amber-400" : "text-emerald-400"}`; }
+    if (!liveFeedPaused && typeof fetchSessions === "function") { fetchSessions(); fetchOverviewStats(); }
+  });
+  const syncNav = () => document.querySelectorAll(".nav-tab").forEach(b => {
+    if (b.classList.contains("active")) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  document.querySelectorAll(".nav-tab").forEach(b => b.addEventListener("click", () => { setTimeout(syncNav, 0); if (window.innerWidth < 1024 && typeof toggleMobileSidebar === "function") toggleMobileSidebar(false); }));
+  syncNav();
+  const wsEl = document.getElementById("sidebar-ws-status");
+  const attnWs = document.getElementById("attn-ws");
+  if (wsEl && attnWs) {
+    const sync = () => { attnWs.textContent = wsEl.textContent; };
+    new MutationObserver(sync).observe(wsEl, { childList: true, characterData: true, subtree: true });
+    sync();
+  }
+});

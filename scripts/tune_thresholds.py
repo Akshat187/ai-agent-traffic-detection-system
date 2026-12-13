@@ -52,10 +52,10 @@ class _CachedReplay:
     def __init__(self, cache: Dict[str, Tuple[float, Any, bool]]):
         self.cache = cache
 
-    def check_replay(self, session_id: str, _mouse_events: Any):
+    def check_replay(self, session_id: str, _mouse_events: Any, **_kwargs: Any):
         return self.cache.get(session_id, (0.0, None, False))
 
-    def register_session(self, _session_id: str, _mouse_events: Any):
+    def register_session(self, _session_id: str, _mouse_events: Any, **_kwargs: Any):
         return None
 
 
@@ -138,6 +138,10 @@ class _CachedML:
         if key in self.pred_cache:
             return self.pred_cache[key]
         return self.base_ml.predict(features)
+
+    def predict_with_provenance(self, features: Dict[str, Any]):
+        label, conf, probs = self.predict(features)
+        return label, conf, probs, {"source": "cached_ml", "model_available": True}
 
 
 def tune_thresholds_on_dev(

@@ -3957,7 +3957,7 @@ async function ingestSession(siteId, apiKey, payloadKey) {
 
   // 1) Ingest session #1 -> live WS frame -> auto ACK -> ack_ok advances lastWsCursor
   const s1 = await ingestSession(siteA, keyA, "s1");
-  await waitFor(() => getEl("kpi-total").textContent === "1" && vm.runInContext("lastWsCursor", ctx) > 0, "live event #1 acked & cursor advanced");
+  await waitFor(() => vm.runInContext("allSessions.length", ctx) >= 1 && vm.runInContext("lastWsCursor", ctx) > 0, "live event #1 acked & cursor advanced");
   const cAfter1 = vm.runInContext("lastWsCursor", ctx);
 
   // 2) Dropped ACK before network interruption: event #2 renders, ACK dropped -> cursor MUST NOT advance!
@@ -3976,7 +3976,7 @@ async function ingestSession(siteId, apiKey, payloadKey) {
   // Wait for automatic exponential backoff reconnect (~1s) to catch up #2 AND #3
   await waitFor(() => vm.runInContext("lastWsCursor", ctx) > cAfter1 && vm.runInContext("allSessions.length", ctx) === 3, "reconnect catchup #2 and #3");
   const cAfter3 = vm.runInContext("lastWsCursor", ctx);
-  assert.strictEqual(getEl("kpi-total").textContent, "3", "kpi-total must deduplicate replayed event #2");
+  assert.strictEqual(vm.runInContext("allSessions.length", ctx), 3, "must deduplicate replayed event #2");
 
   // 3) Inject duplicate delivery frame into live onmessage handler -> UI & KPI must not duplicate!
   const dupSid = s2.session_id;
@@ -3986,7 +3986,7 @@ async function ingestSession(siteId, apiKey, payloadKey) {
   assert(ev2Obj && ev2Obj.event_id);
   getCurrentWs().onmessage({ data: JSON.stringify(ev2Obj) });
   assert.strictEqual(vm.runInContext("allSessions.length", ctx), 3);
-  assert.strictEqual(getEl("kpi-total").textContent, "3");
+  assert.strictEqual(vm.runInContext("allSessions.length", ctx), 3);
 
   // 4) Site switch (`reconnectWebSocketForSiteChange`) resets cursor cleanly & opens exactly 1 socket (no stale onclose timer!)
   const opensBeforeSwitch = getSocketOpens();

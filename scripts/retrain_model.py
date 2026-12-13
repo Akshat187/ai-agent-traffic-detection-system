@@ -55,11 +55,12 @@ def _load_feedback_samples(clf: BehavioralClassifier) -> List[Tuple[List[float],
     db_module.init_db()
     db = db_module.SessionLocal()
     feedback_samples: List[Tuple[List[float], str, str]] = []
-    real_dev_sids = (
-        {tr.get("session_id") for tr in load_traces_from_dir(REAL_DEV_DIR)}
-        if REAL_DEV_DIR.exists()
-        else set()
-    )
+    real_dev_sids = set()
+    for _eval_dir in (REAL_DEV_DIR, BASE_DIR / "data" / "real" / "test",
+                      BASE_DIR / "data" / "dev", BASE_DIR / "data" / "test",
+                      BASE_DIR / "data" / "benchmarks"):
+        if _eval_dir.exists():
+            real_dev_sids |= {tr.get("session_id") for tr in load_traces_from_dir(_eval_dir)}
     try:
         rows = db.query(SessionFeedback).order_by(SessionFeedback.id.desc()).all()
         seen_sessions = set()
@@ -171,7 +172,7 @@ def retrain_with_regression_gate(
     """
     probe = BehavioralClassifier()
     base_samples = load_labeled_dataset()
-    ext_samples = load_external_empirical_dataset(probe)
+    ext_samples = load_external_empirical_dataset(probe) if os.getenv("RETRAIN_INCLUDE_EXTERNAL", "").strip().lower() in ("1", "true", "yes") else []
     fb_samples = _load_feedback_samples(probe)
     print(f"Loaded {len(base_samples)} base + {len(ext_samples)} external + {len(fb_samples)} verified feedback samples.")
 

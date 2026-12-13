@@ -36,6 +36,7 @@ GOOD_PROD = {
     "TRUST_PROXY_HEADERS": "false",
     "PORT": "8000",
     "TELEMETRY_RETENTION_DAYS": "14",
+    "WS_DB_SPOOL_DIR": "/data/spool",
 }
 
 

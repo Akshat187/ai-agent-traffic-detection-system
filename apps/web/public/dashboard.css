@@ -562,3 +562,19 @@ html.light .analytics-chart-well {
   background: radial-gradient(ellipse 90% 60% at 50% 0%, rgba(59, 130, 246, 0.04), #f8fafc 75%);
   border-color: #e2e8f0;
 }
+
+/* Enterprise SOC layer (Overview / Live Traffic / Session Explorer) */
+.skip-link{position:absolute;left:-9999px;top:0;background:#2563eb;color:#fff;padding:.5rem 1rem;z-index:100;border-radius:0 0 .5rem 0}
+.skip-link:focus{left:0}
+:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.attention-strip{display:flex;flex-wrap:wrap;gap:.5rem}
+.attention-item{display:inline-flex;align-items:center;gap:.45rem;background:var(--bg-card);border:1px solid var(--border-subtle);border-radius:.65rem;padding:.5rem .8rem;font-size:.75rem;color:#cbd5e1}
+.attention-item strong{color:#fff;font-family:var(--font-mono)}
+.attention-action{cursor:pointer}.attention-action:hover{border-color:var(--border-strong);background:var(--bg-card-hover)}
+.kpi-card{border-top:3px solid #3b82f6}.kpi-uncertain{border-top-color:#94a3b8}
+.saas-table th{letter-spacing:.04em}
+.saas-table tbody tr{transition:background-color .12s ease}
+.saas-table tbody tr:hover{background:rgba(59,130,246,.06)}
+@media (max-width:640px){.attention-item{flex:1 1 44%;justify-content:center}.soc-card{border-radius:.75rem}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media (min-width:1280px){.kpi-grid{grid-template-columns:repeat(5,minmax(0,1fr))!important}}

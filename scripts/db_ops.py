@@ -349,7 +349,7 @@ def collect_db_inventory(database_url: str) -> Dict[str, Any]:
     if kind != "postgresql":
         raise ValueError(
             f"Unsupported DATABASE_URL scheme '{_url_scheme(database_url)}' for inventory")
-    eng = create_engine(database_url, echo=False, isolation_level="REPEATABLE READ")
+    eng = create_engine(database_url.replace("postgres://", "postgresql+psycopg://", 1) if database_url.startswith("postgres://") else database_url, echo=False, isolation_level="REPEATABLE READ")
     try:
         with eng.connect() as conn:
             with conn.begin():
@@ -369,7 +369,7 @@ def _pg_snapshot_inventory(database_url: str) -> Iterator[Tuple[Dict[str, Any], 
     ``pg_dump --snapshot=<snapshot_id>``, so the dump and the inventory
     describe exactly the same database state.
     """
-    eng = create_engine(database_url, echo=False, isolation_level="REPEATABLE READ")
+    eng = create_engine(database_url.replace("postgres://", "postgresql+psycopg://", 1) if database_url.startswith("postgres://") else database_url, echo=False, isolation_level="REPEATABLE READ")
     try:
         with eng.connect() as conn:
             with conn.begin():
@@ -407,8 +407,7 @@ _PG_QUERY_ENV = {
 def _pg_env(database_url: str) -> Tuple[Dict[str, str], str]:
     """Build libpq environment from a postgresql:// URL. Returns (env, dbname)."""
     parts = urlsplit(database_url)
-    env = dict(os.environ)
-    env.pop("DATABASE_URL", None)  # may embed the password; tools don't need it
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PG") and k != "DATABASE_URL"}
     if parts.hostname:
         env["PGHOST"] = unquote(parts.hostname)
     if parts.port:
@@ -1022,7 +1021,7 @@ def _restore_pg(bpath: Path, mpath: Path, manifest: Dict[str, Any],
 
 def _drop_pg_tables(database_url: str, tables: list[str]) -> None:
     """Rollback helper for a previously-empty target DB."""
-    eng = create_engine(database_url, echo=False)
+    eng = create_engine(database_url.replace("postgres://", "postgresql+psycopg://", 1) if database_url.startswith("postgres://") else database_url, echo=False)
     try:
         with eng.begin() as conn:
             for tbl in tables:
@@ -1122,8 +1121,23 @@ def prune_backups(directory: Path | str, keep: int, *, dry_run: bool = False,
             created, _manifest = found
             candidates.append((created, path.name, path))
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    # Corrupt backups must not consume keep slots: fully verify each
+    # candidate; failures are ineligible and never deleted/counted.
+    if candidates:
+        # Newest must verify or prune refuses entirely (existing safety).
+        verify_backup(candidates[0][2], allow_schema_mismatch=allow_schema_mismatch,
+                      allow_model_mismatch=allow_model_mismatch)
+    verified_candidates = []
+    for cand in candidates:
+        try:
+            verify_backup(cand[2], allow_schema_mismatch=allow_schema_mismatch,
+                          allow_model_mismatch=allow_model_mismatch)
+            verified_candidates.append(cand)
+        except Exception:
+            continue
+    candidates = verified_candidates
     to_delete = [path for _c, _n, path in candidates[keep:]]
-    orphans = _orphan_manifests(directory)
+    orphans = _orphan_manifests(directory) if candidates else []
     if to_delete:
         # Never prune older backups unless the newest survivor verifies.
         verify_backup(candidates[0][2],
