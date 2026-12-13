@@ -4,7 +4,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-emerald.svg)](https://fastapi.tiangolo.com)
 [![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0%2B-red.svg)](https://www.sqlalchemy.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-67%20Passed-brightgreen.svg)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-338%20Passed-brightgreen.svg)](tests/)
 
 **SentinelTrace** is an end-to-end behavioral security intelligence and active mitigation platform designed to classify modern web traffic into **Human**, **Traditional Automation**, and **Agentic AI** (plus an internal **Uncertain** state) using high-resolution browser, kinematic, and agency-cadence fingerprinting.
 
@@ -58,11 +58,17 @@ and [DATASET.md](DATASET.md):
 | Synthetic benchmarks (600) | 100.00% (600/600) | 99.4-100% |
 | Synthetic dev (360) | 100.00% (360/360) | 98.9-100% |
 | Synthetic frozen test (300) | 100.00% (300/300) | 98.7-100% |
-| Real automation dev (46) | 93.48% (43/46) | 82.5-97.8% |
+| Real automation dev (46) | 97.83% (45/46) | 88.7-99.6% |
 | Real automation test (15) | 93.33% (14/15) | 70.2-98.8% |
 
 Mean inference latency on the synthetic benchmark was ~10 ms in the
-Phase 6 reproduction (machine-dependent).
+Phase 6 reproduction (machine-dependent). Real traces are
+`TRADITIONAL_AUTOMATION` only (0 real `HUMAN` sessions in `data/real/`);
+the optional ghost-cursor heuristic
+(`ENABLE_GHOST_CURSOR_HEURISTIC=false` by default until validated
+against representative real-human traces) demotes the remaining
+stealth-humanizer trace to `UNCERTAIN` when enabled — see
+BENCHMARK.md §4.
 
 ---
 
@@ -110,7 +116,7 @@ Open in your browser:
 ## 🧪 Testing, Benchmarking & Maintenance
 
 ```bash
-make test          # Run full pytest suite (67 tests)
+make test          # Run full pytest suite (346 tests: 338 passed, 8 skipped)
 make evaluate      # Run detection unit tests
 make retrain       # Merge analyst feedback & promote model if Macro-F1 & ECE improve
 make prune         # Strip raw coordinate/keystroke telemetry older than 14 days
@@ -160,7 +166,7 @@ ai-agent-traffic-detection-system/
 │   └── prune_telemetry.py    # GDPR/CCPA TTL raw telemetry pruning job
 ├── models/                   # Persisted Layer-2 model artifacts (behavioral_v1.2.joblib)
 ├── extension/                # Chrome Extension (Manifest V3)
-├── tests/                    # Pytest suite (67 tests)
+├── tests/                    # Pytest suite (346 tests)
 ├── API.md                    # REST API reference (v1.2.1)
 ├── ARCHITECTURE.md           # Architecture & threat model documentation
 ├── BENCHMARK.md              # 600-trace benchmark report
