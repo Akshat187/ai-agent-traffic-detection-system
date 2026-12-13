@@ -3,9 +3,10 @@ Active-Learning Model Retrain, Threshold Configuration & Hot-Reload Endpoint for
 """
 
 import pickle
+import threading
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -19,6 +20,9 @@ from packages.detection.ml_classifier import BehavioralClassifier
 from packages.version import MODEL_VERSION
 
 router = APIRouter(prefix="/api/v1/model", tags=["Model"])
+# One retrain at a time per process: concurrent retrains race writing the
+# same model artifact and hot-reloading the engine.
+_retrain_lock = threading.Lock()
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
 
 
@@ -130,6 +134,15 @@ def trigger_model_retrain(
     regression-gated training on the dev set, and hot-reloads the updated
     classifier into the running DecisionEngine without restarting Uvicorn.
     """
+    if not _retrain_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="A model retrain is already in progress.")
+    try:
+        return _retrain_locked(request, payload, admin, db, engine)
+    finally:
+        _retrain_lock.release()
+
+
+def _retrain_locked(request, payload, admin, db, engine):
     if payload is not None:
         _apply_thresholds(engine, payload)
 
@@ -139,6 +152,7 @@ def trigger_model_retrain(
     result = retrain_with_regression_gate(model_path, return_details=True)
     promoted = bool(result.get("promoted")) if isinstance(result, dict) else bool(result)
 
+    hot_reloaded = False
     if promoted and model_path.exists():
         try:
             try:
@@ -148,15 +162,16 @@ def trigger_model_retrain(
                 with open(model_path, "rb") as fp:
                     artifact = pickle.load(fp)
             new_clf = artifact["classifier"] if isinstance(artifact, dict) else artifact
-            if isinstance(new_clf, BehavioralClassifier):
+            if isinstance(new_clf, BehavioralClassifier) and getattr(new_clf, "is_trained", False):
                 engine.ml = new_clf
+                hot_reloaded = True
         except Exception:
-            pass
+            hot_reloaded = False
 
     response_payload = {
         **(result if isinstance(result, dict) else {"promoted": promoted}),
         "model_version": MODEL_VERSION,
-        "hot_reloaded": promoted,
+        "hot_reloaded": hot_reloaded,
         "config": _current_config(engine),
     }
     record_audit_log(
@@ -168,7 +183,7 @@ def trigger_model_retrain(
         target_id=MODEL_VERSION,
         details={
             "promoted": promoted,
-            "hot_reloaded": promoted,
+            "hot_reloaded": hot_reloaded,
             "candidate_f1": response_payload.get("candidate_f1"),
         },
         client_ip=extract_client_ip(request),

@@ -53,6 +53,11 @@ from apps.api.auth import (
     _password_reset_limiter,
 )
 from apps.api.config import settings
+from tests.subprocess_helpers import (
+    popen_group_kwargs,
+    stop_subprocess,
+    subprocess_env_without_proxies,
+)
 from apps.api.distributed import (
     mark_redis_failover_recovery_for_tests,
     set_redis_client_for_tests,
@@ -1042,6 +1047,11 @@ def test_configurable_retention_prune_and_observability_loop_logging(
 
     old_eids = [f"ev_old_{i}_{secrets.token_hex(3)}" for i in range(5)]
     fresh_eid = f"ev_fresh_{secrets.token_hex(4)}"
+    # Pin commit_seq far below any active consumer's last_acked_cursor.
+    # Left NULL, a later DB-init backfill (commit_seq = id) can promote the
+    # newest old event above a shared-DB active cursor, and prune then
+    # correctly protects it as unacknowledged recovery data (deleted == 4).
+    old_seq_base = -int(secrets.token_hex(4), 16)
 
     with db_module.SessionLocal() as s:
         for i, eid in enumerate(old_eids):
@@ -1055,6 +1065,7 @@ def test_configurable_retention_prune_and_observability_loop_logging(
                     is_alert=False,
                     origin_worker="w_old",
                     payload={"event_id": eid, "type": "session_event"},
+                    commit_seq=old_seq_base - i,
                     created_at=old_ts,
                     expires_at=now - timedelta(hours=1),
                 )
@@ -1390,6 +1401,12 @@ def test_live_postgres_and_redis_pr5_durable_delivery():
     pg_url = os.getenv("TEST_POSTGRES_URL", "").strip()
     redis_url = os.getenv("TEST_REDIS_URL", "").strip()
     if not pg_url or not redis_url:
+        if os.getenv("REQUIRE_LIVE_INTEGRATION") == "1":
+            pytest.fail(
+                "REQUIRE_LIVE_INTEGRATION=1 but TEST_POSTGRES_URL / "
+                "TEST_REDIS_URL are not configured; refusing to silently "
+                "skip live PostgreSQL/Redis verification."
+            )
         pytest.skip(
             "TEST_POSTGRES_URL / TEST_REDIS_URL not configured in this environment."
         )
@@ -3679,11 +3696,21 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
     """
     node_bin = shutil.which("node")
     if not node_bin:
+        if os.getenv("REQUIRE_BROWSER_JS_TEST") == "1":
+            pytest.fail(
+                "REQUIRE_BROWSER_JS_TEST=1 but Node.js is not installed; "
+                "refusing to silently skip dashboard JS verification."
+            )
         pytest.skip("Node.js >= 22 not installed in environment.")
 
     ver_out = subprocess.check_output([node_bin, "-v"], text=True).strip()
     major = int(ver_out.lstrip("v").split(".", 1)[0])
     if major < 21:
+        if os.getenv("REQUIRE_BROWSER_JS_TEST") == "1":
+            pytest.fail(
+                f"REQUIRE_BROWSER_JS_TEST=1 but Node.js >= 21 required, "
+                f"found {ver_out}"
+            )
         pytest.skip(
             f"Node.js >= 21 required for native WebSocket client, found {ver_out}"
         )
@@ -3699,7 +3726,7 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
     base_url = f"http://127.0.0.1:{port}"
     admin_pwd = "BrowserE2E!Pass2026"
 
-    env = os.environ.copy()
+    env = subprocess_env_without_proxies()
     env["DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
     env["REDIS_URL"] = ""
     env["WS_DB_SPOOL_DIR"] = str(spool_dir)
@@ -3713,7 +3740,6 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
     env["CORS_ORIGINS"] = base_url
     env["PUBLIC_BASE_URL"] = base_url
     env["DEFAULT_SITE_ALLOWED_ORIGINS"] = base_url
-    env["NO_PROXY"] = "127.0.0.1,localhost"
 
     cmd = [
         sys.executable,
@@ -3989,6 +4015,15 @@ async function ingestSession(siteId, apiKey, payloadKey) {
         node_script.write_text(node_driver, encoding="utf-8")
 
         node_env = os.environ.copy()
+        for proxy_key in (
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ):
+            node_env.pop(proxy_key, None)
         node_env["NO_PROXY"] = "127.0.0.1,localhost"
         node_env["E2E_BASE_URL"] = base_url
         node_env["E2E_COOKIE"] = f"st_admin_session={cookie_val}"
@@ -4011,8 +4046,4 @@ async function ingestSession(siteId, apiKey, payloadKey) {
         ), f"Node browser E2E failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
         assert "BROWSER_JS_E2E_OK" in res.stdout
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except Exception:
-            proc.kill()
+        stop_subprocess(proc)

@@ -11,6 +11,8 @@ services:
     environment:
       - DATABASE_URL=sqlite:///./sentineltrace.db
       - DEBUG=False
+      - WS_DB_SPOOL_DIR=/app/data/spool
+      - WS_DB_SPOOL_MAX_SIZE=4096
     volumes:
       - sentineltrace_data:/app/data
     restart: unless-stopped
