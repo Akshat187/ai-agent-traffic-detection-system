@@ -57,7 +57,16 @@ def list_webhook_deliveries(
         .limit(limit)
         .all()
     )
-    site_names = dict(db.query(SiteRecord.site_id, SiteRecord.name).all())
+    row_site_ids = sorted({r.site_id for r in rows if r.site_id})
+    site_names = (
+        dict(
+            db.query(SiteRecord.site_id, SiteRecord.name)
+            .filter(SiteRecord.site_id.in_(row_site_ids))
+            .all()
+        )
+        if row_site_ids
+        else {}
+    )
     counts = summarize_webhook_counts(
         db,
         site_id=site_id,
@@ -125,6 +134,11 @@ def retry_webhook_delivery(
     if not existing:
         raise HTTPException(status_code=404, detail=f"Webhook delivery {delivery_id} not found.")
     assert_site_access(admin, existing.site_id)
+    if existing.status in ("pending", "retrying", "delivering"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Webhook delivery {delivery_id} is already {existing.status}; retry is only available for failed or delivered deliveries.",
+        )
     row = requeue_webhook_delivery(db, delivery_id)
     if not row:
         raise HTTPException(status_code=404, detail=f"Webhook delivery {delivery_id} not found.")
