@@ -134,10 +134,17 @@ class Settings(BaseModel):
         os.getenv("DEFAULT_SITE_ALLOWED_ORIGINS", ""),
         os.getenv("PUBLIC_BASE_URL", ""),
     )
-    EXTENSION_ALLOWED_ORIGINS: str = (
-        os.getenv("EXTENSION_ALLOWED_ORIGINS", "chrome-extension://*").strip()
-        or "chrome-extension://*"
-    )
+    # No wildcard default: chrome-extension://* would trust every installed
+    # extension. Set to chrome-extension://<your-extension-id> to enable
+    # the extension site; empty leaves it inactive. When set, this policy
+    # is authoritative at startup: it replaces any existing wildcard row
+    # and ID rotation updates the extension row. Wildcard tokens in the
+    # value are stripped and never activate the site.
+    EXTENSION_ALLOWED_ORIGINS: str = os.getenv("EXTENSION_ALLOWED_ORIGINS", "").strip()
+    # Anonymous ingest (no site_id, no API key) bypasses per-site origin
+    # policy; opt in explicitly only for legacy collectors.
+    ALLOW_ANONYMOUS_INGEST: bool = resolve_bool_setting("ALLOW_ANONYMOUS_INGEST", False)
+    MAX_REQUEST_BODY_BYTES: int = int(os.getenv("MAX_REQUEST_BODY_BYTES", str(4 * 1024 * 1024)))
 
     # Demo seeding & analytics separation (safe production defaults: both disabled)
     ENABLE_DEMO_SEED: bool = resolve_bool_setting("ENABLE_DEMO_SEED", False)
@@ -290,10 +297,21 @@ class Settings(BaseModel):
         "INGEST_MAX_REQUESTS_PER_IP_PER_MIN", 1200)
     # Hard cap on stored chunks per page visit (protects the merge step).
     INGEST_MAX_CHUNKS_PER_SESSION: int = _env_int("INGEST_MAX_CHUNKS_PER_SESSION", 2000)
-    # Only trust X-Forwarded-For when running behind a known reverse proxy.
+    # Only trust X-Forwarded-* when running behind a known reverse proxy
+    # that OVERWRITES or APPENDS to those headers (the rightmost entry is
+    # trusted, as with X-Forwarded-For) and the app port is not directly
+    # reachable. A pass-through proxy forwarding client-supplied
+    # X-Forwarded-Host/Proto unchanged must NOT enable this; forwarded
+    # host/proto are strictly validated, but a syntactically valid
+    # attacker host passed through unchanged would still be trusted.
     TRUST_PROXY_HEADERS: bool = _env_bool_strict("TRUST_PROXY_HEADERS")
 
-    # Public origin used in generated <script> embed snippets (optional; inferred from request if empty)
+    # Canonical public origin for password-reset/invite links and embed
+    # snippets. Required on any non-local deployment unless
+    # TRUST_PROXY_HEADERS is safely enabled (see above): without it,
+    # account-link requests on a non-local Host fail closed with 503
+    # (before any token is created/invalidated) rather than minting
+    # links from an attacker-controlled Host header.
     PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
 
     # External Agent configuration (optional — app works without these)
@@ -765,7 +783,7 @@ def validate_deployment_config(env=None, *, production=None) -> dict:
                   if tok.strip()]
     if not ext_tokens:
         fail("EXTENSION_ALLOWED_ORIGINS must name explicit extension IDs "
-             "in production (empty defaults to a wildcard in the app)")
+             "in production (empty leaves the extension inactive; explicit IDs only)")
     elif any(not _EXTENSION_ORIGIN_RE.match(tok) for tok in ext_tokens):
         fail("EXTENSION_ALLOWED_ORIGINS must contain only "
              "chrome-extension://<32-char extension ID> origins "

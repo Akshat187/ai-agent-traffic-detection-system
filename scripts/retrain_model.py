@@ -9,6 +9,7 @@ benchmark score when fewer than 15 real verified sessions exist).
 """
 
 import json
+import os
 import pickle
 import sys
 from pathlib import Path
@@ -41,12 +42,9 @@ REAL_FEEDBACK_WEIGHT = 8  # Oversampling factor so real feedback outweighs synth
 
 
 def _load_artifact(path: Path) -> Any:
-    try:
-        import joblib
-        return joblib.load(path)
-    except ImportError:
-        with open(path, "rb") as fp:
-            return pickle.load(fp)
+    from packages.detection.model_artifact import load_artifact
+
+    return load_artifact(path)
 
 
 def _load_feedback_samples(clf: BehavioralClassifier) -> List[Tuple[List[float], str, str]]:
@@ -257,4 +255,8 @@ def retrain_with_regression_gate(
 
 
 if __name__ == "__main__":
-    retrain_with_regression_gate(BASE_DIR / "models" / "behavioral_v1.2.joblib")
+    # Same MODEL_PATH the engine and retrain route honour.
+    _model_path = os.getenv("MODEL_PATH", "").strip()
+    retrain_with_regression_gate(
+        Path(_model_path) if _model_path else BASE_DIR / "models" / "behavioral_v1.2.joblib"
+    )

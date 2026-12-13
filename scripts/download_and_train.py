@@ -398,10 +398,11 @@ def train_and_calibrate(X: List[List[float]], y: List[str]):
     print(f"\nTraining summary saved to: {checkpoint_file}")
 
     # Persist trained & calibrated classifier to models/behavioral_v1.2.joblib
-    import pickle
+    # as an artifact+sidecar pair: without a fresh sidecar the new artifact
+    # would fail integrity verification (or, previously, load unverified).
+    from packages.detection.model_artifact import save_artifact
     from packages.version import MODEL_VERSION
     model_out = BASE_DIR / "models" / "behavioral_v1.2.joblib"
-    model_out.parent.mkdir(parents=True, exist_ok=True)
     artifact = {
         "classifier": clf,
         "model_version": MODEL_VERSION,
@@ -409,12 +410,7 @@ def train_and_calibrate(X: List[List[float]], y: List[str]):
         "metrics": metrics,
         "calibration_metrics": clf.calibration_metrics,
     }
-    try:
-        import joblib
-        joblib.dump(artifact, model_out)
-    except ImportError:
-        with open(model_out, "wb") as mf:
-            pickle.dump(artifact, mf)
+    save_artifact(model_out, artifact)
     print(f"Serialized classifier saved to: {model_out}")
     print("Multi-category model training complete!\n")
 

@@ -673,7 +673,9 @@
             const banner = document.createElement('div');
             banner.id = 'sentinel-block-banner';
             banner.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(15,23,42,0.92);color:#fff;display:flex;align-items:center;justify-content:center;font-family:sans-serif;text-align:center;padding:24px;';
-            banner.innerHTML = '<div><h2 style="font-size:20px;font-weight:700;margin-bottom:8px;">Automated Activity Blocked</h2><p style="font-size:14px;color:#cbd5e1;">SentinelTrace policy engine flagged this session (' + data.predicted_label + ', risk ' + data.risk_score + '/100).</p></div>';
+            var _label = String(data.predicted_label || 'UNCERTAIN').replace(/[<>&"']/g, '');
+            var _risk = Number(data.risk_score) || 0;
+            banner.innerHTML = '<div><h2 style="font-size:20px;font-weight:700;margin-bottom:8px;">Automated Activity Blocked</h2><p style="font-size:14px;color:#cbd5e1;">SentinelTrace policy engine flagged this session (' + _label + ', risk ' + _risk + '/100).</p></div>';
             if (document.body) document.body.appendChild(banner);
           }
         }
