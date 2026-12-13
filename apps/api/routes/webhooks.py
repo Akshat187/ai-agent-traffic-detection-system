@@ -57,7 +57,16 @@ def list_webhook_deliveries(
         .limit(limit)
         .all()
     )
-    site_names = dict(db.query(SiteRecord.site_id, SiteRecord.name).all())
+    row_site_ids = sorted({r.site_id for r in rows if r.site_id})
+    site_names = (
+        dict(
+            db.query(SiteRecord.site_id, SiteRecord.name)
+            .filter(SiteRecord.site_id.in_(row_site_ids))
+            .all()
+        )
+        if row_site_ids
+        else {}
+    )
     counts = summarize_webhook_counts(
         db,
         site_id=site_id,

@@ -53,6 +53,11 @@ from apps.api.auth import (
     _password_reset_limiter,
 )
 from apps.api.config import settings
+from tests.subprocess_helpers import (
+    popen_group_kwargs,
+    stop_subprocess,
+    subprocess_env_without_proxies,
+)
 from apps.api.distributed import (
     mark_redis_failover_recovery_for_tests,
     set_redis_client_for_tests,
@@ -3284,6 +3289,8 @@ def test_deliver_local_disconnect_or_revoke_during_ledger_lookup(db_session):
         asyncio.run(_scenario())
 
 
+
+
 def test_concurrent_consumer_cursor_init_and_multiworker_resume_race(db_session):
     """
     Simulates two workers simultaneously resolving resume state for a brand-new `consumer_key`
@@ -3699,7 +3706,7 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
     base_url = f"http://127.0.0.1:{port}"
     admin_pwd = "BrowserE2E!Pass2026"
 
-    env = os.environ.copy()
+    env = subprocess_env_without_proxies()
     env["DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
     env["REDIS_URL"] = ""
     env["WS_DB_SPOOL_DIR"] = str(spool_dir)
@@ -3713,7 +3720,6 @@ def test_browser_dashboard_js_real_websocket_reconnect_ack_and_dedup(tmp_path):
     env["CORS_ORIGINS"] = base_url
     env["PUBLIC_BASE_URL"] = base_url
     env["DEFAULT_SITE_ALLOWED_ORIGINS"] = base_url
-    env["NO_PROXY"] = "127.0.0.1,localhost"
 
     cmd = [
         sys.executable,
@@ -3989,6 +3995,15 @@ async function ingestSession(siteId, apiKey, payloadKey) {
         node_script.write_text(node_driver, encoding="utf-8")
 
         node_env = os.environ.copy()
+        for proxy_key in (
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ):
+            node_env.pop(proxy_key, None)
         node_env["NO_PROXY"] = "127.0.0.1,localhost"
         node_env["E2E_BASE_URL"] = base_url
         node_env["E2E_COOKIE"] = f"st_admin_session={cookie_val}"
@@ -4011,8 +4026,4 @@ async function ingestSession(siteId, apiKey, payloadKey) {
         ), f"Node browser E2E failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
         assert "BROWSER_JS_E2E_OK" in res.stdout
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except Exception:
-            proc.kill()
+        stop_subprocess(proc)

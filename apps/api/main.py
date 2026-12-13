@@ -5,12 +5,15 @@ Serves REST API, static assets, and web honey-site experiences.
 """
 
 import asyncio
+import hmac
+import ipaddress
 import logging
 import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import Depends, FastAPI, Request, __version__ as fastapi_version
+from typing import Optional, Tuple
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status, __version__ as fastapi_version
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
@@ -24,6 +27,7 @@ from apps.api.auth import (
     LEGACY_DEFAULT_SITE_KEYS,
     authenticate_connection,
     ensure_env_super_admin,
+    extract_client_ip,
     generate_site_api_key,
     hash_site_api_key,
     mask_site_api_key,
@@ -35,6 +39,7 @@ from apps.api.auth import (
 from apps.api.config import settings
 from apps.api.distributed import current_shared_backend_name
 from apps.api.observability import (
+    alert_manager,
     configure_structured_logging,
     metrics_registry,
     prune_old_realtime_events,
@@ -191,7 +196,7 @@ def _ensure_default_sites(db):
 
 
 async def _run_observability_loop(stop_event: asyncio.Event) -> None:
-    """Flushes shared worker metrics, refreshes heartbeats, and prunes expired realtime events."""
+    """Flushes shared worker metrics, refreshes heartbeats, evaluates thresholds, and prunes old events."""
     obs_loop_logger = logging.getLogger("sentineltrace.observability.loop")
     last_hb = 0.0
     last_prune = 0.0
@@ -206,6 +211,14 @@ async def _run_observability_loop(stop_event: asyncio.Event) -> None:
                 consecutive_failures += 1
                 metrics_registry.record_worker_loop_error()
                 obs_loop_logger.warning("observability_metrics_flush_failed consecutive_failures=%d", consecutive_failures)
+                alert_manager.emit_alert(
+                    alert_key="worker:observability_loop",
+                    severity="warning" if consecutive_failures < 3 else "critical",
+                    component="worker",
+                    event_type="observability_loop_failure",
+                    message="Metrics flush failed inside background observability loop.",
+                    details={"consecutive_failures": consecutive_failures},
+                )
             if (now_m - last_hb) >= 5.0:
                 ws_cnt = ws.ws_manager.connection_count()
                 worker_status = "degraded" if consecutive_failures >= 3 else "healthy"
@@ -213,6 +226,11 @@ async def _run_observability_loop(stop_event: asyncio.Event) -> None:
                     metrics_registry.heartbeat_worker,
                     status=worker_status,
                     ws_connections=ws_cnt,
+                )
+                await asyncio.to_thread(
+                    metrics_registry.evaluate_operational_conditions,
+                    None,
+                    emit_alerts=True,
                 )
                 last_hb = now_m
             if (now_m - last_prune) >= max(5.0, float(settings.REALTIME_PRUNE_INTERVAL_SECONDS)):
@@ -227,10 +245,12 @@ async def _run_observability_loop(stop_event: asyncio.Event) -> None:
                     "observability_loop_recovered after_failures=%d",
                     consecutive_failures,
                 )
+                alert_manager.resolve_alert("worker:observability_loop")
                 consecutive_failures = 0
         except Exception as exc:
             consecutive_failures += 1
             metrics_registry.record_worker_loop_error()
+            metrics_registry.record_worker_processing_failure(1)
             if consecutive_failures >= 3:
                 obs_loop_logger.error(
                     "observability_loop_unhealthy consecutive_failures=%d err=%s",
@@ -245,6 +265,17 @@ async def _run_observability_loop(stop_event: asyncio.Event) -> None:
                     type(exc).__name__,
                     exc_info=True,
                 )
+            alert_manager.emit_alert(
+                alert_key="worker:observability_loop",
+                severity="critical" if consecutive_failures >= 3 else "warning",
+                component="worker",
+                event_type="observability_loop_failure",
+                message="Background observability worker encountered an unhandled processing error.",
+                details={
+                    "consecutive_failures": consecutive_failures,
+                    "error_type": type(exc).__name__,
+                },
+            )
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=1.0)
             break
@@ -482,9 +513,142 @@ async def _handle_admin_login_redirect(_request: Request, exc: AdminLoginRedirec
     )
 
 
+def _resolve_dynamic_bool(env_name: str, default_val: bool) -> bool:
+    if env_name in os.environ:
+        return resolve_bool_setting(env_name, default_val)
+    return bool(default_val)
+
+
+def _client_ip_in_allowed_cidrs(request: Request, cidrs_csv: str) -> bool:
+    raw_csv = (cidrs_csv or "").strip()
+    if not raw_csv:
+        return False
+    client_ip_str = extract_client_ip(request)
+    if not client_ip_str:
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(client_ip_str.strip())
+    except ValueError:
+        return False
+    for raw_entry in raw_csv.split(","):
+        entry = raw_entry.strip()
+        if not entry:
+            continue
+        try:
+            net = ipaddress.ip_network(entry, strict=False)
+            if ip_obj in net:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _authorize_monitoring_request(
+    request: Request,
+    *,
+    require_auth: bool = True,
+) -> Tuple[bool, Optional[AdminPrincipal]]:
+    """
+    Validates monitoring access via METRICS_AUTH_TOKEN, METRICS_ALLOWED_CIDRS, or
+    an authenticated RBAC principal with ``system.health.read``.
+    Raises HTTPException(401/403) when ``require_auth=True`` and access is denied.
+    """
+    configured_token = (
+        os.environ.get("METRICS_AUTH_TOKEN", settings.METRICS_AUTH_TOKEN) or ""
+    ).strip()
+    auth_header = (request.headers.get("authorization") or "").strip()
+    bearer_token = (
+        auth_header[7:].strip()
+        if auth_header.lower().startswith("bearer ")
+        else ""
+    )
+    metrics_hdr_token = (request.headers.get("x-metrics-token") or "").strip()
+    supplied_token = metrics_hdr_token or bearer_token
+
+    if configured_token and supplied_token:
+        if hmac.compare_digest(supplied_token, configured_token):
+            return True, None
+
+    if metrics_hdr_token:
+        # Explicit X-Metrics-Token header did not match METRICS_AUTH_TOKEN: fail closed even inside CIDR.
+        if require_auth:
+            metrics_registry.record_auth_failure("monitoring_invalid_token")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid monitoring token.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return False, None
+
+    allow_admin = _resolve_dynamic_bool(
+        "METRICS_ALLOW_ADMIN_AUTH", settings.METRICS_ALLOW_ADMIN_AUTH
+    )
+    principal: Optional[AdminPrincipal] = None
+    if allow_admin:
+        principal = authenticate_connection(request, allow_mfa_pending=True)
+
+    if bearer_token and principal is None:
+        # Explicit Bearer credential matched neither METRICS_AUTH_TOKEN nor admin API key.
+        if require_auth:
+            metrics_registry.record_auth_failure("monitoring_invalid_token")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid monitoring token.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return False, None
+
+    if principal is not None:
+        if principal.is_mfa_pending:
+            if require_auth:
+                metrics_registry.record_auth_failure("monitoring_mfa_pending")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Multi-factor authentication verification required.",
+                )
+            return False, None
+        if not principal.has_permission("system.health.read"):
+            if require_auth:
+                metrics_registry.record_auth_failure("monitoring_forbidden")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Insufficient permissions for monitoring endpoint.",
+                )
+            return False, None
+        if not (principal.all_sites_access or principal.is_super_admin):
+            # /metrics and the detailed /readyz payload are platform-global
+            # (cross-tenant aggregates, global alert counts); a site-scoped
+            # health reader gets the scoped summary endpoint instead.
+            # Operator-configured token/CIDR auth above/below is unaffected.
+            if require_auth:
+                metrics_registry.record_auth_failure("monitoring_forbidden")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Platform monitoring requires all-sites access.",
+                )
+            return False, None
+        return True, principal
+
+    cidrs_csv = (
+        os.environ.get("METRICS_ALLOWED_CIDRS", settings.METRICS_ALLOWED_CIDRS) or ""
+    ).strip()
+    if cidrs_csv and _client_ip_in_allowed_cidrs(request, cidrs_csv):
+        return True, None
+
+    if require_auth:
+        metrics_registry.record_auth_failure("monitoring_unauthenticated")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Monitoring authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return False, None
+
+
 @app.get("/metrics", tags=["Observability"])
-def prometheus_metrics():
-    """Exposes Prometheus-format metrics for HTTP requests, errors, verdicts, and L1-L5 latency."""
+def prometheus_metrics(request: Request):
+    """Exposes authenticated Prometheus-format operational metrics without leaking secrets or PII."""
+    _authorize_monitoring_request(request, require_auth=True)
     return PlainTextResponse(
         content=metrics_registry.render_prometheus(),
         media_type="text/plain; version=0.0.4; charset=utf-8",
@@ -569,18 +733,34 @@ def health_check():
 
 
 @app.get("/readyz", tags=["Health"])
-def readiness_check():
-    """Readiness probe distinguishing Healthy, Degraded (Redis fallback), and Unavailable states."""
+def readiness_check(request: Request):
+    """
+    Readiness probe separating public safe status from authenticated operational diagnostics.
+    Returns 503 Unavailable if database or required workers are unavailable, 200 Degraded if Redis
+    or non-critical thresholds are degraded, and 200 Ready when healthy.
+    """
     from apps.api.dependencies import detection_engine
 
-    db = db_module.SessionLocal()
+    protect_readyz = _resolve_dynamic_bool("PROTECT_READYZ", settings.PROTECT_READYZ)
+    is_authorized, _ = _authorize_monitoring_request(
+        request, require_auth=protect_readyz
+    )
+
+    db = None
     try:
+        db = db_module.SessionLocal()
         snap = metrics_registry.build_operational_snapshot(
             db=db,
             ws_status=ws.ws_manager.get_status_snapshot(),
         )
+    except Exception:
+        snap = metrics_registry.build_operational_snapshot(
+            db=None,
+            ws_status=ws.ws_manager.get_status_snapshot(),
+        )
     finally:
-        db.close()
+        if db is not None:
+            db.close()
 
     comps = snap["components"]
     db_info = comps["database"]
@@ -588,6 +768,63 @@ def readiness_check():
     rt_info = comps["realtime"]
     wh_info = comps["webhooks"]
     db_healthy = db_info["status"] == "healthy"
+    worker_ok = bool(snap.get("worker_requirement_met", True))
+
+    condition = snap["condition"]
+    if not db_healthy or not worker_ok:
+        ready_status = "unavailable"
+        http_code = 503
+    elif condition == "degraded":
+        ready_status = "degraded"
+        http_code = 200
+    else:
+        ready_status = "ready"
+        http_code = 200
+
+    worker_check_status = (
+        "unavailable"
+        if not worker_ok
+        else (
+            "degraded"
+            if (
+                int(snap.get("workers_stale", 0)) > 0
+                or int(snap.get("workers_warning", 0)) > 0
+            )
+            else (
+                "healthy"
+                if int(snap.get("workers_active", 0)) > 0
+                else "not_started"
+            )
+        )
+    )
+    redis_check_status = (
+        "not_configured"
+        if not redis_info.get("configured")
+        else ("healthy" if redis_info.get("status") == "healthy" else "degraded")
+    )
+    spool_write_healthy = bool(rt_info.get("spool_write_healthy", True))
+    spool_persist_cfg = bool(rt_info.get("spool_persistent_configured", False))
+    spool_persist_req = bool(rt_info.get("spool_persistent_required", False))
+    spool_check_status = (
+        "degraded"
+        if (not spool_write_healthy or (spool_persist_req and not spool_persist_cfg))
+        else "healthy"
+    )
+
+    if not is_authorized:
+        # Strict public response: no DB backend, schema rev, worker IDs, Redis errors, or internals.
+        public_payload = {
+            "status": ready_status,
+            "condition": condition,
+            "checks": {
+                "database": "healthy" if db_healthy else "unavailable",
+                "redis": redis_check_status,
+                "workers": worker_check_status,
+                "spool": spool_check_status,
+            },
+        }
+        return JSONResponse(status_code=http_code, content=public_payload)
+
     ml_trained = bool(getattr(detection_engine.ml, "is_trained", False))
     ml_name = (
         detection_engine.ml.metrics.get("model_name")
@@ -601,17 +838,14 @@ def readiness_check():
     )
     replay_capacity = int(getattr(detection_engine.replay, "max_history_size", 25))
 
-    condition = snap["condition"]
-    if not db_healthy:
-        ready_status = "unavailable"
-        http_code = 503
-    elif condition == "degraded":
-        ready_status = "degraded"
-        http_code = 200
-    else:
-        ready_status = "ready"
-        http_code = 200
-
+    safe_redis = {
+        "configured": bool(redis_info.get("configured")),
+        "status": redis_info.get("status", "unknown"),
+        "health": redis_info.get("health", "unknown"),
+        "latency_ms": redis_info.get("latency_ms"),
+        "error_count": int(redis_info.get("error_count", 0)),
+    }
+    comps["redis"] = safe_redis
     comps["ml_engine"] = {
         "status": "healthy" if ml_trained else "degraded",
         "model_trained": ml_trained,
@@ -623,15 +857,23 @@ def readiness_check():
     payload = {
         "status": ready_status,
         "condition": condition,
+        "checks": {
+            "database": "healthy" if db_healthy else "unavailable",
+            "redis": redis_check_status,
+            "workers": worker_check_status,
+            "spool": spool_check_status,
+        },
         "worker_id": snap["worker_id"],
         "workers_active": snap["workers_active"],
+        "workers_stale": snap.get("workers_stale", 0),
+        "worker_requirement_met": worker_ok,
         "database": "connected" if db_healthy else "error",
         "database_backend": db_info["backend"],
         "database_latency_ms": db_info["latency_ms"],
         "schema_version": db_info["schema_version"],
         "rate_limit_backend": current_shared_backend_name(),
         "replay_backend": getattr(detection_engine.replay, "backend_name", "memory"),
-        "redis": redis_info,
+        "redis": safe_redis,
         "realtime": rt_info,
         "model_version": settings.MODEL_VERSION,
         "model_name": ml_name,
@@ -647,18 +889,49 @@ def readiness_check():
 
 
 @app.get("/api/v1/observability/summary", tags=["Observability"])
-def observability_summary(admin: AdminPrincipal = Depends(require_permission("system.health.read"))):
+def observability_summary(
+    admin: AdminPrincipal = Depends(require_permission("system.health.read")),
+):
     """Admin-authenticated cross-worker operational telemetry & health summary."""
     from apps.api.dependencies import detection_engine
 
-    db = db_module.SessionLocal()
+    all_sites = bool(admin.all_sites_access or admin.is_super_admin)
+    allowed_sites = set(admin.allowed_site_ids)
+    scoped_wh_queue: Optional[dict] = None
+    db = None
     try:
+        db = db_module.SessionLocal()
         snap = metrics_registry.build_operational_snapshot(
             db=db,
             ws_status=ws.ws_manager.get_status_snapshot(),
         )
+        if not all_sites:
+            scoped_wh_queue = summarize_webhook_counts(
+                db, allowed_site_ids=frozenset(allowed_sites)
+            )
+    except Exception:
+        snap = metrics_registry.build_operational_snapshot(
+            db=None,
+            ws_status=ws.ws_manager.get_status_snapshot(),
+        )
+        if not all_sites:
+            scoped_wh_queue = {
+                "pending": 0,
+                "retrying": 0,
+                "delivering": 0,
+                "delivered": 0,
+                "failed": 0,
+            }
     finally:
-        db.close()
+        if db is not None:
+            db.close()
+
+    recent_alerts = alert_manager.list_alerts(
+        limit=25, allowed_site_ids=allowed_sites, all_sites=all_sites
+    )
+    alerts_summary = alert_manager.get_summary(
+        allowed_site_ids=allowed_sites, all_sites=all_sites
+    )
 
     ml_trained = bool(getattr(detection_engine.ml, "is_trained", False))
     ml_name = (
@@ -673,42 +946,209 @@ def observability_summary(admin: AdminPrincipal = Depends(require_permission("sy
     )
     replay_capacity = int(getattr(detection_engine.replay, "max_history_size", 25))
 
+    comps = dict(snap["components"])
+    if scoped_wh_queue is not None and "webhooks" in comps:
+        comps["webhooks"] = {**comps["webhooks"], "queue": scoped_wh_queue}
+    redis_raw = dict(comps.get("redis", {}))
+    comps["redis"] = {
+        "configured": bool(redis_raw.get("configured")),
+        "status": redis_raw.get("status", "unknown"),
+        "health": redis_raw.get("health", "unknown"),
+        "latency_ms": redis_raw.get("latency_ms"),
+        "error_count": int(redis_raw.get("error_count", 0)),
+    }
+
+    if not all_sites:
+        # Site-scoped principals keep the response shape and coarse
+        # status/health enums (the point of system.health.read, and no more
+        # than public /readyz discloses), but every platform-global quantity
+        # -- cross-tenant traffic, queue depths, worker counts, latencies,
+        # schema/model identifiers -- is zeroed/nulled. Only own-site data
+        # (alerts above, webhook queue) carries real values.
+        def _scrub_global(mapping: dict, keep: set) -> dict:
+            scrubbed = {}
+            for key, value in mapping.items():
+                if key in keep:
+                    scrubbed[key] = value
+                elif isinstance(value, bool):
+                    scrubbed[key] = False
+                elif isinstance(value, (int, float)):
+                    scrubbed[key] = type(value)(0)
+                elif isinstance(value, dict):
+                    scrubbed[key] = {}
+                else:
+                    scrubbed[key] = None
+            return scrubbed
+
+        db_raw = dict(comps.get("database", {}))
+        comps["database"] = {
+            "status": db_raw.get("status", "unknown"),
+            "health": db_raw.get("health", "unknown"),
+            "backend": None,
+            "latency_ms": None,
+            "schema_version": None,
+        }
+        comps["redis"] = {
+            **comps["redis"],
+            "latency_ms": None,
+            "error_count": 0,
+        }
+        if "realtime" in comps:
+            comps["realtime"] = _scrub_global(
+                dict(comps["realtime"]),
+                keep={"status", "backend", "pubsub_status", "spool_write_healthy"},
+            )
+        if "webhooks" in comps:
+            wh_scrubbed = _scrub_global(dict(comps["webhooks"]), keep={"queue"})
+            queue = wh_scrubbed.get("queue") or {}
+            wh_scrubbed["status"] = (
+                "degraded"
+                if (queue.get("failed", 0) > 0 and queue.get("delivered", 0) == 0)
+                else "healthy"
+            )
+            comps["webhooks"] = wh_scrubbed
+
     return {
         "condition": snap["condition"],
-        "worker_id": snap["worker_id"],
-        "workers_active": snap["workers_active"],
-        "workers": snap["workers"],
+        "health_indicators": snap.get("health_indicators", {}),
+        "worker_id": snap["worker_id"] if all_sites else "scoped",
+        "workers_active": snap["workers_active"] if all_sites else 0,
+        "workers_warning": snap.get("workers_warning", 0) if all_sites else 0,
+        "workers_stale": snap.get("workers_stale", 0) if all_sites else 0,
+        "workers_total_registered": (
+            snap.get("workers_total_registered", 0) if all_sites else 0
+        ),
+        "worker_restarts_total": (
+            snap.get("worker_restarts_total", 0) if all_sites else 0
+        ),
+        "worker_processing_failures_total": (
+            snap.get("worker_processing_failures_total", 0) if all_sites else 0
+        ),
+        "workers": snap["workers"] if all_sites else [],
+        "alerts_summary": alerts_summary,
+        "recent_alerts": recent_alerts,
         "components": {
-            **snap["components"],
+            **comps,
             "ml_engine": {
                 "status": "healthy" if ml_trained else "degraded",
                 "model_trained": ml_trained,
-                "model_name": ml_name,
-                "model_version": settings.MODEL_VERSION,
-                "init_status": getattr(detection_engine, "ml_init_status", "unknown"),
+                "model_name": ml_name if all_sites else None,
+                "model_version": settings.MODEL_VERSION if all_sites else None,
+                "init_status": (
+                    getattr(detection_engine, "ml_init_status", "unknown")
+                    if all_sites
+                    else None
+                ),
             },
         },
         "http": {
-            "requests_total": snap["http"]["requests_total"],
-            "errors_total": snap["http"]["errors_total"],
-            "error_rate_pct": snap["http"]["error_rate_pct"],
-            "avg_latency_ms": snap["http"]["avg_latency_ms"],
-            "p50_latency_ms": snap["http"]["p50_latency_ms"],
-            "p95_latency_ms": snap["http"]["p95_latency_ms"],
+            "requests_total": snap["http"]["requests_total"] if all_sites else 0,
+            "errors_total": snap["http"]["errors_total"] if all_sites else 0,
+            "error_rate_pct": snap["http"]["error_rate_pct"] if all_sites else 0.0,
+            "recent_requests": (
+                snap["http"].get("recent_requests", 0) if all_sites else 0
+            ),
+            "recent_5xx_errors": (
+                snap["http"].get("recent_5xx_errors", 0) if all_sites else 0
+            ),
+            "recent_5xx_rate_pct": (
+                snap["http"].get("recent_5xx_rate_pct", 0.0) if all_sites else 0.0
+            ),
+            "avg_latency_ms": snap["http"]["avg_latency_ms"] if all_sites else 0.0,
+            "p50_latency_ms": snap["http"]["p50_latency_ms"] if all_sites else 0.0,
+            "p95_latency_ms": snap["http"]["p95_latency_ms"] if all_sites else 0.0,
         },
+        "auth": snap.get("auth", {"failures_total": 0})
+        if all_sites
+        else {"failures_total": 0},
         "detection": {
-            "classifications": snap["detection"]["classifications"],
-            "total_classified": snap["detection"]["total_classified"],
-            "avg_latency_ms": snap["detection"]["avg_latency_ms"],
-            "layer_avg_ms": snap["detection"]["layer_avg_ms"],
+            "classifications": (
+                snap["detection"]["classifications"] if all_sites else {}
+            ),
+            "total_classified": (
+                snap["detection"]["total_classified"] if all_sites else 0
+            ),
+            "avg_latency_ms": (
+                snap["detection"]["avg_latency_ms"] if all_sites else 0.0
+            ),
+            "layer_avg_ms": snap["detection"]["layer_avg_ms"] if all_sites else {},
         },
         "replay_cache": {
-            "backend": getattr(detection_engine.replay, "backend_name", "memory"),
-            "count": replay_count,
-            "capacity": replay_capacity,
+            "backend": (
+                getattr(detection_engine.replay, "backend_name", "memory")
+                if all_sites
+                else None
+            ),
+            "count": replay_count if all_sites else 0,
+            "capacity": replay_capacity if all_sites else 0,
         },
         "collector_throttle_ms": 25,
     }
+
+
+@app.get("/api/v1/observability/alerts", tags=["Observability"])
+def list_operational_alerts(
+    status_filter: Optional[str] = Query(None, alias="status"),
+    severity: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    admin: AdminPrincipal = Depends(require_permission("system.health.read")),
+):
+    """Returns deduplicated, tenant-scoped operational alerts and active counts."""
+    all_sites = bool(admin.all_sites_access or admin.is_super_admin)
+    allowed_sites = set(admin.allowed_site_ids)
+    items = alert_manager.list_alerts(
+        status=status_filter,
+        severity=severity,
+        limit=limit,
+        allowed_site_ids=allowed_sites,
+        all_sites=all_sites,
+    )
+    summary = alert_manager.get_summary(
+        allowed_site_ids=allowed_sites, all_sites=all_sites
+    )
+    return {"alerts": items, "count": len(items), "summary": summary}
+
+
+@app.post("/api/v1/observability/alerts/{alert_id}/acknowledge", tags=["Observability"])
+def acknowledge_operational_alert(
+    alert_id: str,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_permission("system.health.write")),
+):
+    """Acknowledges an active operational alert within the caller's authorized scope.
+
+    Acknowledgement mutates alert state and suppresses re-notification, so it
+    requires ``system.health.write``; ``system.health.read`` alone (read-only
+    monitoring) is rejected with 403 before any alert lookup.
+    """
+    all_sites = bool(admin.all_sites_access or admin.is_super_admin)
+    allowed_sites = set(admin.allowed_site_ids)
+    updated = alert_manager.acknowledge_alert(
+        alert_id,
+        actor_user_id=admin.user_id,
+        allowed_site_ids=allowed_sites,
+        all_sites=all_sites,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Operational alert not found.")
+    db = db_module.SessionLocal()
+    try:
+        record_audit_log(
+            db,
+            actor=admin.username,
+            actor_user_id=admin.user_id,
+            auth_method=admin.auth_method,
+            action="observability.alert.acknowledged",
+            target_type="operational_alert",
+            target_id=alert_id,
+            details={"alert_key": updated.get("alert_key")},
+            client_ip=extract_client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+            commit=True,
+        )
+    finally:
+        db.close()
+    return {"acknowledged": True, "alert": updated}
 
 
 # Web Page Routes

@@ -1042,22 +1042,34 @@
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div class="soc-card p-5 space-y-2">
-            <div class="text-xs text-slate-400">API Cluster</div>
-            <div class="text-base font-bold text-white" id="health-workers-title">1 Active Worker</div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs text-slate-400">API Cluster</span>
+              <span id="health-badge-api" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40">Unknown</span>
+            </div>
+            <div class="text-base font-bold text-white" id="health-workers-title">0 Active Workers</div>
             <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5" id="health-api-status"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy</div>
           </div>
           <div class="soc-card p-5 space-y-2">
-            <div class="text-xs text-slate-400">Database</div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs text-slate-400">Database</span>
+              <span id="health-badge-database" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40">Unknown</span>
+            </div>
             <div class="text-base font-bold text-white" id="health-db-status">Checking…</div>
             <div class="text-[11px] font-mono text-slate-400 flex items-center gap-1.5" id="health-db-meta"><span class="w-2 h-2 rounded-full bg-slate-400"></span>Probing…</div>
           </div>
           <div class="soc-card p-5 space-y-2">
-            <div class="text-xs text-slate-400">Redis &amp; Realtime Bus</div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs text-slate-400">Redis &amp; Realtime Bus</span>
+              <span id="health-badge-redis" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40">Unknown</span>
+            </div>
             <div class="text-base font-bold text-white" id="health-redis-status">Checking…</div>
             <div class="text-[11px] font-mono text-slate-400 flex items-center gap-1.5" id="health-redis-meta"><span class="w-2 h-2 rounded-full bg-slate-400"></span>Probing…</div>
           </div>
           <div class="soc-card p-5 space-y-2">
-            <div class="text-xs text-slate-400">ML Detection Engine</div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs text-slate-400">Workers &amp; WAL Spool</span>
+              <span id="health-badge-workers" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40">Unknown</span>
+            </div>
             <div class="text-base font-bold text-white" id="health-ml-status">Loading…</div>
             <div class="text-[11px] font-mono text-slate-400 flex items-center gap-1.5" id="health-ml-meta"><span class="w-2 h-2 rounded-full bg-slate-400"></span>Probing…</div>
           </div>
@@ -1066,7 +1078,10 @@
         <div class="soc-card p-6 space-y-3">
           <div class="flex items-center justify-between flex-wrap gap-2">
             <h2 class="text-sm font-semibold text-white">Aggregated Operational Metrics</h2>
-            <span class="text-[11px] font-mono text-slate-400" id="health-worker-id-label">Worker: —</span>
+            <div class="flex items-center gap-2">
+              <span id="health-badge-spool" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40">Spool: Unknown</span>
+              <span class="text-[11px] font-mono text-slate-400" id="health-worker-id-label">Worker: —</span>
+            </div>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
             <div class="flex justify-between py-2 border-b border-slate-700/50">
@@ -1090,9 +1105,38 @@
               <span class="text-slate-200 font-semibold" id="health-metric-ws">—</span>
             </div>
             <div class="flex justify-between py-2 border-b border-slate-700/50">
+              <span class="text-slate-400">WebSocket Queue Depth / Recovery:</span>
+              <span class="text-slate-200 font-semibold" id="health-metric-ws-queue">—</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700/50">
+              <span class="text-slate-400">Delivery Latency / Pending ACKs:</span>
+              <span class="text-slate-200 font-semibold" id="health-metric-ws-lag">—</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700/50">
+              <span class="text-slate-400">DB Spool Utilization / Loss:</span>
+              <span class="text-slate-200 font-semibold" id="health-metric-spool">—</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700/50">
+              <span class="text-slate-400">Workers (Active / Stale / Failures):</span>
+              <span class="text-slate-200 font-semibold" id="health-metric-workers-detail">—</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700/50">
               <span class="text-slate-400">Webhook Queue (P/R/D/F):</span>
               <span class="text-slate-200 font-semibold" id="health-metric-webhooks">—</span>
             </div>
+          </div>
+        </div>
+
+        <div class="soc-card p-6 space-y-3">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-white">Recent Operational Alerts</h2>
+              <p class="text-[11px] text-slate-400 mt-0.5">Deduplicated infrastructure, queue lag, spool, worker, and authentication alerts.</p>
+            </div>
+            <span id="health-alerts-badge" class="px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">0 Active</span>
+          </div>
+          <div id="health-alerts-list" class="space-y-2 text-xs">
+            <div class="text-slate-400 font-mono py-3">Loading operational alerts…</div>
           </div>
         </div>
       </section>
