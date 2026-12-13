@@ -1047,6 +1047,11 @@ def test_configurable_retention_prune_and_observability_loop_logging(
 
     old_eids = [f"ev_old_{i}_{secrets.token_hex(3)}" for i in range(5)]
     fresh_eid = f"ev_fresh_{secrets.token_hex(4)}"
+    # Pin commit_seq far below any active consumer's last_acked_cursor.
+    # Left NULL, a later DB-init backfill (commit_seq = id) can promote the
+    # newest old event above a shared-DB active cursor, and prune then
+    # correctly protects it as unacknowledged recovery data (deleted == 4).
+    old_seq_base = -int(secrets.token_hex(4), 16)
 
     with db_module.SessionLocal() as s:
         for i, eid in enumerate(old_eids):
@@ -1060,6 +1065,7 @@ def test_configurable_retention_prune_and_observability_loop_logging(
                     is_alert=False,
                     origin_worker="w_old",
                     payload={"event_id": eid, "type": "session_event"},
+                    commit_seq=old_seq_base - i,
                     created_at=old_ts,
                     expires_at=now - timedelta(hours=1),
                 )

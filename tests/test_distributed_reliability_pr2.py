@@ -631,6 +631,11 @@ def test_webhook_restart_recovery_and_event_id_deduplication(client, db_session,
         event_id=shared_eid,
         event_type="webhook.test",
     )
+    # Future-date both rows so the app's background webhook dispatcher
+    # (real clock) cannot deliver one before the explicit call below and
+    # leave processed == 1; the explicit call uses a matching future `now`.
+    dispatch_base = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=10)
+    row1.next_attempt_at = dispatch_base
     db_session.commit()
     assert created1 is True
     assert created2 is False
@@ -649,10 +654,13 @@ def test_webhook_restart_recovery_and_event_id_deduplication(client, db_session,
     )
     stale_row.status = "delivering"
     stale_row.locked_by = "crashed_worker"
-    stale_row.locked_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=5)
+    stale_row.locked_at = dispatch_base - timedelta(minutes=5)
+    stale_row.next_attempt_at = dispatch_base
     db_session.commit()
 
-    processed = process_due_webhook_deliveries(recover_stale=True)
+    processed = process_due_webhook_deliveries(
+        now=dispatch_base + timedelta(seconds=61), recover_stale=True
+    )
     assert processed >= 2
     assert shared_eid in delivered_events
     assert stale_eid in delivered_events
