@@ -3501,6 +3501,12 @@ def test_retention_batched_drain_retry_exhaustion_reconnect_and_query_plans(
     fresh_ts = now - timedelta(minutes=5)
     exp_eids = [f"ev_drain_{i}_{secrets.token_hex(3)}" for i in range(7)]
     fresh_eid = f"ev_drain_fresh_{secrets.token_hex(4)}"
+    # Pin commit_seq far below any active consumer's last_acked_cursor.
+    # Left NULL, a later DB-init backfill (commit_seq = id) can promote most
+    # expired events above a shared-DB active cursor, and prune then
+    # correctly protects them as unacknowledged recovery data (deleted == 2
+    # in CI). Same fixture pattern as the configurable-retention test above.
+    exp_seq_base = -int(secrets.token_hex(4), 16)
 
     with db_module.SessionLocal() as s:
         for i, eid in enumerate(exp_eids):
@@ -3514,6 +3520,7 @@ def test_retention_batched_drain_retry_exhaustion_reconnect_and_query_plans(
                     is_alert=False,
                     origin_worker="w_old",
                     payload={"event_id": eid, "type": "session_event"},
+                    commit_seq=exp_seq_base - i,
                     created_at=old_ts,
                     expires_at=now - timedelta(hours=1),
                 )

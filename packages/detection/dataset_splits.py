@@ -10,6 +10,7 @@ Enforces strict separation between:
 """
 
 import hashlib
+import math
 import json
 import os
 import random
@@ -33,6 +34,60 @@ CLASSES = ("HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI")
 
 class FrozenTestViolationError(RuntimeError):
     """Raised when a frozen test set fails integrity verification or is targeted for modification."""
+
+
+def wilson_interval(correct: int, total: int, z: float = 1.96) -> Tuple[float, float]:
+    """Wilson score interval for a binomial proportion (honest small-n CIs)."""
+    if total <= 0:
+        return (0.0, 1.0)
+    p = correct / total
+    denom = 1 + z * z / total
+    centre = p + z * z / (2 * total)
+    margin = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total))
+    return (max(0.0, (centre - margin) / denom), min(1.0, (centre + margin) / denom))
+
+
+# Provenance classification shared by the dataset audit scripts. A trace's
+# data_source must unambiguously say whether it is simulator-generated or a
+# real capture, and is_synthetic must be a real bool agreeing with it.
+# Renaming a simulator source (e.g. "simulator_v2") or using a truthy string
+# flag ("false") must not evade the check, so unknown/ambiguous sources are
+# errors, not silently treated as real.
+_SYNTHETIC_SOURCE_TOKENS = (
+    "synthetic", "simulator", "simulated", "benchmark", "procedural",
+    "generated", "seed_data",
+)
+_REAL_SOURCE_TOKENS = (
+    "real", "capture", "telemetry", "study", "collected", "live_capture",
+)
+
+
+def classify_data_source(source: Any) -> Optional[str]:
+    """Return "synthetic", "real", or None (missing/unknown/ambiguous)."""
+    if not isinstance(source, str) or not source.strip():
+        return None
+    lowered = source.lower()
+    synthetic = any(token in lowered for token in _SYNTHETIC_SOURCE_TOKENS)
+    real = any(token in lowered for token in _REAL_SOURCE_TOKENS)
+    if synthetic == real:  # both or neither: cannot verify provenance
+        return None
+    return "synthetic" if synthetic else "real"
+
+
+def provenance_errors(trace: Dict[str, Any]) -> List[str]:
+    """Provenance defects in one trace; empty list means honestly labelled."""
+    errors = []
+    kind = classify_data_source(trace.get("data_source"))
+    flag = trace.get("is_synthetic")
+    if kind is None:
+        errors.append("unknown_or_ambiguous_data_source")
+    if type(flag) is not bool:  # missing, "false", 0/1, ... are not a bool
+        errors.append("is_synthetic_not_bool")
+    elif kind == "synthetic" and flag is not True:
+        errors.append("synthetic_source_marked_not_synthetic")
+    elif kind == "real" and flag is not False:
+        errors.append("real_source_marked_synthetic")
+    return errors
 
 
 def normalize_class_label(label: Optional[str]) -> str:
