@@ -1149,7 +1149,11 @@ function renderRecentOverviewTable(sessions) {
 // Fetch All Sessions (respects selectedSite / selectedSource global filters)
 async function fetchSessions() {
   try {
-    const url = `/api/v1/sessions${buildFilterQuery({ limit: "100" })}`;
+    const search = document.getElementById("session-search-input")?.value.trim() || "";
+    const sortBy = document.getElementById("session-sort-select")?.value || "recent";
+    const extra = { limit: "100", sort: sortBy };
+    if (search) extra.q = search;
+    const url = `/api/v1/sessions${buildFilterQuery(extra)}`;
     const res = await apiFetch(url);
     if (!res.ok) return;
     allSessions = await res.json();
@@ -1824,7 +1828,17 @@ async function loadSessionDetails(sessionId) {
         : "";
       const pos = (v.contributing_signals || []).map(s => `<div class="text-rose-400 font-semibold">+ ${escapeHTML(s)}</div>`).join("");
       const neg = (v.counter_signals || []).map(s => `<div class="text-emerald-300 font-semibold">- ${escapeHTML(s)}</div>`).join("");
-      sigList.innerHTML = conflictNote + pos + neg || '<div class="text-slate-500">No strong anomalies flagged.</div>';
+      const ex = v.explanation || {};
+      const flagRows = (ex.flags || []).map(f => `<div class="text-slate-300"><span class="font-semibold">${escapeHTML(f.title || f.code || "")}</span>${f.applied_points != null ? ` (${Number(f.applied_points) > 0 ? "+" : ""}${Number(f.applied_points).toFixed(0)} pts)` : ""}<div class="text-slate-500">${escapeHTML(f.description || "")}</div></div>`).join("");
+      const mitigationRows = Array.isArray(ex.mitigations)
+        ? ex.mitigations.map(f => `<div class="text-emerald-300"><span class="font-semibold">${escapeHTML(f.title || f.code || "")}</span>${f.applied_points != null ? ` (${Number(f.applied_points).toFixed(0)} pts)` : ""}</div>`).join("")
+        : '<div class="text-amber-300">Mitigations were not recorded for this legacy verdict (unknown, not none).</div>';
+      const riskRows = ((ex.risk_decomposition || {}).components || []).map(c => `<div class="text-slate-400">risk ${Number(c.points) > 0 ? "+" : ""}${Number(c.points).toFixed(1)} — ${escapeHTML(c.label || c.code || "")}</div>`).join("")
+        + ((ex.risk_decomposition || {}).adjustments || []).map(c => `<div class="text-amber-300">risk ${Number(c.points) > 0 ? "+" : ""}${Number(c.points).toFixed(1)} — ${escapeHTML(c.label || c.code || "")}</div>`).join("");
+      const mlRows = (((ex.ml_explanation || {}).top_features) || []).slice(0, 5).map(f => `<div class="text-slate-400">ML feature ${escapeHTML(f.feature || "")}: value ${Number(f.value).toFixed(3)}, occlusion delta ${Number(f.probability_delta).toFixed(3)}</div>`).join("");
+      const caveatRows = (ex.caveats || []).map(c => `<div class="text-slate-500">${escapeHTML(c)}</div>`).join("");
+      const completeness = ex.completeness ? `<div class="text-slate-500">Explanation completeness: ${escapeHTML(ex.completeness)}${ex.uncertainty_reason ? ` · uncertainty: ${escapeHTML(ex.uncertainty_reason)}` : ""}</div>` : "";
+      sigList.innerHTML = conflictNote + pos + neg + flagRows + mitigationRows + riskRows + mlRows + completeness + caveatRows || '<div class="text-slate-500">No strong anomalies flagged.</div>';
     }
 
     // Kinematic Feature Grid

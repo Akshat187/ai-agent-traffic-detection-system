@@ -51,6 +51,170 @@ def get_db():
         db.close()
 
 
+DEMOTED_COLLECTOR_CLAIM_PROVENANCE = "analyst_review_demoted_unverified_collector_claim"
+
+
+def _demote_notes_elevated_verified_labels(conn, existing_tables, is_sqlite) -> dict:
+    """Demote pre-existing notes-elevated VERIFIED labels lacking key proof.
+
+    Before the collector-key gate, any analyst could elevate a label to
+    VERIFIED/external_benchmark by putting ``certain_runner_label|`` in
+    feedback notes, and the old startup migration re-elevated such rows.
+    A row is only trusted as a genuine collector label when it was
+    submitted through the feedback endpoint with the super-admin API key:
+    reviewer ``<admin>:api_key`` *and* a matching ``api_key`` audit entry
+    for that session. Everything else notes-elevated is demoted to
+    REVIEWED/analyst_review at 0.90 (UNVERIFIED/0.0 for UNCERTAIN),
+    keeping the label, notes and history — no data loss, and a collector
+    can re-submit with the key to restore VERIFIED. Each demotion writes
+    an ``admin_audit_logs`` entry; the pass is idempotent because demoted
+    rows no longer match the VERIFIED/external_benchmark condition.
+    """
+    counts = {"feedback_demoted": 0, "sessions_demoted": 0}
+    if "session_feedback" not in existing_tables:
+        return counts
+
+    # Ensure the audit table exists so demotions are always audited, even
+    # on a legacy database that predates it (empty table = no key proof).
+    import packages.database.models  # noqa: F401 - register models on Base
+    audit_table = Base.metadata.tables.get("admin_audit_logs")
+    if audit_table is not None:
+        audit_table.create(bind=conn, checkfirst=True)
+    has_audit = "admin_audit_logs" in set(inspect(conn).get_table_names())
+
+    def _audit(target_type, target_id, details):
+        if not has_audit or audit_table is None:
+            return
+        conn.execute(
+            audit_table.insert(),
+            {
+                "actor": "system",
+                "auth_method": "system",
+                "action": "label_provenance.demote_notes_elevated",
+                "target_type": target_type,
+                "target_id": str(target_id)[:128],
+                "status": "success",
+                "details": details,
+            },
+        )
+
+    # Genuine collector proof for a feedback row aliased ``f``. substr()
+    # avoids LIKE wildcards in the prefix/suffix checks.
+    legit_feedback = (
+        "substr(f.notes, 1, 21) = 'certain_runner_label|' "
+        "AND f.reviewer IS NOT NULL "
+        r"AND substr(f.reviewer, length(f.reviewer) - 7) = '\:api_key' "
+        + (
+            "AND EXISTS (SELECT 1 FROM admin_audit_logs a "
+            "WHERE a.action = 'session.feedback.submit' "
+            "AND a.auth_method = 'api_key' "
+            "AND a.actor = f.reviewer AND a.target_id = f.session_id) "
+            if has_audit else "AND 1 = 0 "
+        )
+    )
+
+    # 1. Feedback rows elevated by the notes prefix without key proof.
+    while True:
+        rows = conn.execute(text(
+            "SELECT f.id, f.session_id, f.reviewer, f.analyst_label "
+            "FROM session_feedback f "
+            "WHERE f.trust_status = 'VERIFIED' "
+            "AND f.provenance = 'external_benchmark' "
+            "AND substr(f.notes, 1, 21) = 'certain_runner_label|' "
+            f"AND NOT ({legit_feedback}) "
+            "ORDER BY f.id LIMIT 500"
+        )).fetchall()
+        if not rows:
+            break
+        for feedback_id, session_id, reviewer, analyst_label in rows:
+            uncertain = analyst_label == "UNCERTAIN"
+            new_trust = "UNVERIFIED" if uncertain else "REVIEWED"
+            new_conf = 0.0 if uncertain else 0.9
+            conn.execute(
+                text(
+                    "UPDATE session_feedback SET trust_status = :trust, "
+                    "provenance = :prov, label_confidence = :conf WHERE id = :id"
+                ),
+                {
+                    "trust": new_trust,
+                    "prov": DEMOTED_COLLECTOR_CLAIM_PROVENANCE,
+                    "conf": new_conf,
+                    "id": feedback_id,
+                },
+            )
+            _audit("session_feedback", feedback_id, {
+                "session_id": session_id,
+                "reviewer": reviewer,
+                "analyst_label": analyst_label,
+                "old_trust_status": "VERIFIED",
+                "old_provenance": "external_benchmark",
+                "new_trust_status": new_trust,
+                "new_provenance": DEMOTED_COLLECTOR_CLAIM_PROVENANCE,
+                "new_label_confidence": new_conf,
+                "reason": "notes_prefix_without_collector_key_proof",
+            })
+            counts["feedback_demoted"] += 1
+
+    # 2. Sessions still carrying VERIFIED/external_benchmark without a
+    #    genuine collector label backing the stored ground truth.
+    if "sessions" in existing_tables:
+        non_synth_cond = (
+            "(s.is_synthetic IS NULL OR s.is_synthetic = 0)"
+            if is_sqlite else "(s.is_synthetic IS NOT TRUE)"
+        )
+        while True:
+            rows = conn.execute(text(
+                "SELECT s.session_id, s.ground_truth_label FROM sessions s "
+                "WHERE s.label_trust = 'VERIFIED' "
+                "AND s.label_provenance = 'external_benchmark' "
+                f"AND {non_synth_cond} "
+                "AND (s.data_source IS NULL OR s.data_source NOT LIKE 'synthetic%') "
+                "AND NOT EXISTS (SELECT 1 FROM session_feedback f "
+                "WHERE f.session_id = s.session_id "
+                "AND f.trust_status = 'VERIFIED' "
+                "AND f.provenance = 'external_benchmark' "
+                "AND f.analyst_label = s.ground_truth_label "
+                f"AND ({legit_feedback})) "
+                "ORDER BY s.session_id LIMIT 500"
+            )).fetchall()
+            if not rows:
+                break
+            for session_id, ground_truth in rows:
+                uncertain = not ground_truth or ground_truth == "UNCERTAIN"
+                new_trust = "UNVERIFIED" if uncertain else "REVIEWED"
+                new_conf = 0.0 if uncertain else 0.9
+                conn.execute(
+                    text(
+                        "UPDATE sessions SET label_trust = :trust, "
+                        "label_provenance = :prov, label_confidence = :conf "
+                        "WHERE session_id = :sid"
+                    ),
+                    {
+                        "trust": new_trust,
+                        "prov": DEMOTED_COLLECTOR_CLAIM_PROVENANCE,
+                        "conf": new_conf,
+                        "sid": session_id,
+                    },
+                )
+                _audit("session", session_id, {
+                    "ground_truth_label": ground_truth,
+                    "old_label_trust": "VERIFIED",
+                    "old_label_provenance": "external_benchmark",
+                    "new_label_trust": new_trust,
+                    "new_label_provenance": DEMOTED_COLLECTOR_CLAIM_PROVENANCE,
+                    "new_label_confidence": new_conf,
+                    "reason": "notes_prefix_without_collector_key_proof",
+                })
+                counts["sessions_demoted"] += 1
+
+    if counts["feedback_demoted"] or counts["sessions_demoted"]:
+        logger.warning(
+            "migration: demoted notes-elevated VERIFIED labels without "
+            "collector-key proof: %s", counts,
+        )
+    return counts
+
+
 def _add_missing_columns_and_indexes() -> None:
     """
     Additive, idempotent migration for databases created by older versions.
@@ -160,13 +324,12 @@ def _add_missing_columns_and_indexes() -> None:
                 "WHERE notes LIKE 'consented_human_study%' "
                 "AND (trust_status IS NULL OR trust_status != 'UNVERIFIED')"
             ))
-            # Collector runner labels -> VERIFIED / external_benchmark
-            conn.execute(text(
-                "UPDATE session_feedback "
-                "SET trust_status = 'VERIFIED', provenance = 'external_benchmark', label_confidence = 1.0 "
-                "WHERE notes LIKE 'certain_runner_label|%' "
-                "AND (trust_status IS NULL OR trust_status != 'VERIFIED' OR provenance != 'external_benchmark')"
-            ))
+            # NOTE: collector runner labels are elevated only at submission
+            # time by the super-admin collector API key (see sessions
+            # feedback). A notes prefix alone must never re-elevate trust
+            # on startup, or any analyst could forge VERIFIED provenance;
+            # pre-existing notes-elevated rows without collector-key proof
+            # are demoted (audited) below, after the synthetic sync.
             # Feedback rows attached to synthetic sessions -> SYNTHETIC
             if "sessions" in existing_tables:
                 conn.execute(text(
@@ -176,6 +339,10 @@ def _add_missing_columns_and_indexes() -> None:
                     f"  SELECT session_id FROM sessions WHERE {synth_cond} OR data_source LIKE 'synthetic%'"
                     ") AND (trust_status IS NULL OR trust_status != 'SYNTHETIC')"
                 ))
+
+            # Demote notes-elevated VERIFIED feedback/sessions that lack
+            # collector-key proof (forged before the gate existed).
+            _demote_notes_elevated_verified_labels(conn, existing_tables, is_sqlite)
 
             # Sync pre-P1 real sessions that already had non-study REVIEWED/VERIFIED feedback
             if "sessions" in existing_tables:
