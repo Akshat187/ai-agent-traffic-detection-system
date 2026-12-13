@@ -6,6 +6,7 @@ Supports both SQLite (local development/demo) and PostgreSQL (production deploym
 import logging
 import os
 import time
+from urllib.parse import unquote
 from contextlib import contextmanager
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.exc import OperationalError
@@ -19,11 +20,37 @@ IS_SQLITE = DATABASE_URL.startswith("sqlite")
 # For SQLite, enable check_same_thread=False
 connect_args = {"check_same_thread": False} if IS_SQLITE else {}
 
-engine = create_engine(
-    DATABASE_URL,
-    connect_args=connect_args,
-    echo=False
-)
+
+def _env_int(name, default, minimum, maximum):
+    try:
+        value = int(os.getenv(name, "") or default)
+    except ValueError:
+        return default
+    return value if minimum <= value <= maximum else default
+
+
+def engine_kwargs(database_url=None):
+    """create_engine kwargs; PostgreSQL pools survive managed-DB idle drops.
+
+    pool_pre_ping discards stale connections (PgBouncer / managed Postgres
+    close idle sockets), pool_recycle bounds connection age, and pool size /
+    overflow / timeout are bounded and env-tunable. SQLite keeps defaults.
+    """
+    url = DATABASE_URL if database_url is None else database_url
+    if url.startswith("sqlite"):
+        return {"connect_args": {"check_same_thread": False}, "echo": False}
+    return {
+        "connect_args": {},
+        "echo": False,
+        "pool_pre_ping": True,
+        "pool_recycle": _env_int("DB_POOL_RECYCLE_SECONDS", 1800, 60, 86400),
+        "pool_size": _env_int("DB_POOL_SIZE", 5, 1, 100),
+        "max_overflow": _env_int("DB_POOL_MAX_OVERFLOW", 10, 0, 200),
+        "pool_timeout": _env_int("DB_POOL_TIMEOUT_SECONDS", 30, 1, 600),
+    }
+
+
+engine = create_engine(DATABASE_URL, **engine_kwargs())
 
 if IS_SQLITE:
     @event.listens_for(engine, "connect")
@@ -441,7 +468,9 @@ def _startup_migration_lock(target_bind):
 
     url_str = str(getattr(target_bind, "url", "") or DATABASE_URL)
     if dialect == "sqlite" and not url_str.endswith(":memory:"):
-        raw_path = url_str.split("sqlite:///", 1)[-1]
+        # URL strings percent-encode Windows drive colons (C%3A); unquote so
+        # the lock file lands next to the real DB, not in a stray C%3A tree.
+        raw_path = unquote(url_str.split("sqlite:///", 1)[-1])
         lock_path = f"{os.path.abspath(raw_path)}.init.lock"
         os.makedirs(os.path.dirname(lock_path), exist_ok=True)
         acquired = False

@@ -1001,12 +1001,15 @@ class SharedRuntimeConfigStore:
     """Synchronizes runtime detection thresholds across API workers."""
 
     KEY_THRESHOLDS = "detection_thresholds"
+    KEY_MODEL_ARTIFACT = "model_artifact"
 
     def __init__(self, cache_ttl_sec: float = 0.5) -> None:
         self._cache_ttl_sec = cache_ttl_sec
         self._lock = threading.Lock()
         self._cached_at = 0.0
         self._cached_payload: Optional[Dict[str, Any]] = None
+        self._cached_model_at = 0.0
+        self._cached_model_payload: Optional[Dict[str, Any]] = None
 
     def save_thresholds(self, payload: Dict[str, Any]) -> int:
         now = _utcnow()
@@ -1082,10 +1085,81 @@ class SharedRuntimeConfigStore:
         finally:
             db.close()
 
+    def save_model_artifact(self, payload: Dict[str, Any]) -> int:
+        """Publish promoted artifact digest so sibling workers hot-reload."""
+        now = _utcnow()
+        version = 1
+        db = db_module.SessionLocal()
+        try:
+            entry = db.query(RuntimeConfigEntry).filter(
+                RuntimeConfigEntry.key == self.KEY_MODEL_ARTIFACT).first()
+            if entry:
+                version = int(entry.version or 0) + 1
+                entry.value = dict(payload)
+                entry.version = version
+                entry.updated_at = now
+            else:
+                db.add(RuntimeConfigEntry(
+                    key=self.KEY_MODEL_ARTIFACT, value=dict(payload),
+                    version=version, updated_at=now))
+            db.commit()
+        finally:
+            db.close()
+        client = active_redis_client()
+        if client is not None:
+            try:
+                client.set(
+                    f"st:runtime_config:{self.KEY_MODEL_ARTIFACT}",
+                    json.dumps({"version": version, "value": payload},
+                               separators=(",", ":")))
+            except Exception as exc:
+                _mark_redis_unhealthy(f"save_model_cfg:{type(exc).__name__}")
+        with self._lock:
+            self._cached_model_payload = dict(payload)
+            self._cached_model_at = time.monotonic()
+        return version
+
+    def load_model_artifact(self) -> Optional[Dict[str, Any]]:
+        now = time.monotonic()
+        with self._lock:
+            if (now - self._cached_model_at) < self._cache_ttl_sec \
+                    and self._cached_model_payload is not None:
+                return dict(self._cached_model_payload)
+        client = active_redis_client()
+        if client is not None:
+            try:
+                raw = client.get(f"st:runtime_config:{self.KEY_MODEL_ARTIFACT}")
+                if raw:
+                    val = json.loads(raw).get("value")
+                    if isinstance(val, dict):
+                        with self._lock:
+                            self._cached_model_payload = dict(val)
+                            self._cached_model_at = now
+                        return dict(val)
+            except Exception as exc:
+                _mark_redis_unhealthy(f"load_model_cfg:{type(exc).__name__}")
+        db = db_module.SessionLocal()
+        try:
+            entry = db.query(RuntimeConfigEntry).filter(
+                RuntimeConfigEntry.key == self.KEY_MODEL_ARTIFACT).first()
+            if not entry or not isinstance(entry.value, dict):
+                return None
+            val = dict(entry.value)
+            with self._lock:
+                self._cached_model_payload = dict(val)
+                self._cached_model_at = now
+            return val
+        except Exception:
+            return None
+        finally:
+            db.close()
+
     def clear_cache(self) -> None:
         with self._lock:
             self._cached_payload = None
             self._cached_at = 0.0
+            self._cached_model_payload = None
+            self._cached_model_at = 0.0
 
 
 shared_nonce_store = SharedNonceRevocationStore()

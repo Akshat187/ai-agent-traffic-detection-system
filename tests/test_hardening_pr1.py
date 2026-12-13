@@ -325,7 +325,8 @@ def test_security_headers_csp_hsts_and_self_hosted_assets(client, monkeypatch):
     assert "/static/vendor/chart.umd.min.js" in dash_res.text
     assert "/static/vendor/lucide.min.js" in dash_res.text
     assert 'integrity="sha384-' in dash_res.text
-    assert "script-src 'self' 'unsafe-inline';" in csp
+    assert "script-src 'self';" in csp
+    assert "'unsafe-inline'" not in csp.split("style-src")[0]
     assert "style-src 'self' 'unsafe-inline';" in csp
     for asset in ("tailwind.css", "chart.umd.min.js", "lucide.min.js"):
         asset_res = client.get(f"/static/vendor/{asset}")

@@ -86,6 +86,16 @@ _site_ip_limiter = SharedSlidingWindowLimiter(
     window_sec=_WINDOW_SEC,
 )
 _ip_limiter = _site_ip_limiter  # backward-compatible alias for test fixtures
+_study_limiter = SharedSlidingWindowLimiter(
+    namespace="study_ip",
+    limit=settings.STUDY_MAX_REQUESTS_PER_IP_PER_MIN,
+    window_sec=_WINDOW_SEC,
+)
+
+
+def _enforce_study_rate_limit(request: Request) -> None:
+    if not _study_limiter.hit(_client_ip(request)):
+        raise HTTPException(status_code=429, detail="Too many study requests; retry later.")
 
 
 def _client_ip(request: Request) -> str:
@@ -335,6 +345,7 @@ def ingest_session(
 
 @router.get("/study-visits")
 def list_study_visits(
+    request: Request,
     visitor_id: str = Query(..., min_length=8, max_length=64),
     limit: int = Query(50, ge=1, le=50),
     db: Session = Depends(get_db),
@@ -343,6 +354,7 @@ def list_study_visits(
     Visitor-scoped lookup for /visitor/study returning non-synthetic page visits
     on the designated study site without exposing cross-tenant analytics or telemetry.
     """
+    _enforce_study_rate_limit(request)
     rows = (
         db.query(SessionRecord)
         .filter(
@@ -1104,6 +1116,7 @@ def record_human_study_consent(
     Validates designated study site, prevents duplicate submissions, enforces
     behavioral/environmental quality evidence, and writes a server-side ConsentRecord.
     """
+    _enforce_study_rate_limit(request)
     if not payload.consent_granted:
         raise HTTPException(status_code=422, detail="Explicit consent_granted=true is required.")
 

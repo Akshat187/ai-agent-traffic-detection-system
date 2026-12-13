@@ -1,0 +1,391 @@
+/* Dashboard boot helpers (theme, command palette, SOC UI). External file
+   so /dashboard can serve script-src 'self' without 'unsafe-inline'. */
+if (window.lucide) window.lucide.createIcons();
+
+// Light / Dark Mode Toggle with Chart.js sync
+function applyTheme(mode) {
+  const html = document.documentElement;
+  if (mode === 'light') {
+    html.classList.remove('dark');
+    html.classList.add('light');
+  } else {
+    html.classList.remove('light');
+    html.classList.add('dark');
+  }
+  localStorage.setItem('sentinel_theme', mode);
+
+  // Update Chart.js colors dynamically if charts are initialized
+  const isLight = mode === 'light';
+  const gridColor = isLight ? 'rgba(15, 23, 42, 0.07)' : 'rgba(148, 163, 184, 0.08)';
+  const tickColor = isLight ? '#475569' : '#94A3B8';
+  const legendColor = isLight ? '#334155' : '#CBD5E1';
+  if (typeof timelineChart !== 'undefined' && timelineChart) {
+    timelineChart.options.plugins.legend.labels.color = legendColor;
+    timelineChart.options.scales.x.grid.color = gridColor;
+    timelineChart.options.scales.x.ticks.color = tickColor;
+    timelineChart.options.scales.y.grid.color = gridColor;
+    timelineChart.options.scales.y.ticks.color = tickColor;
+    timelineChart.update('none');
+  }
+  if (typeof distributionChart !== 'undefined' && distributionChart) {
+    distributionChart.data.datasets[0].borderColor = isLight ? '#ffffff' : '#1A2536';
+    distributionChart.update('none');
+  }
+  if (typeof keystrokeChart !== 'undefined' && keystrokeChart) {
+    keystrokeChart.options.scales.x.ticks.color = tickColor;
+    keystrokeChart.options.scales.y.grid.color = gridColor;
+    keystrokeChart.options.scales.y.ticks.color = tickColor;
+    keystrokeChart.update('none');
+  }
+}
+
+function toggleThemeMode() {
+  const isLight = document.documentElement.classList.contains('light');
+  applyTheme(isLight ? 'dark' : 'light');
+}
+
+// Apply saved theme on load
+(function () {
+  const saved = localStorage.getItem('sentinel_theme') || 'dark';
+  applyTheme(saved);
+})();
+
+// Card Spotlight Glow + Live Cursor Sensor Pill
+(function () {
+  const velEl = document.getElementById('hud-velocity');
+  let lastPt = null;
+  document.addEventListener('mousemove', function (e) {
+    const cards = document.querySelectorAll('.soc-card, .saas-card');
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i];
+      const rect = card.getBoundingClientRect();
+      if (e.clientX >= rect.left - 60 && e.clientX <= rect.right + 60 &&
+          e.clientY >= rect.top - 60 && e.clientY <= rect.bottom + 60) {
+        card.style.setProperty('--mouse-x', (e.clientX - rect.left) + 'px');
+        card.style.setProperty('--mouse-y', (e.clientY - rect.top) + 'px');
+      }
+    }
+    if (velEl) {
+      const now = performance.now();
+      if (lastPt) {
+        const dt = Math.max(1, now - lastPt.t) / 1000;
+        const dist = Math.hypot(e.clientX - lastPt.x, e.clientY - lastPt.y);
+        velEl.textContent = Math.min(4500, Math.round(dist / dt)) + ' px/s';
+      }
+      lastPt = { x: e.clientX, y: e.clientY, t: now };
+    }
+  }, { passive: true });
+})();
+
+// Subtle Neural Constellation Canvas + Particle Toggle Switch (22ons3q)
+(function initConstellation() {
+  const canvas = document.getElementById('soc-constellation-canvas');
+  const swBtn = document.getElementById('particle-fx-toggle');
+  const swCanvas = document.getElementById('particle-switch-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  let w = 0, h = 0;
+  const nodes = [];
+  const bursts = [];
+  let meshActive = true;
+  let mouse = { x: -9999, y: -9999 };
+  function resize() { w = canvas.width = window.innerWidth; h = canvas.height = window.innerHeight; }
+  resize();
+  window.addEventListener('resize', resize, { passive: true });
+  window.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; }, { passive: true });
+  for (let i = 0; i < 42; i++) {
+    nodes.push({ x: Math.random() * w, y: Math.random() * h, vx: (Math.random() - 0.5) * 0.35, vy: (Math.random() - 0.5) * 0.35, r: 1.1 + Math.random() * 1.2 });
+  }
+
+  // Embedded Particle Field inside the Toggle Switch
+  const swCtx = swCanvas ? swCanvas.getContext('2d') : null;
+  const swDots = Array.from({ length: 24 }, () => ({
+    x: Math.random() * 88, y: Math.random() * 30,
+    vx: 0.25 + Math.random() * 0.55, vy: (Math.random() - 0.5) * 0.3,
+    r: 0.7 + Math.random() * 1.0
+  }));
+  if (swCanvas) { swCanvas.width = 88; swCanvas.height = 30; }
+
+  if (swBtn) {
+    swBtn.addEventListener('click', function () {
+      meshActive = swBtn.getAttribute('aria-pressed') !== 'true';
+      swBtn.setAttribute('aria-pressed', meshActive ? 'true' : 'false');
+      const rect = swBtn.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      for (let k = 0; k < 28; k++) {
+        const ang = (Math.PI * 2 * k) / 28 + Math.random() * 0.2;
+        const spd = 1.6 + Math.random() * 4.2;
+        bursts.push({ x: cx, y: cy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, life: 1.0, c: meshActive ? '#38bdf8' : '#64748b' });
+      }
+    });
+  }
+
+  function draw() {
+    if (!document.hidden) {
+      ctx.clearRect(0, 0, w, h);
+      const isLight = document.documentElement.classList.contains('light');
+      const limit = meshActive ? nodes.length : 10;
+      for (let i = 0; i < limit; i++) {
+        const n = nodes[i];
+        n.x += n.vx; n.y += n.vy;
+        if (n.x < 0 || n.x > w) n.vx *= -1;
+        if (n.y < 0 || n.y > h) n.vy *= -1;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+        ctx.fillStyle = isLight ? 'rgba(37, 99, 235, 0.22)' : 'rgba(59, 130, 246, 0.38)';
+        ctx.fill();
+        for (let j = i + 1; j < limit; j++) {
+          const m = nodes[j];
+          const d = Math.hypot(n.x - m.x, n.y - m.y);
+          if (d < 140) {
+            ctx.beginPath(); ctx.moveTo(n.x, n.y); ctx.lineTo(m.x, m.y);
+            ctx.strokeStyle = isLight ? `rgba(37, 99, 235, ${(1 - d / 140) * 0.08})` : `rgba(59, 130, 246, ${(1 - d / 140) * 0.13})`;
+            ctx.lineWidth = 1; ctx.stroke();
+          }
+        }
+        const md = Math.hypot(n.x - mouse.x, n.y - mouse.y);
+        if (md < 170) {
+          ctx.beginPath(); ctx.moveTo(n.x, n.y); ctx.lineTo(mouse.x, mouse.y);
+          ctx.strokeStyle = isLight ? `rgba(37, 99, 235, ${(1 - md / 170) * 0.16})` : `rgba(56, 189, 248, ${(1 - md / 170) * 0.26})`;
+          ctx.lineWidth = 1; ctx.stroke();
+        }
+      }
+      for (let b = bursts.length - 1; b >= 0; b--) {
+        const sp = bursts[b];
+        sp.x += sp.vx; sp.y += sp.vy; sp.life -= 0.032;
+        if (sp.life <= 0) { bursts.splice(b, 1); continue; }
+        ctx.globalAlpha = sp.life;
+        ctx.beginPath(); ctx.arc(sp.x, sp.y, 2, 0, Math.PI * 2);
+        ctx.fillStyle = sp.c; ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      if (swCtx) {
+        swCtx.clearRect(0, 0, 88, 30);
+        for (let d = 0; d < swDots.length; d++) {
+          const p = swDots[d];
+          p.x += meshActive ? p.vx : p.vx * 0.2;
+          p.y += p.vy;
+          if (p.x > 88) p.x = 0;
+          if (p.y < 0 || p.y > 30) p.vy *= -1;
+          swCtx.beginPath(); swCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          swCtx.fillStyle = meshActive ? 'rgba(56, 189, 248, 0.7)' : 'rgba(148, 163, 184, 0.3)';
+          swCtx.fill();
+        }
+      }
+    }
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+})();
+
+// Command Palette (Ctrl+K / ⌘K)
+(function initCommandPalette() {
+  const modal = document.getElementById('cmd-palette-modal');
+  const input = document.getElementById('cmd-palette-input');
+  const list = document.getElementById('cmd-palette-list');
+  if (!modal || !input || !list) return;
+  const commands = [
+    { label: 'Overview Dashboard', hint: 'Overview', tab: 'tab-overview', action: () => document.querySelector('[data-target="tab-overview"]')?.click() },
+    { label: 'Live Monitor', hint: 'Overview', tab: 'tab-sessions', action: () => document.querySelector('[data-target="tab-sessions"]')?.click() },
+    { label: 'Session Explorer & 2D Replay', hint: 'Detection', tab: 'tab-explorer', action: () => document.querySelector('[data-target="tab-explorer"]')?.click() },
+    { label: 'Attack Simulator', hint: 'Detection', tab: 'tab-adversarial', action: () => document.querySelector('[data-target="tab-adversarial"]')?.click() },
+    { label: 'Benchmark Lab', hint: 'Intelligence', tab: 'tab-experiments', action: () => document.querySelector('[data-target="tab-experiments"]')?.click() },
+    { label: 'Sites & SDK', hint: 'Admin', tab: 'tab-sites', action: () => document.querySelector('[data-target="tab-sites"]')?.click() },
+    { label: 'Team Management & Roles', hint: 'Admin', tab: 'tab-team', action: () => document.querySelector('[data-target="tab-team"]')?.click() },
+    { label: 'System Health', hint: 'Admin', tab: 'tab-health', action: () => document.querySelector('[data-target="tab-health"]')?.click() },
+    { label: 'Detection Settings', hint: 'Admin', tab: 'tab-settings', action: () => document.querySelector('[data-target="tab-settings"]')?.click() },
+    { label: 'User Profile', hint: 'Account', tab: 'tab-profile', action: () => document.querySelector('[data-target="tab-profile"]')?.click() },
+    { label: 'Account Security (Password, MFA, Sessions)', hint: 'Account', tab: 'tab-security', action: () => document.querySelector('[data-target="tab-security"]')?.click() },
+    { label: 'Toggle Light / Dark Mode', hint: 'Theme', action: () => toggleThemeMode() },
+    { label: 'Load Sample Demo Data', hint: 'Action', permBtn: 'seed-demo-btn', action: () => document.getElementById('seed-demo-btn')?.click() }
+  ];
+  function visibleCommands() {
+    return commands.filter(c => {
+      if (c.tab) {
+        const navBtn = document.querySelector(`[data-target="${c.tab}"]`);
+        if (navBtn && navBtn.classList.contains('hidden')) return false;
+      }
+      if (c.permBtn) {
+        const btn = document.getElementById(c.permBtn);
+        if (btn && btn.classList.contains('hidden')) return false;
+      }
+      return true;
+    });
+  }
+  let selectedIdx = 0; let filtered = visibleCommands();
+  function render() {
+    list.innerHTML = filtered.map((c, i) => `
+      <button type="button" data-cmd-idx="${i}" class="cmd-item w-full flex items-center justify-between px-3 py-2 rounded-lg border border-transparent text-left text-slate-200 hover:bg-white/5 transition ${i === selectedIdx ? 'selected' : ''}">
+        <span class="font-medium">${c.label}</span>
+        <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400">${c.hint}</span>
+      </button>
+    `).join('') || '<div class="py-6 text-center text-slate-400">No matching commands</div>';
+    list.querySelectorAll('.cmd-item').forEach(b => b.addEventListener('click', () => {
+      const idx = Number(b.dataset.cmdIdx);
+      if (filtered[idx]) { closeCommandPalette(); filtered[idx].action(); }
+    }));
+  }
+  window.openCommandPalette = function () { modal.classList.remove('hidden'); modal.classList.add('flex'); input.value = ''; filtered = visibleCommands(); selectedIdx = 0; render(); setTimeout(() => input.focus(), 20); };
+  window.closeCommandPalette = function () { modal.classList.add('hidden'); modal.classList.remove('flex'); };
+  input.addEventListener('input', () => { const q = input.value.trim().toLowerCase(); filtered = visibleCommands().filter(c => c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q)); selectedIdx = 0; render(); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); selectedIdx = Math.min(filtered.length - 1, selectedIdx + 1); render(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); selectedIdx = Math.max(0, selectedIdx - 1); render(); }
+    else if (e.key === 'Enter' && filtered[selectedIdx]) { e.preventDefault(); const a = filtered[selectedIdx].action; closeCommandPalette(); a(); }
+  });
+  modal.addEventListener('click', e => { if (e.target === modal) closeCommandPalette(); });
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); modal.classList.contains('hidden') ? openCommandPalette() : closeCommandPalette(); }
+    else if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeCommandPalette();
+  });
+})();
+
+function toggleMobileSidebar(open) {
+  const sb = document.getElementById('soc-sidebar');
+  const bd = document.getElementById('sidebar-backdrop');
+  if (!sb || !bd) return;
+  if (open) {
+    sb.classList.remove('-translate-x-full');
+    bd.classList.remove('hidden');
+  } else {
+    sb.classList.add('-translate-x-full');
+    bd.classList.add('hidden');
+  }
+}
+
+// Wire topbar session search to Live Monitor search
+const topSearch = document.getElementById('topbar-session-search');
+if (topSearch) {
+  topSearch.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      const monitorInput = document.getElementById('session-search-input');
+      if (monitorInput) {
+        monitorInput.value = topSearch.value;
+        monitorInput.dispatchEvent(new Event('input'));
+      }
+      const btn = document.querySelector('[data-target="tab-sessions"]');
+      if (btn) btn.click();
+    }
+  });
+}
+
+// Overview time-range & quick-filter pills
+document.querySelectorAll('#overview-timerange-pills .filter-pill').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#overview-timerange-pills .filter-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    if (typeof refreshAll === 'function') refreshAll();
+  });
+});
+
+document.querySelectorAll('#overview-traffic-filters .filter-pill').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#overview-traffic-filters .filter-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const cls = btn.dataset.trafficFilter;
+    const sel = document.getElementById('session-filter-class');
+    if (sel && (cls === 'ALL' || cls === 'HUMAN' || cls === 'TRADITIONAL_AUTOMATION' || cls === 'AGENTIC_AI')) {
+      sel.value = cls;
+    }
+  });
+});
+
+// Forensic replay event layer toggles
+document.querySelectorAll('#replay-event-toggles .filter-pill').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#replay-event-toggles .filter-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  });
+});
+
+// Settings slider + numeric input two-way sync
+function bindSettingPair(rangeId, numId, defaultVal) {
+  const r = document.getElementById(rangeId);
+  const n = document.getElementById(numId);
+  const badge = document.getElementById('settings-unsaved-badge');
+  if (!r || !n) return;
+  r.addEventListener('input', () => { n.value = r.value; if (badge) badge.classList.remove('hidden'); });
+  n.addEventListener('input', () => { r.value = n.value; if (badge) badge.classList.remove('hidden'); });
+}
+bindSettingPair('setting-straightness-range', 'setting-straightness-num', 0.95);
+bindSettingPair('setting-dtw-range', 'setting-dtw-num', 0.94);
+bindSettingPair('setting-keycv-range', 'setting-keycv-num', 0.05);
+
+function resetDetectionSettings() {
+  const pairs = [
+    ['setting-straightness-range', 'setting-straightness-num', '0.95'],
+    ['setting-dtw-range', 'setting-dtw-num', '0.94'],
+    ['setting-keycv-range', 'setting-keycv-num', '0.05']
+  ];
+  pairs.forEach(([rId, nId, val]) => {
+    const r = document.getElementById(rId);
+    const n = document.getElementById(nId);
+    if (r) r.value = val;
+    if (n) n.value = val;
+  });
+  const badge = document.getElementById('settings-unsaved-badge');
+  if (badge) badge.classList.add('hidden');
+}
+
+function confirmAndRetrain() {
+  if (!confirm('Save threshold configuration and retrain classifiers on current labeled dataset?')) return;
+  const badge = document.getElementById('settings-unsaved-badge');
+  if (badge) badge.classList.add('hidden');
+  if (typeof triggerModelRetrain === 'function') triggerModelRetrain();
+}
+
+function exportBenchmarkReport(fmt) {
+  const rows = [
+    ['Experiment', 'Accuracy', 'Macro_F1'],
+    ['Exp_A_Browser_Only', document.getElementById('exp-a-acc')?.textContent || '', document.getElementById('exp-a-f1')?.textContent || ''],
+    ['Exp_B_Behavioral_Only', document.getElementById('exp-b-acc')?.textContent || '', document.getElementById('exp-b-f1')?.textContent || ''],
+    ['Exp_C_Combined_ML', document.getElementById('exp-c-acc')?.textContent || '', document.getElementById('exp-c-f1')?.textContent || ''],
+    ['Exp_D_Full_5_Layer', document.getElementById('exp-d-acc')?.textContent || '', document.getElementById('exp-d-f1')?.textContent || '']
+  ];
+  const content = fmt === 'json'
+    ? JSON.stringify({ exported_at: new Date().toISOString(), experiments: rows.slice(1).map(r => ({ name: r[0], accuracy: r[1], macro_f1: r[2] })) }, null, 2)
+    : rows.map(r => r.join(',')).join('\n');
+  const blob = new Blob([content], { type: fmt === 'json' ? 'application/json' : 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `sentineltrace-benchmark.${fmt}`;
+  a.click();
+}
+
+async function runAllAdversarialScenarios() {
+  const types = ['simple_bot', 'synthetic_jitter', 'trajectory_replay', 'cross_context', 'simulated_agent'];
+  const wrap = document.getElementById('adv-summary-matrix');
+  const tbody = document.getElementById('adv-summary-tbody');
+  if (!wrap || !tbody) return;
+  wrap.classList.remove('hidden');
+  tbody.innerHTML = '<tr><td colspan="4" class="py-4 text-center text-slate-400">Running all 5 adversarial scenarios...</td></tr>';
+  const rows = [];
+  for (const t of types) {
+    try {
+      const res = await fetch('/api/v1/adversarial/simulate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ attack_type: t })
+      });
+      const d = await res.json();
+      const layers = [
+        d.l1_result?.includes('TRIGGER') ? 'L1' : null,
+        (d.l2_result?.includes('BOT') || d.l2_result?.includes('AUTOMATION') || d.l2_result?.includes('AGENT')) ? 'L2' : null,
+        d.l3_result?.includes('OUTLIER') ? 'L3' : null,
+        d.l4_result?.includes('REPLAY') ? 'L4' : null,
+        d.l5_result?.includes('VIOLATION') ? 'L5' : null
+      ].filter(Boolean).join(', ') || 'None';
+      const detected = d.final_verdict !== 'HUMAN';
+      rows.push(`<tr>
+        <td class="py-2.5 px-4 font-mono text-white">${t}</td>
+        <td class="py-2.5 px-4 font-semibold">${d.final_verdict}</td>
+        <td class="py-2.5 px-4 font-mono text-slate-300">${layers}</td>
+        <td class="py-2.5 px-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${detected ? 'badge-human' : 'badge-bot'}">${detected ? 'DETECTED' : 'MISSED'}</span></td>
+      </tr>`);
+    } catch (e) {
+      rows.push(`<tr><td class="py-2.5 px-4 font-mono">${t}</td><td colspan="3" class="py-2.5 px-4 text-red-400">Error running scenario</td></tr>`);
+    }
+  }
+  tbody.innerHTML = rows.join('');
+}

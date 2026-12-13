@@ -19,6 +19,8 @@ import logging
 import os
 import re
 import socket
+import threading
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
@@ -26,6 +28,37 @@ from urllib.parse import urlparse
 import httpx
 
 logger = logging.getLogger("websense.security")
+
+# Short-TTL cache of active-site allowed_origins policies for the ingest
+# middleware (avoids a DB session + full site scan per ingest request).
+# Site mutations clear it immediately; TTL bounds cross-worker staleness.
+INGEST_ORIGIN_CACHE_TTL_SEC = 5.0
+_ingest_origin_cache = {"expires_at": 0.0, "policies": None}
+_ingest_origin_cache_lock = threading.Lock()
+
+
+def clear_ingest_origin_cache() -> None:
+    with _ingest_origin_cache_lock:
+        _ingest_origin_cache["policies"] = None
+        _ingest_origin_cache["expires_at"] = 0.0
+
+
+def cached_site_origin_policies(loader):
+    """Return cached policies, calling loader() on miss/expiry.
+
+    Loader exceptions propagate (caller fails closed) and are not cached.
+    """
+    now = time.monotonic()
+    with _ingest_origin_cache_lock:
+        if (_ingest_origin_cache["policies"] is not None
+                and now < _ingest_origin_cache["expires_at"]):
+            return _ingest_origin_cache["policies"]
+    policies = loader()
+    with _ingest_origin_cache_lock:
+        _ingest_origin_cache["policies"] = policies
+        _ingest_origin_cache["expires_at"] = (
+            time.monotonic() + INGEST_ORIGIN_CACHE_TTL_SEC)
+    return policies
 
 _ALLOWED_ORIGIN_SCHEMES = frozenset({"http", "https", "chrome-extension"})
 _BLOCKED_INTERNAL_HOSTNAMES = frozenset(

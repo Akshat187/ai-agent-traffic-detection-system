@@ -9,6 +9,7 @@ import hmac
 import ipaddress
 import logging
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -50,6 +51,7 @@ from apps.api.routes.auth import auth_router, audit_router
 from apps.api.routes.users import roles_router, users_router
 from apps.api.routes.sessions import _origin_matches_allowed_origins
 from apps.api.security import (
+    cached_site_origin_policies,
     has_wildcard_origin_token,
     resolve_bool_setting,
     resolve_default_site_allowed_origins,
@@ -397,12 +399,16 @@ http_logger = logging.getLogger("websense.http")
 
 
 # Initialize FastAPI App
+_API_DOCS_ENABLED = (
+    settings.APP_ENV not in ("production", "prod") or settings.ENABLE_API_DOCS
+)
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="Web Interaction Intelligence Platform — classifies sessions into Human, Traditional Automation, Agentic AI, and Uncertain.",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url="/docs" if _API_DOCS_ENABLED else None,
+    redoc_url="/redoc" if _API_DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if _API_DOCS_ENABLED else None,
     lifespan=lifespan
 )
 
@@ -481,18 +487,24 @@ def _is_admin_origin_allowed(origin: str) -> bool:
     return origin.rstrip("/") in allowed
 
 
+def _load_active_site_origin_policies():
+    db = db_module.SessionLocal()
+    try:
+        return [row[0] for row in db.query(SiteRecord.allowed_origins)
+                .filter(SiteRecord.is_active.is_(True)).all()]
+    finally:
+        db.close()
+
+
 def _is_ingest_origin_allowed(origin: str) -> bool:
     """Checks whether an Origin is allowed to send SDK telemetry via POST /api/v1/sessions."""
     if _is_admin_origin_allowed(origin):
         return True
-    db = db_module.SessionLocal()
     try:
-        active_sites = db.query(SiteRecord.allowed_origins).filter(SiteRecord.is_active.is_(True)).all()
-        return any(_origin_matches_allowed_origins(origin, row[0]) for row in active_sites)
+        policies = cached_site_origin_policies(_load_active_site_origin_policies)
     except Exception:
         return False
-    finally:
-        db.close()
+    return any(_origin_matches_allowed_origins(origin, policy) for policy in policies)
 
 
 _PUBLIC_SDK_PATHS = frozenset({"/sentinel.js", "/collector.js", "/static/collector.js"})
@@ -594,9 +606,13 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
         content_type = response.headers.get("content-type", "").lower()
         if content_type.startswith("text/html"):
             frame_ancestors = "'none'" if path in no_frame_paths else "'self'"
+            # /dashboard ships no inline scripts/handlers, so it gets a
+            # strict script-src; other templates still use inline scripts.
+            script_src = ("script-src 'self'; " if path == "/dashboard"
+                          else "script-src 'self' 'unsafe-inline'; ")
             csp = (
                 "default-src 'self'; "
-                "script-src 'self' 'unsafe-inline'; "
+                + script_src +
                 "style-src 'self' 'unsafe-inline'; "
                 "font-src 'self' data:; "
                 "img-src 'self' data: blob:; "
@@ -1410,6 +1426,8 @@ def render_dashboard(
             "admin_email": admin.email or "",
             "admin_mfa_setup_required": admin.mfa_setup_required,
             "admin_permissions": sorted(admin.permissions),
+            "app_version": settings.APP_VERSION,
+            "api_docs_enabled": _API_DOCS_ENABLED,
         },
         headers={
             "Cache-Control": "no-store, max-age=0",

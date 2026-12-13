@@ -2,8 +2,10 @@
 Active-Learning Model Retrain, Threshold Configuration & Hot-Reload Endpoint for SentinelTrace.
 """
 
+import os
 import pickle
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -164,9 +166,31 @@ def trigger_model_retrain(
     """
     if not _retrain_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A model retrain is already in progress.")
+    lock_path = BASE_DIR / "models" / ".retrain.lock"
+    fd = None
     try:
+        # Cross-worker guard on the shared model filesystem: sibling
+        # workers must not retrain/write the same artifact concurrently.
+        try:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            if lock_path.exists() and time.time() - lock_path.stat().st_mtime > 3600:
+                lock_path.unlink()
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode("ascii"))
+        except FileExistsError:
+            raise HTTPException(
+                status_code=409,
+                detail="A model retrain is already in progress on another worker.")
+        except OSError:
+            fd = None  # read-only FS: process lock above still applies
         return _retrain_locked(request, payload, admin, db, engine)
     finally:
+        if fd is not None:
+            os.close(fd)
+            try:
+                lock_path.unlink()
+            except OSError:
+                pass
         _retrain_lock.release()
 
 
@@ -253,6 +277,17 @@ def _retrain_locked(request, payload, admin, db, engine):
                     raise TypeError("Promoted artifact classifier is untrained")
                 engine.ml = new_clf
                 hot_reloaded = True
+                try:
+                    from packages.detection.model_artifact import sha256_of_file
+
+                    digest = sha256_of_file(model_path)
+                    engine._loaded_model_digest = digest
+                    shared_runtime_config.save_model_artifact(
+                        {"sha256": digest, "model_version": MODEL_VERSION})
+                except Exception:
+                    # Local reload succeeded; sibling workers will keep the
+                    # old model until restart if publishing fails.
+                    pass
                 if hasattr(engine, "record_model_loaded"):
                     engine.record_model_loaded(verification)
             except Exception as load_exc:
