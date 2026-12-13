@@ -18,14 +18,21 @@ import time
 import uuid
 import hashlib
 from typing import Dict, Any, List, Tuple, Optional
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from packages.core.ground_truth import EXPERIMENT_ELIGIBLE_TRUST
 from packages.database.db import get_db
 from packages.database.models import SessionRecord, FeatureRecord
 from packages.detection.ml_classifier import BehavioralClassifier, CLASS_LABELS
-from apps.api.auth import AdminPrincipal, extract_client_ip, filter_site_scope, record_audit_log, require_permission
+from apps.api.auth import (
+    AdminPrincipal,
+    assert_site_access,
+    extract_client_ip,
+    filter_site_scope,
+    record_audit_log,
+    require_permission,
+)
 from apps.api.config import settings
 
 router = APIRouter(prefix="/api/v1/experiments", tags=["Experiments"])
@@ -249,6 +256,7 @@ def _run_experiments_impl(
     db: Session,
     *,
     principal: Optional[AdminPrincipal] = None,
+    site_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Internal implementation running six visitor-grouped ablation experiments."""
     min_per_class = settings.MIN_EXPERIMENT_SAMPLES_PER_CLASS
@@ -259,7 +267,11 @@ def _run_experiments_impl(
         SessionRecord.label_trust.in_(tuple(EXPERIMENT_ELIGIBLE_TRUST)),
     )
     if principal is not None:
-        sess_query = filter_site_scope(sess_query, SessionRecord.site_id, principal)
+        sess_query = filter_site_scope(
+            sess_query, SessionRecord.site_id, principal, site_id
+        )
+    elif site_id and site_id != "ALL":
+        sess_query = sess_query.filter(SessionRecord.site_id == site_id)
     sessions = sess_query.all()
 
     # Count per class
@@ -344,7 +356,13 @@ def _run_experiments_impl(
 
     # ── Persist to ExperimentRecord DB table ──────────────────────────────────
     from packages.database.models import ExperimentRecord
-    scope_tag = "global" if (principal is None or principal.all_sites_access) else sorted(principal.allowed_site_ids)
+
+    if site_id and site_id != "ALL":
+        scope_tag: Any = [site_id]
+    elif principal is None or principal.all_sites_access:
+        scope_tag = "global"
+    else:
+        scope_tag = sorted(principal.allowed_site_ids)
     for exp in experiment_results:
         exp_id = f"{exp['id']}_{sid_hash}_{int(time.time())}"
         rec = ExperimentRecord(
@@ -396,11 +414,14 @@ def _run_experiments_impl(
 def run_experiments(
     request: Request,
     random_seed: int = 42,
+    site_id: Optional[str] = Query(None),
     admin: AdminPrincipal = Depends(require_permission("experiments.run")),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Runs six ablation experiments on labeled sessions accessible to the caller."""
-    result = _run_experiments_impl(random_seed=random_seed, db=db, principal=admin)
+    result = _run_experiments_impl(
+        random_seed=random_seed, db=db, principal=admin, site_id=site_id
+    )
     record_audit_log(
         db,
         actor=admin.username,
@@ -410,6 +431,7 @@ def run_experiments(
         target_type="experiments",
         details={
             "random_seed": random_seed,
+            "site_id": site_id or "ALL",
             "total_sessions": result.get("total_sessions"),
             "best_experiment": result.get("best_experiment"),
         },
@@ -422,13 +444,23 @@ def run_experiments(
 
 @router.get("/latest")
 def get_latest_experiments(
+    site_id: Optional[str] = Query(None),
     admin: AdminPrincipal = Depends(require_permission("experiments.read")),
     db: Session = Depends(get_db),
 ):
     """Returns latest experiment results scoped to caller permissions."""
     from packages.database.models import ExperimentRecord
+
+    clean_site = (site_id or "").strip()
+    if clean_site and clean_site != "ALL":
+        assert_site_access(admin, clean_site)
+
     all_records = db.query(ExperimentRecord).order_by(ExperimentRecord.created_at.desc()).limit(60).all()
-    if admin.all_sites_access:
+    if clean_site and clean_site != "ALL":
+        records = [
+            r for r in all_records if (r.training_config or {}).get("site_scope") == [clean_site]
+        ][:6]
+    elif admin.all_sites_access:
         records = [r for r in all_records if (r.training_config or {}).get("site_scope", "global") == "global"][:6]
         if not records:
             records = all_records[:6]
@@ -471,11 +503,14 @@ def get_latest_experiments(
             "feature_importance": [],
             "confusion_matrix": [],
         }
-    return _run_experiments_impl(random_seed=42, db=db, principal=admin)
+    return _run_experiments_impl(
+        random_seed=42, db=db, principal=admin, site_id=clean_site or None
+    )
 
 
 @router.get("/history")
 def get_experiment_history(
+    site_id: Optional[str] = Query(None),
     admin: AdminPrincipal = Depends(require_permission("experiments.read")),
     db: Session = Depends(get_db),
 ):
@@ -483,8 +518,17 @@ def get_experiment_history(
     Returns history of benchmark experiments persisted in the database scoped to caller permissions.
     """
     from packages.database.models import ExperimentRecord
+
+    clean_site = (site_id or "").strip()
+    if clean_site and clean_site != "ALL":
+        assert_site_access(admin, clean_site)
+
     records = db.query(ExperimentRecord).order_by(ExperimentRecord.created_at.desc()).limit(100).all()
-    if not admin.all_sites_access:
+    if clean_site and clean_site != "ALL":
+        records = [
+            r for r in records if (r.training_config or {}).get("site_scope") == [clean_site]
+        ]
+    elif not admin.all_sites_access:
         allowed_scope = sorted(admin.allowed_site_ids)
         records = [r for r in records if (r.training_config or {}).get("site_scope") == allowed_scope]
     records = records[:50]
