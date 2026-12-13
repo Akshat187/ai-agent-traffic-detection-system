@@ -128,6 +128,7 @@ make format-check  # Verify Black formatting
 
 ```bash
 alembic upgrade head                        # Apply versioned migrations up to head (0006_observability_alerts)
+alembic downgrade 0001_initial_schema       # Roll back later reliability tables (destructive: back up first, see DEPLOYMENT.md)
 python scripts/db_ops.py backup --output backups/sentinel.db   # WAL-safe snapshot + SHA-256 manifest
 python scripts/db_ops.py verify --backup backups/sentinel.db   # Checksum + PRAGMA integrity_check
 python scripts/db_ops.py restore --backup backups/sentinel.db --yes  # Verified restore with pre-restore rollback snapshot

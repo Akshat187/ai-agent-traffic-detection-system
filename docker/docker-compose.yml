@@ -1,5 +1,9 @@
-version: '3.8'
-
+# Local development stack ONLY: bound to loopback, explicitly non-production.
+# The image defaults to ENVIRONMENT=production with a strict startup config
+# check; this file opts out explicitly (ENVIRONMENT=development +
+# SENTINELTRACE_ALLOW_NONPRODUCTION_STARTUP=true) so a copied .env.example
+# boots locally. For production, run the image directly with real production
+# env (see DEPLOYMENT.md) -- do not expose this compose stack.
 services:
   sentineltrace-app:
     build:
@@ -7,15 +11,40 @@ services:
       dockerfile: docker/Dockerfile
     container_name: sentineltrace_platform
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - path: ../.env
+        required: false
     environment:
-      - DATABASE_URL=sqlite:///./sentineltrace.db
-      - DEBUG=False
-      - WS_DB_SPOOL_DIR=/app/data/spool
+      # These override ../.env so the local stack stays consistent:
+      # PORT must match the fixed loopback mapping and healthcheck below.
+      - ENVIRONMENT=development
+      - SENTINELTRACE_ALLOW_NONPRODUCTION_STARTUP=true
+      - PORT=8000
+      - DATABASE_URL=sqlite:////app/data/sentineltrace.db
+      - DEBUG=false
+      - COOKIE_SECURE=false
+      - WS_DB_SPOOL_DIR=/app/.sentineltrace_spool
       - WS_DB_SPOOL_MAX_SIZE=4096
     volumes:
       - sentineltrace_data:/app/data
+      - sentineltrace_spool:/app/.sentineltrace_spool
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
 
 volumes:
   sentineltrace_data:
+  sentineltrace_spool:
