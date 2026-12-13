@@ -671,8 +671,8 @@ def test_webhook_restart_recovery_and_event_id_deduplication(client, db_session,
     assert len(rows) == 1
     assert delivered_events.count(rows[0].event_id) == 1
 
-    # Verify /readyz exposes distributed backend & webhook queue status cleanly
-    readyz = client.get("/readyz")
+    # Verify /readyz exposes distributed backend & webhook queue status cleanly when authenticated
+    readyz = client.get("/readyz", headers=TEST_ADMIN_HEADERS)
     assert readyz.status_code == 200
     rdata = readyz.json()
     assert rdata["rate_limit_backend"] in ("redis", "database")

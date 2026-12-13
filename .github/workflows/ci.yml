@@ -38,10 +38,10 @@ jobs:
     env:
       REQUIRE_BROWSER_JS_TEST: "1"
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: "3.12"
         cache: pip
@@ -130,10 +130,10 @@ jobs:
           --health-retries 5
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: "3.12"
         cache: pip
@@ -163,4 +163,4 @@ jobs:
         REQUIRE_LIVE_INTEGRATION: "1"
         REQUIRE_BROWSER_JS_TEST: "1"
       run: |
-        python -m pytest tests/test_production_reliability_pr3.py tests/test_distributed_observability_pr4.py tests/test_pr5_durable_delivery.py -v --tb=short
+        python -m pytest tests/test_production_reliability_pr3.py tests/test_distributed_observability_pr4.py tests/test_pr5_durable_delivery.py tests/test_pr6_observability_security.py tests/test_post_pr3_hardening.py -v --tb=short
