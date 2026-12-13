@@ -29,6 +29,7 @@ from packages.detection.dataset_splits import (
     load_traces_from_dir,
     normalize_class_label,
     verify_frozen_manifest,
+    wilson_interval,
 )
 from packages.detection.engine import DecisionEngine
 from packages.detection.replay import ReplayDetector
@@ -89,7 +90,13 @@ def evaluate_real_traces(split: str = "raw", output_json: Path = None) -> Dict[s
     print("=" * 76)
     print(f"REAL COLLECTED TRACES EVALUATION — SPLIT: {split.upper()} (N={total})")
     print("=" * 76)
-    print(f"Overall Accuracy: {correct / total * 100:.2f}% ({correct}/{total})")
+    lo, hi = wilson_interval(correct, total)
+    print(f"Overall Accuracy: {correct / total * 100:.2f}% ({correct}/{total}) "
+          f"[95% Wilson CI: {lo * 100:.1f}%-{hi * 100:.1f}%]")
+    classes_present = sorted(set(y_true))
+    if len(classes_present) < len(CLASSES):
+        print(f"NOTE: this split contains only {classes_present}; it cannot "
+              "measure false-positive rates for the missing classes.")
 
     print("\nBreakdown by (Ground Truth Class, Subtype / Runner):")
     subtype_summary = {}
@@ -114,6 +121,8 @@ def evaluate_real_traces(split: str = "raw", output_json: Path = None) -> Dict[s
         "total": total,
         "correct": correct,
         "accuracy": round(correct / total, 4) if total else 0.0,
+        "accuracy_wilson95": [round(x, 4) for x in wilson_interval(correct, total)],
+        "classes_present": sorted(set(y_true)),
         "by_subtype": subtype_summary,
     }
     if output_json:

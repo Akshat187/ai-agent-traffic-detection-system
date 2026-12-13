@@ -10,7 +10,7 @@ SessionRecord verdicts, SessionFeatures aggregated metrics, and VerdictHistory.
 import argparse
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -22,8 +22,12 @@ from packages.database.models import SessionRecord, RawTelemetry, TelemetryChunk
 
 def prune_expired_telemetry(ttl_days: int = 14, dry_run: bool = False) -> dict:
     """Strips raw coordinate & keystroke telemetry older than ttl_days."""
+    if ttl_days < 1:
+        # A zero/negative TTL puts the cutoff in the future and would
+        # strip every session's raw telemetry.
+        raise ValueError("ttl_days must be at least 1")
     init_db()
-    cutoff = datetime.utcnow() - timedelta(days=ttl_days)
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=ttl_days)
     db = SessionLocal()
     pruned_raw = 0
     pruned_chunks = 0
@@ -74,8 +78,10 @@ def prune_expired_telemetry(ttl_days: int = 14, dry_run: bool = False) -> dict:
                         chunk.payload = cleaned
                     pruned_chunks += 1
 
-        if not dry_run:
-            db.commit()
+            if not dry_run:
+                # Commit per batch: a crash mid-prune must not roll back
+                # all progress or hold one giant transaction open.
+                db.commit()
 
         mode = "DRY-RUN" if dry_run else "APPLIED"
         print(

@@ -15,7 +15,7 @@ There are exactly two write paths:
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List, Tuple
 
 from sqlalchemy.exc import IntegrityError
@@ -275,7 +275,7 @@ def create_session(
     if task not in VALID_TASKS:
         raise ValueError(f"Unknown task {task!r}; expected one of {VALID_TASKS}")
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     events = {k: session_dict.get(k, []) for k in _EVENT_KEYS}
     gt_meta = resolve_ingest_ground_truth_metadata(
         ground_truth_label=ground_truth_label,
@@ -322,6 +322,24 @@ def create_session(
     ))
     db.add(_build_feature_record(session_dict["session_id"], features))
     db.add(_build_verdict_record(session_dict["session_id"], verdict))
+    db.add(VerdictHistory(
+        session_id=session_dict["session_id"],
+        seq=1,
+        label=verdict["final_verdict"],
+        confidence=verdict["confidence"],
+        risk_score=verdict["risk_score"],
+        event_count=sum(len(v) for v in events.values()),
+        evidence={
+            "contributing": verdict.get("contributing_signals", []),
+            "counter": verdict.get("counter_signals", []),
+            "l5_status": verdict.get("l5_status"),
+            "explanation": verdict.get("explanation"),
+            "layer_evidence": verdict.get("layer_evidence"),
+            "conflict_analysis": verdict.get("conflict_analysis"),
+        },
+        model_version=verdict.get("model_version", MODEL_VERSION),
+        created_at=now,
+    ))
     return session_rec
 
 
@@ -433,7 +451,7 @@ def ingest_chunk(
     """
     sid = payload.session_id
     ctx = payload.client_context
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
 
     gt_meta = resolve_ingest_ground_truth_metadata(
         ground_truth_label=payload.ground_truth_label,
@@ -648,6 +666,9 @@ def ingest_chunk(
             "contributing": verdict.get("contributing_signals", []),
             "counter": verdict.get("counter_signals", []),
             "l5_status": verdict.get("l5_status"),
+            "explanation": verdict.get("explanation"),
+            "layer_evidence": verdict.get("layer_evidence"),
+            "conflict_analysis": verdict.get("conflict_analysis"),
         },
         model_version=verdict.get("model_version", MODEL_VERSION),
         created_at=now,

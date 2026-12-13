@@ -43,11 +43,17 @@ from apps.api.webhooks import enqueue_webhook_delivery, process_due_webhook_deli
 from packages.core.features import extract_all_features
 from packages.database.models import SiteRecord, WebhookDeliveryAttempt
 from packages.detection.engine import DecisionEngine
+from tests.subprocess_helpers import (
+    popen_group_kwargs,
+    stop_subprocess,
+    subprocess_env_without_proxies,
+)
 from packages.detection.replay import ReplayDetector
 from packages.generators.seed_data import generate_synthetic_session
 from scripts.db_ops import backup_database, collect_db_inventory, restore_database, verify_backup
 from tests.conftest import TEST_ADMIN_HEADERS
 from tests.test_distributed_reliability_pr2 import _MiniFakeRedis
+from tests.timing_helpers import start_logged_process, wait_for_servers_ready
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -288,7 +294,8 @@ def test_alembic_migrations_rollback_and_backup_restore_end_to_end():
 
         command.upgrade(cfg, "head")
         inv_head = collect_db_inventory(db_url)
-        assert inv_head["schema_revision"] == "0005_durable_ws_delivery"
+        assert inv_head["schema_revision"] == "0006_observability_alerts"
+        assert "operational_alerts" in inv_head["table_counts"]
         assert "webhook_delivery_attempts" in inv_head["table_counts"]
         assert "rate_limit_buckets" in inv_head["table_counts"]
         assert "realtime_events" in inv_head["table_counts"]
@@ -339,7 +346,7 @@ def test_alembic_migrations_rollback_and_backup_restore_end_to_end():
 
         # 5. Re-upgrade back to head cleanly
         command.upgrade(cfg, "head")
-        assert collect_db_inventory(db_url)["schema_revision"] == "0005_durable_ws_delivery"
+        assert collect_db_inventory(db_url)["schema_revision"] == "0006_observability_alerts"
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -359,7 +366,7 @@ def test_real_multiprocess_uvicorn_workers_share_state():
         url1 = f"http://127.0.0.1:{port1}"
         url2 = f"http://127.0.0.1:{port2}"
 
-        env = os.environ.copy()
+        env = subprocess_env_without_proxies()
         env["DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
         env["MODEL_PATH"] = str(model_file)
         env["ENABLE_DEMO_SEED"] = "false"
@@ -376,26 +383,18 @@ def test_real_multiprocess_uvicorn_workers_share_state():
 
         cmd1 = [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", str(port1), "--log-level", "warning"]
         cmd2 = [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1", "--port", str(port2), "--log-level", "warning"]
-        p1 = subprocess.Popen(cmd1, cwd=str(BASE_DIR), env=env)
-        p2 = subprocess.Popen(cmd2, cwd=str(BASE_DIR), env=env)
+        p1 = start_logged_process(cmd1, cwd=str(BASE_DIR), env=env, log_path=tmp_dir / "worker1.log")
+        p2 = start_logged_process(cmd2, cwd=str(BASE_DIR), env=env, log_path=tmp_dir / "worker2.log")
 
         with httpx.Client(timeout=5.0, trust_env=False) as hc:
-            deadline = time.time() + 30.0
-            ready1 = ready2 = False
-            while time.time() < deadline and not (ready1 and ready2):
-                for base, flag in ((url1, "r1"), (url2, "r2")):
-                    try:
-                        r = hc.get(f"{base}/healthz")
-                        if r.status_code == 200:
-                            if flag == "r1":
-                                ready1 = True
-                            else:
-                                ready2 = True
-                    except Exception:
-                        pass
-                if not (ready1 and ready2):
-                    time.sleep(0.25)
-            assert ready1 and ready2, "Multi-worker Uvicorn processes did not become healthy in time"
+            wait_for_servers_ready(
+                hc,
+                [
+                    (url1, p1, tmp_dir / "worker1.log"),
+                    (url2, p2, tmp_dir / "worker2.log"),
+                ],
+                timeout=90.0,
+            )
 
             # 1. Shared login cookie revocation across workers
             login_res = hc.post(f"{url1}/api/v1/auth/login", json={"username": "mwadmin", "password": "MultiWorkerPass!2026"})
@@ -440,12 +439,7 @@ def test_real_multiprocess_uvicorn_workers_share_state():
             assert r_rep.json()["l4_is_replay"] is True
     finally:
         for proc in (p1, p2):
-            if proc is not None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+            stop_subprocess(proc)
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
@@ -457,6 +451,12 @@ def test_live_postgres_and_redis_integration():
     pg_url = os.getenv("TEST_POSTGRES_URL", "").strip()
     redis_url = os.getenv("TEST_REDIS_URL", "").strip()
     if not pg_url or not redis_url:
+        if os.getenv("REQUIRE_LIVE_INTEGRATION") == "1":
+            pytest.fail(
+                "REQUIRE_LIVE_INTEGRATION=1 but TEST_POSTGRES_URL / "
+                "TEST_REDIS_URL are not configured; refusing to silently "
+                "skip live PostgreSQL/Redis verification."
+            )
         pytest.skip("TEST_POSTGRES_URL / TEST_REDIS_URL not configured in this environment.")
 
     import redis as redis_lib

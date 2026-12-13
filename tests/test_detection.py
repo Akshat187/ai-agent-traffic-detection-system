@@ -531,6 +531,15 @@ def _engine_with_stub_ml(pred, conf):
     engine.ml.predict = lambda features: (
         pred, conf, {pred: conf / 100.0, "HUMAN": 1.0 - conf / 100.0}
     )
+    # PR #10 engine prefers predict_with_provenance; stub it too so the
+    # intended ML prediction actually reaches the verdict logic.
+    engine.ml.predict_with_provenance = lambda features: {
+        "label": pred,
+        "confidence": conf,
+        "probabilities": {pred: conf / 100.0, "HUMAN": 1.0 - conf / 100.0},
+        "source": "test_stub",
+        "degraded_reason": None,
+    }
     return engine
 
 
