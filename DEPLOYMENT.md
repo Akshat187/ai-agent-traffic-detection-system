@@ -24,16 +24,39 @@ automatically.
    `CORS_ORIGINS` and `DEFAULT_SITE_ALLOWED_ORIGINS`, and
    `EXTENSION_ALLOWED_ORIGINS=chrome-extension://<32-char-id>` (never a
    wildcard or placeholder). See `.env.example` for the full inventory.
-3. **PR #7 breaking changes** (when it merges): anonymous ingest is 401
+3. **API-security breaking changes** (merged): anonymous ingest is 401
    unless `ALLOW_ANONYMOUS_INGEST=true`; the extension site is inactive
    until `EXTENSION_ALLOWED_ORIGINS` names the real ID; account links
    require `PUBLIC_BASE_URL`; a model digest mismatch refuses to load.
-   Set these *before* deploying that merge.
+   Set these *before* the first production deploy.
 4. Database: prefer PostgreSQL (`DATABASE_URL=postgresql://…`) plus
    `REDIS_URL` for multi-worker rate limits/replay state. SQLite is only
    acceptable on a persistent volume with scheduled backups; without
    Redis, run exactly one worker.
 5. Take a backup (below) before every deploy and every migration.
+
+## Railway service (config as code)
+
+`railway.toml` at the repo root declares the service: Dockerfile build
+(`docker/Dockerfile`), `alembic upgrade head` as the pre-deploy release
+step (a migration failure aborts the deploy), `/readyz` healthcheck
+(503 = DB down, 200-degraded = Redis fallback only; keep
+`PROTECT_READYZ=false` so Railway's unauthenticated probe can pass),
+and restart-on-failure (max 3 retries). It contains **no secrets**.
+
+Still dashboard/owner steps config as code cannot do:
+
+1. Attach **PostgreSQL** and **Redis** services; reference their
+   variables (`DATABASE_URL=${{Postgres.DATABASE_URL}}`,
+   `REDIS_URL=${{Redis.REDIS_URL}}` — service names must match yours).
+2. Attach a **persistent volume** mounted at `/data`; set
+   `WS_DB_SPOOL_DIR=/data/spool` and `BACKUP_DIR=/data/backups`.
+3. Set every production variable from `.env.example` in Variables
+   (the container runs `check_deployment.py` and refuses to serve
+   until they pass). Generate the public domain first so
+   `PUBLIC_BASE_URL`/`CORS_ORIGINS` can name it exactly.
+4. First deploy only: enrol super-admin MFA promptly —
+   `ENFORCE_SUPER_ADMIN_MFA=true` blocks dashboard access until done.
 
 ## Deploy / rollback
 
@@ -76,7 +99,8 @@ python scripts/db_ops.py prune --dir backups --keep 14
   unauthenticated: it detects accidental corruption and inconsistent
   tampering, not an attacker who can rewrite both backup and manifest —
   protect/encrypt backups and store copies off-host.
-- Schedule: at least daily, plus pre-deploy. Copy backups **off the host**
+- Schedule: at least daily, plus pre-deploy (see "Backup schedule"
+  below). Copy backups **off the host**
   (object storage with versioning); a backup on the same volume as the DB
   is not disaster recovery. Encrypt at rest — backups contain session
   telemetry and user/MFA data.
@@ -88,6 +112,30 @@ python scripts/db_ops.py prune --dir backups --keep 14
   backup/manifest pairs beyond the N newest by manifest creation time,
   after verifying the newest survivor. A single `--keep N` cannot express
   tiered retention; implement 14 daily + 8 weekly in the off-host store.
+
+## Backup schedule
+
+`scripts/backup_schedule.py` is the scheduler entry point: it takes an
+exclusive lock, creates a UTC-timestamped backup, verifies it, and only
+then prunes beyond `BACKUP_KEEP` (default 14). Any failure exits
+non-zero and prunes nothing. It refuses to run without `BACKUP_DIR`.
+
+Railway: add a second service from the same repo/image with a cron
+schedule (e.g. daily `0 2 * * *` UTC) and start command
+`python scripts/backup_schedule.py`, sharing the `/data` volume and
+`DATABASE_URL`/`BACKUP_DIR=/data/backups` variables. The image ships
+`postgresql-client` so `pg_dump`/`pg_restore` work in-container.
+
+systemd timer / cron equivalent:
+
+```cron
+0 2 * * *  cd /srv/sentineltrace && BACKUP_DIR=/data/backups BACKUP_KEEP=14 python scripts/backup_schedule.py >> /var/log/sentineltrace-backup.log 2>&1
+```
+
+Alert on a non-zero exit (the scheduler's failure notification or the
+operational alert webhook). Same-volume backups only survive process
+failure, not volume/host loss — sync `BACKUP_DIR` off-host with
+versioning + encryption, and test restores from the off-host copy.
 
 ## Restore drill (do this quarterly, on a throwaway target)
 

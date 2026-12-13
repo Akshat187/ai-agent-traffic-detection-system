@@ -139,3 +139,31 @@ PR #5 stores events in a bounded disk WAL (`WS_DB_SPOOL_DIR`, max entries `WS_DB
    - **Normal Production Rollback (Application Rollback — Safe & Non-Destructive)**: Revert the Railway service deployment to the previous working container image/revision while leaving PostgreSQL tables at `head` (`0006_observability_alerts`) and preserving the `/data/spool` persistent volume. Do **not** run `alembic downgrade` during routine production rollbacks; forward schema additions from PR #2–#6 remain backward-compatible with normal operational preservation.
    - **Database Schema Rollback (Destructive — Non-Production / Disaster Recovery Only)**: `alembic downgrade 0004_multi_user_rbac` and especially `alembic downgrade 0001_initial_schema` **drop tables and columns** added in PR #2–#6 (`operational_alerts`, `worker_heartbeats`, `realtime_events`, `realtime_event_acks`, `webhooks`, multi-user RBAC tables/columns) and **permanently destroy application data** stored in those structures. Never run destructive `alembic downgrade` against live production data unless performing offline recovery after taking and verifying a full database backup (`pg_dump` / `scripts/db_ops.py backup`).
    - After any rollback, re-verify `GET /healthz`, `GET /readyz`, and authenticated `GET /metrics` (`sentineltrace_ws_spool_write_healthy 1`, `sentineltrace_ws_spool_persistent_configured 1`, `sentineltrace_ws_spool_durable 1`).
+
+---
+
+## 7. External Monitoring & Alert Verification
+
+In-process alerts only fire while the process is alive; add outside eyes:
+
+1. **Uptime probe** (UptimeRobot/Better Stack/etc.): poll
+   `GET /healthz` every 1-5 min from outside Railway and alert a human
+   channel (email/WhatsApp) after 2 consecutive failures. Probe
+   `/readyz` separately if you want DB-down pages; expect
+   `200-degraded` during Redis-only outages, not a page.
+2. **Metrics scraping**: point Prometheus/Grafana Agent at `/metrics`
+   with `METRICS_AUTH_TOKEN`; dashboard the WS queue depth/delivery
+   lag, spool utilisation, worker staleness, API 5xx rate and auth
+   failures from section 3. Alert on `sentineltrace_ws_spool_durable 0`
+   in production (spool fell back to ephemeral storage).
+3. **Log retention**: Railway logs are short-lived; ship structured
+   JSON logs to an external store with >=30-day retention before
+   relying on them for incident forensics.
+4. **Verify alerts quarterly**: trigger a test operational alert
+   (webhook receiver returns 200 and the HMAC signature validates),
+   confirm the uptime probe pages, and confirm a failed
+   `backup_schedule.py` run notifies. Record date/result in the
+   incident log; an untested alert path is not monitoring.
+5. **SLO starting point**: `/healthz` availability 99.5% monthly,
+   `/readyz` non-503 99%, p95 ingest latency tracked from `/metrics`;
+   tighten only after a month of real traffic baselines.
