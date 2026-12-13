@@ -400,6 +400,16 @@ class OverviewStatsResponse(BaseModel):
     demo_seed_enabled: bool = False
     synthetic_excluded: bool = False
     synthetic_session_count: int = 0
+    # Phase 8 additive analytics honesty fields
+    other_count: int = 0
+    other_pct: float = 0.0
+    high_risk_count: int = 0
+    future_dated_count: int = 0
+    range: str = "all"
+    window_start: Optional[str] = None
+    window_end: Optional[str] = None
+    bucket_seconds: float = 0.0
+    generated_at: Optional[str] = None
 
 
 class WebhookAttemptSummary(BaseModel):

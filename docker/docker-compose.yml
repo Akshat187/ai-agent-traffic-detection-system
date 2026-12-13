@@ -25,6 +25,7 @@ services:
       - DEBUG=false
       - COOKIE_SECURE=false
       - WS_DB_SPOOL_DIR=/app/.sentineltrace_spool
+      - WS_DB_SPOOL_MAX_SIZE=4096
     volumes:
       - sentineltrace_data:/app/data
       - sentineltrace_spool:/app/.sentineltrace_spool

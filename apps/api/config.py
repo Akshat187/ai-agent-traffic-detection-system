@@ -65,9 +65,34 @@ def _env_bool_strict(name: str) -> bool:
     return os.getenv(name, "").strip().lower() in ("true", "1")
 
 
+def _resolve_effective_app_env() -> str:
+    """Resolves runtime environment giving strict precedence to any production indicator."""
+    first_non_empty = ""
+    for env_var in (
+        "APP_ENV",
+        "ENVIRONMENT",
+        "RAILWAY_ENVIRONMENT",
+        "RAILWAY_ENVIRONMENT_NAME",
+    ):
+        val = (os.getenv(env_var) or "").strip().lower()
+        if val in {"production", "prod"}:
+            return "production"
+        if val and not first_non_empty:
+            first_non_empty = val
+    return first_non_empty or "development"
+
+
+def _resolve_require_persistent_spool() -> bool:
+    raw = os.getenv("REQUIRE_PERSISTENT_SPOOL")
+    if raw is not None and raw.strip() != "":
+        return raw.strip().lower() in {"1", "true", "yes", "on"}
+    return _resolve_effective_app_env() in {"production", "prod"}
+
+
 class Settings(BaseModel):
     APP_NAME: str = "WebSense — Behavioral Intelligence for the Modern Web"
     APP_VERSION: str = APP_VERSION
+    APP_ENV: str = _resolve_effective_app_env()
     DEBUG: bool = _env_bool_strict("DEBUG")
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./sentineltrace.db")
     REDIS_URL: str = os.getenv("REDIS_URL", "").strip()
@@ -132,6 +157,8 @@ class Settings(BaseModel):
 
     # Durable Real-Time WebSocket Event Log, Cursor Catch-Up, ACKs & Retention
     REALTIME_EVENT_RETENTION_HOURS: int = _env_int("REALTIME_EVENT_RETENTION_HOURS", 24)
+    REALTIME_MIN_RECOVERY_HOURS: int = _env_int("REALTIME_MIN_RECOVERY_HOURS", 24)
+    WS_ACTIVE_RECOVERY_WINDOW_HOURS: int = _env_int("WS_ACTIVE_RECOVERY_WINDOW_HOURS", 72)
     REALTIME_PRUNE_INTERVAL_SECONDS: float = _env_float("REALTIME_PRUNE_INTERVAL_SECONDS", 60.0)
     REALTIME_PRUNE_BATCH_SIZE: int = _env_int("REALTIME_PRUNE_BATCH_SIZE", 500)
     WS_CATCHUP_PAGE_SIZE: int = _env_int("WS_CATCHUP_PAGE_SIZE", 100)
@@ -140,12 +167,59 @@ class Settings(BaseModel):
     WS_DB_POLL_INTERVAL_SECONDS: float = _env_float("WS_DB_POLL_INTERVAL_SECONDS", 0.5)
     WS_DB_SPOOL_DIR: str = os.getenv("WS_DB_SPOOL_DIR", "").strip()
     WS_DB_SPOOL_MAX_SIZE: int = _env_int("WS_DB_SPOOL_MAX_SIZE", 2048)
+    REQUIRE_PERSISTENT_SPOOL: bool = _resolve_require_persistent_spool()
+
+    # PR #6: Production Observability Security, Thresholds & Operational Alerting
+    METRICS_AUTH_TOKEN: str = os.getenv("METRICS_AUTH_TOKEN", "").strip()
+    METRICS_ALLOW_ADMIN_AUTH: bool = (
+        os.getenv("METRICS_ALLOW_ADMIN_AUTH", "true").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    METRICS_ALLOWED_CIDRS: str = os.getenv("METRICS_ALLOWED_CIDRS", "").strip()
+    PROTECT_READYZ: bool = (
+        os.getenv("PROTECT_READYZ", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    REQUIRE_ACTIVE_WORKER: bool = (
+        os.getenv("REQUIRE_ACTIVE_WORKER", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    MIN_REQUIRED_WORKERS: int = _env_int("MIN_REQUIRED_WORKERS", 1)
+
+    WORKER_HEARTBEAT_WARNING_SECONDS: float = _env_float("WORKER_HEARTBEAT_WARNING_SECONDS", 30.0)
+    WORKER_HEARTBEAT_CRITICAL_SECONDS: float = _env_float("WORKER_HEARTBEAT_CRITICAL_SECONDS", 45.0)
+    WORKER_RECORD_RETENTION_SECONDS: float = _env_float("WORKER_RECORD_RETENTION_SECONDS", 3600.0)
+
+    SPOOL_WARN_PCT: float = _env_float("SPOOL_WARN_PCT", 70.0)
+    SPOOL_CRITICAL_PCT: float = _env_float("SPOOL_CRITICAL_PCT", 90.0)
+
+    WS_DELIVERY_LAG_WARN_SECONDS: float = _env_float("WS_DELIVERY_LAG_WARN_SECONDS", 5.0)
+    WS_DELIVERY_LAG_CRITICAL_SECONDS: float = _env_float("WS_DELIVERY_LAG_CRITICAL_SECONDS", 15.0)
+    WS_ACTIVE_CONSUMER_WINDOW_SECONDS: int = _env_int("WS_ACTIVE_CONSUMER_WINDOW_SECONDS", 3600)
+
+    API_ERROR_RATE_WARN_PCT: float = _env_float("API_ERROR_RATE_WARN_PCT", 5.0)
+    API_ERROR_RATE_CRITICAL_PCT: float = _env_float("API_ERROR_RATE_CRITICAL_PCT", 15.0)
+    API_ERROR_RATE_MIN_REQUESTS: int = _env_int("API_ERROR_RATE_MIN_REQUESTS", 20)
+    AUTH_FAILURE_ALERT_THRESHOLD: int = _env_int("AUTH_FAILURE_ALERT_THRESHOLD", 10)
+    AUTH_FAILURE_ALERT_WINDOW_SECONDS: int = _env_int("AUTH_FAILURE_ALERT_WINDOW_SECONDS", 300)
+    ALERT_DEDUP_WINDOW_SECONDS: int = _env_int("ALERT_DEDUP_WINDOW_SECONDS", 300)
+    OPERATIONAL_ALERT_WEBHOOK_URL: str = os.getenv(
+        "OPERATIONAL_ALERT_WEBHOOK_URL", ""
+    ).strip()
+    OPERATIONAL_ALERT_WEBHOOK_SECRET: str = os.getenv(
+        "OPERATIONAL_ALERT_WEBHOOK_SECRET", ""
+    ).strip()
 
     # Model & Schema Versioning (single source: packages/version.py)
     MODEL_VERSION: str = MODEL_VERSION
     FEATURE_SCHEMA_VERSION: str = FEATURE_SCHEMA_VERSION
     MODEL_PATH: str = os.getenv("MODEL_PATH", "")
     THRESHOLDS_PATH: str = os.getenv("THRESHOLDS_PATH", "")
+
+    # Optional detection heuristic feature flags (disabled by default until validated on real-human cohorts)
+    ENABLE_GHOST_CURSOR_HEURISTIC: bool = resolve_bool_setting(
+        "ENABLE_GHOST_CURSOR_HEURISTIC", False
+    )
 
     # Classification thresholds
     CONFIDENCE_THRESHOLD: float = 60.0  # Below this → UNCERTAIN
@@ -274,6 +348,24 @@ _NUMERIC_ENV = {
     "MFA_VERIFY_MAX_ATTEMPTS": (int, 1, 100),
     "PORT": (int, 1, 65535),
     "TELEMETRY_RETENTION_DAYS": (int, 1, 3650),
+    # Main (PR #5/#6) observability / spool / alerting numerics.
+    "REALTIME_MIN_RECOVERY_HOURS": (int, 1, 365 * 24),
+    "WS_ACTIVE_RECOVERY_WINDOW_HOURS": (int, 1, 365 * 24),
+    "MIN_REQUIRED_WORKERS": (int, 1, 1000),
+    "WORKER_HEARTBEAT_WARNING_SECONDS": (float, 0.1, 86400.0),
+    "WORKER_HEARTBEAT_CRITICAL_SECONDS": (float, 0.1, 86400.0),
+    "WORKER_RECORD_RETENTION_SECONDS": (float, 1.0, 30 * 86400.0),
+    "SPOOL_WARN_PCT": (float, 0.1, 100.0),
+    "SPOOL_CRITICAL_PCT": (float, 0.1, 100.0),
+    "WS_DELIVERY_LAG_WARN_SECONDS": (float, 0.001, 86400.0),
+    "WS_DELIVERY_LAG_CRITICAL_SECONDS": (float, 0.001, 86400.0),
+    "WS_ACTIVE_CONSUMER_WINDOW_SECONDS": (int, 1, 30 * 86400),
+    "API_ERROR_RATE_WARN_PCT": (float, 0.001, 100.0),
+    "API_ERROR_RATE_CRITICAL_PCT": (float, 0.001, 100.0),
+    "API_ERROR_RATE_MIN_REQUESTS": (int, 1, 1000000),
+    "AUTH_FAILURE_ALERT_THRESHOLD": (int, 1, 100000),
+    "AUTH_FAILURE_ALERT_WINDOW_SECONDS": (int, 1, 86400),
+    "ALERT_DEDUP_WINDOW_SECONDS": (int, 1, 30 * 86400),
 }
 # Flags the app reads through resolve_bool_setting / mailer / auth helpers,
 # which honour true/1/yes/on.
@@ -281,11 +373,14 @@ _RESOLVE_BOOL_FLAGS = (
     "ENABLE_DEMO_SEED", "DEMO_MODE", "ALLOW_PRIVATE_WEBHOOKS",
     "ALLOW_INSECURE_WEBHOOKS", "ALLOW_ANONYMOUS_INGEST",
     "ENFORCE_SUPER_ADMIN_MFA", "SMTP_USE_TLS", "SMTP_USE_SSL",
+    "METRICS_ALLOW_ADMIN_AUTH", "PROTECT_READYZ", "REQUIRE_ACTIVE_WORKER",
+    "REQUIRE_PERSISTENT_SPOOL",
 )
 # Flags the app reads with strict true/1 semantics only.
 _STRICT_BOOL_FLAGS = ("DEBUG", "COOKIE_SECURE", "TRUST_PROXY_HEADERS")
 _OTHER_SECRET_ENV = (
     "AGENT_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "METRICS_AUTH_TOKEN", "OPERATIONAL_ALERT_WEBHOOK_SECRET",
     "GEMINI_API_KEY", "GOOGLE_API_KEY", "MODEL_API_KEY",
 )
 _PRODUCTION_NAMES = frozenset({"production", "prod"})

@@ -46,7 +46,7 @@ automatically.
   the new version. Startup also runs additive, lock-guarded
   `create_all` + column/index backfill and stamps the Alembic revision —
   idempotent, but it is not a substitute for reviewing migrations.
-  Head on `main` is `0005_durable_ws_delivery`.
+  Head on `main` is `0006_observability_alerts`.
 - Rollback: redeploy the previous image tag. If the release ran a
   migration, check its downgrade first (`alembic downgrade <rev>` can be
   destructive — the backup from step 5 is the real rollback). Model

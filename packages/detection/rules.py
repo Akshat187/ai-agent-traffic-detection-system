@@ -108,14 +108,65 @@ class RuleEngine:
             flags.append("SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE")
 
         # 3b. Untrusted synthetic DOM events (isTrusted === false) or programmatic input injection
+        # Ratio thresholds alone are dilutable: a stealth humanizer that
+        # script-sets one field (1 untrusted/programmatic event) and then
+        # types 86 keys organically scores ratio 0.011 and evaded both
+        # rules (real dev/test misses, risk 0.0). Absolute counts close
+        # that hole, tiered by false-positive risk:
+        #  - same-event synthetic value-set (>=1): one keyboard event that
+        #    is itself untrusted + programmatic with value-set/insert
+        #    evidence (synthetic_input_injection_count, features.py).
+        #    Session-wide untrusted+programmatic aggregation is NOT used:
+        #    a synthetic site click plus trusted autofill, or a single
+        #    synthetic keydown with no insertion, must not combine into
+        #    "injection". Even same-event evidence is not conclusive —
+        #    extension password-manager fills and site prefill share the
+        #    signature — so the engine caps an uncorroborated diluted
+        #    flag at UNCERTAIN/challenge rather than AUTOMATION.
+        #  - programmatic only, trusted: multi-char insert can be
+        #    autofill / password manager / IME / dictation, so it is
+        #    supporting evidence only and never floors the score.
+        #  - untrusted only: site JS may dispatch synthetic clicks, so
+        #    supporting evidence only.
         untrusted_ratio = features.get("untrusted_event_ratio", 0.0)
         prog_input_ratio = features.get("programmatic_input_ratio", 0.0)
+        untrusted_count = features.get(
+            "untrusted_event_count", 1 if untrusted_ratio > 0 else 0
+        )
+        prog_count = features.get(
+            "programmatic_input_count",
+            round(prog_input_ratio * key_count) if key_count else (1 if prog_input_ratio > 0 else 0),
+        )
+        # No aggregate fallback: feature dicts without the same-event
+        # count (legacy/hand-built) get no diluted flag, fail-safe
+        # against the aggregation false positive.
+        synthetic_injection_count = features.get("synthetic_input_injection_count", 0) or 0
+        diluted_synthetic_injection = (
+            synthetic_injection_count >= 1
+            and untrusted_ratio <= 0.30
+            and prog_input_ratio <= 0.50
+        )
         if untrusted_ratio > 0.30:
             risk += 35.0
             flags.append("UNTRUSTED_SYNTHETIC_EVENTS")
+        elif diluted_synthetic_injection:
+            risk += 35.0
+            flags.append("UNTRUSTED_SYNTHETIC_EVENTS")
+            flags.append("DILUTED_SYNTHETIC_INPUT_INJECTION")
+        elif untrusted_count >= 1:
+            risk += 15.0
+            flags.append("SINGLE_UNTRUSTED_EVENT")
         if prog_input_ratio > 0.50:
             risk += 25.0
             flags.append("PROGRAMMATIC_INPUT_INJECTION")
+        elif diluted_synthetic_injection:
+            risk += 25.0
+            flags.append("PROGRAMMATIC_INPUT_INJECTION")
+        elif prog_count >= 1:
+            # Trusted programmatic insert (possible autofill): note it,
+            # add only supporting weight, do not flag as injection.
+            risk += 10.0
+            flags.append("SINGLE_PROGRAMMATIC_INPUT")
 
         # 4. Instantaneous task completion (<300ms with multiple events)
         duration_ms = features.get("duration_ms", 1000.0)
@@ -193,7 +244,60 @@ class RuleEngine:
             mitigations.append("NATURAL_COGNITIVE_DWELL_TIME")
 
         rule_score = max(0.0, min(100.0, risk))
+        if synthetic_injection_count >= 1:
+            # Human mitigations above (ghost-cursor micro-jitter, organic
+            # keystroke variation, dwell) can subtract ~85 points and
+            # clamp same-event synthetic evidence back to 0 — exactly how
+            # the stealth humanizer scored risk 0.0. Curved mouse paths
+            # do not explain away a script-set input event, so floor the
+            # score at the engine's medium threshold. The floor applies
+            # at every ratio, not only the diluted band, so crossing
+            # 0.30/0.50 upward cannot drop the rule score 35 -> 0.
+            # Consequence is the engine's call: strong HUMAN ML rescues,
+            # uncorroborated diluted evidence caps at UNCERTAIN.
+            rule_score = max(rule_score, 35.0)
         return round(rule_score, 2), flags, mitigations
+
+    def evaluate_detailed(self, features: Dict[str, Any]) -> Dict[str, Any]:
+        """Same scoring as evaluate(), plus applied points and clamp transparency."""
+        score, flags, mitigations = self.evaluate(features)
+        points_by_code = {
+            "DOM_CLICKS_WITHOUT_MOUSE_TRAJECTORY": self.config["zero_mouse_with_clicks_penalty"],
+            "ABNORMAL_LINEAR_MOUSE_PATH": self.config["perfect_straightness_penalty"],
+            "SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE": self.config["uniform_keystrokes_penalty"],
+            "UNTRUSTED_SYNTHETIC_EVENTS": 35.0,
+            "PROGRAMMATIC_INPUT_INJECTION": 25.0,
+            "IMPOSSIBLE_SUB_SECOND_TASK_COMPLETION": self.config["instant_completion_penalty"],
+            "SUPERHUMAN_FIRST_ACTION_LATENCY": self.config["superhuman_reaction_penalty"],
+            "PLANNING_PAUSE_DELIBERATION_PATTERN": 0.0,
+            "SEGMENTED_GOAL_DIRECTED_TRAJECTORY": 0.0,
+            "ARTIFICIAL_GAUSSIAN_JITTER_DETECTED": 35.0,
+            "LLM_TOKEN_INFERENCE_DELIBERATION_CADENCE": 0.0,
+            "AUTOMATION_BROWSER_ENV_DETECTED": self.config["webdriver_supporting_penalty"],
+            "NOTE_ENV_SIGNAL_SUPPORTING_ONLY": 0.0,
+            "MOBILE_TOUCH_INTERACTION": 0.0,
+            "ACCESSIBILITY_KEYBOARD_NAVIGATION": 0.0,
+            "NATURAL_MOUSE_MICRO_JITTER_DETECTED": -self.config["human_micro_correction_bonus"],
+            "FITTS_LAW_HOMING_DECELERATION_DETECTED": -20.0,
+            "ORGANIC_KEYSTROKE_TIMING_VARIATION": -self.config["human_keystroke_jitter_bonus"],
+            "NATURAL_COGNITIVE_DWELL_TIME": -self.config["human_dwell_bonus"],
+        }
+        contributions = [
+            {"code": code, "kind": "flag", "points": float(points_by_code.get(code, 0.0))}
+            for code in flags
+        ] + [
+            {"code": code, "kind": "mitigation", "points": float(points_by_code.get(code, 0.0))}
+            for code in mitigations
+        ]
+        raw_score = round(sum(item["points"] for item in contributions), 2)
+        return {
+            "score": score,
+            "raw_score": raw_score,
+            "clamp_adjustment": round(score - raw_score, 2),
+            "flags": flags,
+            "mitigations": mitigations,
+            "contributions": contributions,
+        }
 
 
 
