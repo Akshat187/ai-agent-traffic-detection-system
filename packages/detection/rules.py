@@ -267,6 +267,8 @@ class RuleEngine:
             "SYNTHETIC_UNIFORM_KEYSTROKE_CADENCE": self.config["uniform_keystrokes_penalty"],
             "UNTRUSTED_SYNTHETIC_EVENTS": 35.0,
             "PROGRAMMATIC_INPUT_INJECTION": 25.0,
+            "SINGLE_UNTRUSTED_EVENT": 15.0,
+            "SINGLE_PROGRAMMATIC_INPUT": 10.0,
             "IMPOSSIBLE_SUB_SECOND_TASK_COMPLETION": self.config["instant_completion_penalty"],
             "SUPERHUMAN_FIRST_ACTION_LATENCY": self.config["superhuman_reaction_penalty"],
             "PLANNING_PAUSE_DELIBERATION_PATTERN": 0.0,

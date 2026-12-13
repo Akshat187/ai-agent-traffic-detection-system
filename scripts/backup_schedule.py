@@ -45,10 +45,13 @@ def run_backup_schedule(backup_dir: Path, keep: int, *, dry_run: bool = False,
     if keep < 1:
         raise ValueError("BACKUP_KEEP must be >= 1")
     backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%S%fZ")
     output = backup_dir / f"sentinel-{stamp}.db"
     lock_path = backup_dir / ".backup_schedule.lock"
-    with open(lock_path, "w") as lock_fh:
+    if lock_path.is_symlink():
+        raise RuntimeError("backup lock path is a symlink; refusing")
+    _lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(_lock_fd, "r+") as lock_fh:
         try:
             fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

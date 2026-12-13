@@ -86,7 +86,7 @@ def get_overview_stats(
                        description="Rolling UTC window ending now; 'all' = all history up to now"),
     include_low_signal: bool = Query(False, description="Whether to include low-signal/near-empty sessions in overview stats"),
     include_synthetic: Optional[bool] = Query(None, description="Explicitly include synthetic sessions when DEMO_MODE=false"),
-    admin: AdminPrincipal = Depends(require_any_permission("sites.read", "sessions.read")),
+    admin: AdminPrincipal = Depends(require_any_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
     """Computes aggregated dashboard metrics scoped to authorized websites."""
@@ -244,7 +244,7 @@ def get_feedback_stats(
     range_: str = Query("all", alias="range", pattern="^(15m|1h|24h|7d|all)$",
                         description="Rolling UTC window on session created_at ending now; 'all' = all history up to now"),
     include_synthetic: Optional[bool] = Query(None, description="Include synthetic feedback (default: included for API compatibility, disclosed via synthetic_included_count; dashboard passes false; source=DEMO always includes)"),
-    admin: AdminPrincipal = Depends(require_any_permission("sites.read", "sessions.read")),
+    admin: AdminPrincipal = Depends(require_any_permission("sessions.read")),
     db: Session = Depends(get_db),
 ):
     """

@@ -144,7 +144,7 @@ class Settings(BaseModel):
     # Anonymous ingest (no site_id, no API key) bypasses per-site origin
     # policy; opt in explicitly only for legacy collectors.
     ALLOW_ANONYMOUS_INGEST: bool = resolve_bool_setting("ALLOW_ANONYMOUS_INGEST", False)
-    MAX_REQUEST_BODY_BYTES: int = int(os.getenv("MAX_REQUEST_BODY_BYTES", str(4 * 1024 * 1024)))
+    MAX_REQUEST_BODY_BYTES: int = _env_int("MAX_REQUEST_BODY_BYTES", 4 * 1024 * 1024)
 
     # Demo seeding & analytics separation (safe production defaults: both disabled)
     ENABLE_DEMO_SEED: bool = resolve_bool_setting("ENABLE_DEMO_SEED", False)
@@ -384,6 +384,7 @@ _NUMERIC_ENV = {
     "AUTH_FAILURE_ALERT_THRESHOLD": (int, 1, 100000),
     "AUTH_FAILURE_ALERT_WINDOW_SECONDS": (int, 1, 86400),
     "ALERT_DEDUP_WINDOW_SECONDS": (int, 1, 30 * 86400),
+    "MAX_REQUEST_BODY_BYTES": (int, 1024, 1024 * 1024 * 1024),
 }
 # Flags the app reads through resolve_bool_setting / mailer / auth helpers,
 # which honour true/1/yes/on.
@@ -584,17 +585,11 @@ def _validate_https_origins(name: str, raw: str, fail) -> None:
 
 
 def _infer_production(env: dict) -> bool:
-    names = [env.get(key, "").strip().lower()
-             for key in ("ENVIRONMENT", "APP_ENV")]
-    names = [name for name in names if name]
-    if names:
-        # An explicit production marker in either variable wins (fail-closed
-        # on conflicting ENVIRONMENT/APP_ENV values); empty ENVIRONMENT
-        # falls through to APP_ENV.
-        return any(name in _PRODUCTION_NAMES for name in names)
-    railway = [env.get(key, "").strip().lower() for key in
-               ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME")]
-    return any(name in _PRODUCTION_NAMES for name in railway)
+    names = [env.get(key, "").strip().lower() for key in
+             ("ENVIRONMENT", "APP_ENV", "RAILWAY_ENVIRONMENT",
+              "RAILWAY_ENVIRONMENT_NAME")]
+    # Any production marker in any variable wins (fail-closed).
+    return any(name in _PRODUCTION_NAMES for name in names if name)
 
 
 def validate_deployment_config(env=None, *, production=None) -> dict:
@@ -794,6 +789,25 @@ def validate_deployment_config(env=None, *, production=None) -> dict:
         warnings.append(
             "DATABASE_URL is SQLite in production: only acceptable on a "
             "persistent volume with scheduled backups (see DEPLOYMENT.md)")
+    if production:
+        from urllib.parse import urlsplit as _urlsplit
+        _db = env.get("DATABASE_URL", "").strip()
+        if not _db:
+            fail("DATABASE_URL must be set explicitly in production")
+        else:
+            _parts = _urlsplit(_db)
+            if _parts.scheme not in ("postgresql", "postgresql+psycopg", "postgres", "sqlite", "sqlite+pysqlite") or (_parts.scheme.startswith("postgres") and not (_parts.hostname and _parts.path.strip("/"))):
+                fail("DATABASE_URL must be a parseable postgresql:// URL with host and database in production")
+        _redis = env.get("REDIS_URL", "").strip()
+        if _redis:
+            _rp = _urlsplit(_redis)
+            if _rp.scheme not in ("redis", "rediss") or not _rp.hostname:
+                fail("REDIS_URL must be a parseable redis:// or rediss:// URL in production")
+        _spool = env.get("WS_DB_SPOOL_DIR", "").strip()
+        if not _spool or not _spool.startswith("/") or _spool.startswith(("/tmp/", "/var/tmp/")) or _spool in ("/tmp", "/var/tmp"):
+            fail("WS_DB_SPOOL_DIR must be an absolute persistent path (not system temp) in production")
+        if _truthy(env.get("PROTECT_READYZ", "")):
+            fail("PROTECT_READYZ must be false when the platform healthcheck probes /readyz unauthenticated")
     if production and not env.get("REDIS_URL", "").strip():
         warnings.append(
             "REDIS_URL unset: rate limits/replay state are per-process; "

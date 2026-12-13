@@ -209,8 +209,13 @@ def _is_persistent_spool_path(path: str) -> bool:
     """
     if not path:
         return False
-    norm = os.path.abspath(path)
-    return norm not in (_default_temp_spool_dir(), _system_temp_dir())
+    if not os.path.isabs(path):
+        return False
+    norm = os.path.realpath(path)
+    # Explicitly configured absolute dirs count as persistent-configured;
+    # production validator separately forbids system-temp spool paths.
+    return norm not in (os.path.realpath(_default_temp_spool_dir()),
+                        os.path.realpath(_system_temp_dir()))
 
 
 def _resolve_raw_spool_dir_config(override: Optional[str] = None) -> str:
@@ -918,6 +923,17 @@ class ConnectionManager:
                     existing_ids.add(eid)
                     loaded += 1
             if corrupt_lines > 0:
+                # Rewrite clean spool so a crash-truncated final line cannot
+                # poison the next append (which would join the partial line).
+                try:
+                    tmp_path = path + ".rewrite"
+                    with open(tmp_path, "w", encoding="utf-8") as out:
+                        for item in self._pending_db_spool:
+                            out.write(json.dumps(item, separators=(",", ":")) + "\n")
+                        out.flush(); os.fsync(out.fileno())
+                    os.replace(tmp_path, path)
+                except Exception:
+                    pass
                 logger.warning(
                     "ws_disk_spool_corrupt_lines_skipped count=%d path=%s",
                     corrupt_lines,

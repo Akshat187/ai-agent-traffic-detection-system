@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/static/dashboard.css?v=20261130d">
 </head>
 <body class="min-h-screen flex bg-[#101827] text-slate-100 antialiased selection:bg-blue-500 selection:text-white relative">
+  <a href="#main-content" class="skip-link">Skip to main content</a>
 
   <!-- Subtle Interactive Neural Constellation Background -->
   <canvas id="soc-constellation-canvas" class="fixed inset-0 w-full h-full pointer-events-none z-0 opacity-45" aria-hidden="true"></canvas>
@@ -44,14 +45,14 @@
       <nav class="space-y-3.5" aria-label="Main Navigation">
         <!-- OVERVIEW -->
         <div class="space-y-1">
-          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Overview</div>
+          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Monitoring</div>
           <button class="sidebar-nav-item nav-tab active" data-target="tab-overview">
             <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0"></i>
             <span>Overview Dashboard</span>
           </button>
           <button class="sidebar-nav-item nav-tab" data-target="tab-sessions">
             <i data-lucide="activity" class="w-4 h-4 shrink-0"></i>
-            <span>Live Monitor</span>
+            <span>Live Traffic</span>
           </button>
           <button class="sidebar-nav-item nav-tab" data-target="tab-explorer">
             <i data-lucide="search" class="w-4 h-4 shrink-0"></i>
@@ -61,7 +62,7 @@
 
         <!-- DETECTION -->
         <div class="space-y-1">
-          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Detection</div>
+          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Threat Intelligence</div>
           <button class="sidebar-nav-item nav-tab" data-target="tab-explorer" data-focus="layers">
             <i data-lucide="layers" class="w-4 h-4 shrink-0"></i>
             <span>Detection Analysis</span>
@@ -78,7 +79,7 @@
 
         <!-- INTELLIGENCE -->
         <div class="space-y-1">
-          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Intelligence</div>
+          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Model Intelligence</div>
           <button class="sidebar-nav-item nav-tab" data-target="tab-experiments" data-any-perm="experiments.read,experiments.run">
             <i data-lucide="flask-conical" class="w-4 h-4 shrink-0"></i>
             <span>Benchmark Lab</span>
@@ -91,7 +92,7 @@
 
         <!-- ADMINISTRATION -->
         <div class="space-y-1">
-          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Administration</div>
+          <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Management</div>
           <button class="sidebar-nav-item nav-tab" data-target="tab-sites" data-perm="sites.read">
             <i data-lucide="globe" class="w-4 h-4 shrink-0"></i>
             <span>Sites &amp; SDK</span>
@@ -176,7 +177,7 @@
 
           <div class="relative w-44 xl:w-60 hidden sm:block">
             <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-            <input id="topbar-session-search" type="text" placeholder="Search sessions (ses_...)" class="w-full bg-[#111a2b] border border-slate-700/50 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
+            <input id="topbar-session-search" aria-label="Search sessions" type="text" placeholder="Search sessions (ses_...)" class="w-full bg-[#111a2b] border border-slate-700/50 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
           </div>
         </div>
 
@@ -186,14 +187,14 @@
           <div class="hidden md:flex blister-pack-tray text-xs">
             <label class="blister-cell">
               <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Site</span>
-              <select id="global-site-select" class="bg-transparent border-0 text-xs text-slate-100 font-medium focus:outline-none max-w-[9.5rem] cursor-pointer">
+              <select id="global-site-select" aria-label="Site filter" class="bg-transparent border-0 text-xs text-slate-100 font-medium focus:outline-none max-w-[9.5rem] cursor-pointer">
                 <option value="ALL">All Sites</option>
-                <option value="site_meridian_prod">Meridian Honey-Suite</option>
+                
               </select>
             </label>
             <label class="blister-cell">
               <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Source</span>
-              <select id="global-source-select" class="bg-transparent border-0 text-xs text-slate-100 font-medium focus:outline-none max-w-[8rem] cursor-pointer">
+              <select id="global-source-select" aria-label="Source filter" class="bg-transparent border-0 text-xs text-slate-100 font-medium focus:outline-none max-w-[8rem] cursor-pointer">
                 <option value="ALL">All Sources</option>
                 <option value="LIVE">Live SDK</option>
                 <option value="DEMO">Demo / Synthetic</option>
@@ -254,7 +255,7 @@
     </header>
 
     <!-- Main Workspace -->
-    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <main id="main-content" tabindex="-1" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
 
       <!-- Mandatory Super Admin MFA Alert Banner -->
       <div id="mfa-required-banner" class="hidden soc-card p-4 border-amber-500/40 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -279,7 +280,7 @@
         <!-- Page Header & Time Range Controls -->
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h1 class="text-xl font-bold text-white tracking-tight">Overview Dashboard</h1>
+            <h1 class="text-xl font-bold text-white tracking-tight">Security Overview</h1>
             <p class="text-xs text-slate-400 mt-0.5">Real-time behavioral traffic classification, risk posture, and active threats.</p>
           </div>
           <div class="flex items-center gap-2 flex-wrap">
@@ -304,8 +305,15 @@
           </div>
         </div>
 
-        <!-- 4 Focused KPI Cards with Sparklines & Tooltips -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="attention-strip" role="status" aria-live="polite" aria-label="Analyst attention summary">
+          <span class="attention-item"><i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i><span>Engine</span><strong id="attn-engine">Checking…</strong></span>
+          <span class="attention-item"><i data-lucide="radio" class="w-4 h-4 text-blue-400"></i><span>Live stream</span><strong id="attn-ws">Connecting…</strong></span>
+          <button type="button" class="attention-item attention-action" onclick="document.querySelector('[data-target=\'tab-sessions\']').click()"><i data-lucide="shield-alert" class="w-4 h-4 text-red-400"></i><span>High-risk</span><strong id="attn-highrisk">—</strong></button>
+          <button type="button" class="attention-item attention-action" onclick="document.querySelector('[data-target=\'tab-sessions\']').click()"><i data-lucide="help-circle" class="w-4 h-4 text-slate-300"></i><span>Needs review (uncertain)</span><strong id="attn-uncertain">—</strong></button>
+        </div>
+
+        <!-- KPI Cards with Sparklines & Tooltips -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 kpi-grid">
           <!-- KPI 1: Total Sessions -->
           <div class="soc-card p-5 space-y-3">
             <div class="flex items-center justify-between">
@@ -360,7 +368,12 @@
             </div>
           </div>
 
-          <!-- KPI 4: Detection Confidence -->
+          <div class="soc-card kpi-card kpi-uncertain p-5 space-y-3">
+            <div class="flex items-center justify-between"><span class="text-xs font-medium text-slate-400">Uncertain — needs review</span><i data-lucide="help-circle" class="w-4 h-4 text-slate-300"></i></div>
+            <div><div class="text-2xl font-bold text-slate-200 font-mono tracking-tight" id="stat-uncertain">0 (0%)</div>
+            <div class="text-[11px] text-slate-400 mt-1">Weak or conflicting signals</div></div>
+          </div>
+          <!-- KPI 5: Detection Confidence -->
           <div class="soc-card p-5 space-y-3">
             <div class="flex items-center justify-between">
               <span class="text-xs font-medium text-slate-400 flex items-center gap-1">
@@ -496,7 +509,7 @@
               <p class="text-xs text-slate-400">Click any row to open full 5-layer session investigation.</p>
             </div>
             <button type="button" onclick="document.querySelector('[data-target=\'tab-sessions\']').click()" class="text-xs text-blue-400 hover:text-blue-300 font-semibold flex items-center gap-1 transition">
-              <span>Live Monitor</span>
+              <span>Live Traffic</span>
               <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
             </button>
           </div>
@@ -531,7 +544,7 @@
         <div class="soc-card p-6 space-y-4">
           <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div>
-              <h1 class="text-lg font-bold text-white">Live Monitor</h1>
+              <h1 class="text-lg font-bold text-white">Live Traffic</h1>
               <p class="text-xs text-slate-400">Compact real-time session feed. Click any row for forensic investigation.</p>
             </div>
 
@@ -539,12 +552,12 @@
               <!-- Blister-Pack Filter Controls -->
               <div class="blister-pack-tray text-xs flex-wrap">
                 <div class="blister-cell">
-                  <select id="session-filter-site" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer" title="Filter by Site">
+                  <select id="session-filter-site" aria-label="Filter by site" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer" title="Filter by Site">
                     <option value="ALL">All Sites</option>
                   </select>
                 </div>
                 <div class="blister-cell">
-                  <select id="session-filter-source" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer" title="Filter by Source">
+                  <select id="session-filter-source" aria-label="Filter by source" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer" title="Filter by Source">
                     <option value="ALL">All Sources</option>
                     <option value="LIVE">Live SDK</option>
                     <option value="DEMO">Demo / Synthetic</option>
@@ -554,7 +567,7 @@
                   </select>
                 </div>
                 <div class="blister-cell">
-                  <select id="session-filter-class" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer">
+                  <select id="session-filter-class" aria-label="Filter by classification" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer">
                     <option value="ALL">All Classifications</option>
                     <option value="HUMAN">Human Only</option>
                     <option value="TRADITIONAL_AUTOMATION">Automation Only</option>
@@ -563,16 +576,18 @@
                   </select>
                 </div>
                 <div class="blister-cell">
-                  <select id="session-sort-select" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer" title="Sort sessions">
+                  <select id="session-sort-select" aria-label="Sort sessions" class="bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer" title="Sort sessions">
                     <option value="recent">Sort: Most Recent</option>
                     <option value="risk_desc">Sort: Highest Risk</option>
                   </select>
                 </div>
               </div>
 
-              <input type="text" id="session-search-input" placeholder="Search Session ID / Page / Task..." 
+              <input type="text" id="session-search-input" aria-label="Search sessions" placeholder="Search Session ID / Page / Task..." 
                      class="bg-[#111a2b] border border-slate-700/60 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 w-52 focus:outline-none focus:border-blue-500">
 
+              <button id="live-pause-btn" type="button" aria-pressed="false" class="px-3 py-1.5 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 rounded-lg text-xs font-medium text-slate-200 transition">Pause live</button>
+              <span id="live-feed-status" class="text-[11px] font-mono text-emerald-400" role="status">● Live</span>
               <button id="refresh-sessions-btn" class="px-3 py-1.5 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 rounded-lg text-xs font-medium text-slate-200 transition">
                 Refresh
               </button>
@@ -735,7 +750,7 @@
             <!-- Why was this classified? -->
             <div class="soc-card p-5 space-y-3">
               <h3 class="text-sm font-semibold text-white">Why was this classified?</h3>
-              <p id="explorer-explanation-text" class="text-xs text-slate-300 leading-relaxed">
+              <p id="explorer-explanation-text" aria-live="polite" class="text-xs text-slate-300 leading-relaxed">
                 Select a session to see detailed model rationale and kinematic indicators.
               </p>
               <div class="pt-2 border-t border-slate-700/50 text-[11px] space-y-1 font-mono text-slate-300" id="explorer-signals-list"></div>
@@ -1036,7 +1051,7 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 kpi-grid">
           <div class="soc-card p-5 space-y-2">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs text-slate-400">API Cluster</span>

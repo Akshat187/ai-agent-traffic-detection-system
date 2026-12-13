@@ -80,9 +80,12 @@ def load_thresholds(thresholds_path: Optional[Path] = None) -> Dict[str, float]:
                 loaded = json.load(fp)
             if isinstance(loaded, dict):
                 src = loaded.get("thresholds", loaded)
+                import math as _math
                 for k, v in src.items():
-                    if k in cfg and isinstance(v, (int, float)):
-                        cfg[k] = float(v)
+                    if k in cfg and isinstance(v, (int, float)) and not isinstance(v, bool):
+                        fv = float(v)
+                        if _math.isfinite(fv) and 0.0 <= fv <= 10000.0:
+                            cfg[k] = fv
         except Exception:
             pass
     return cfg
@@ -1149,9 +1152,10 @@ class DecisionEngine:
                 contributing_signals.append(
                     "Automated browser environment combined with agentic behavioral profile"
                 )
-            elif ml_pred == "TRADITIONAL_AUTOMATION" or ml_conf >= 72.0:
+            elif ml_pred == "TRADITIONAL_AUTOMATION":
                 final_verdict = "TRADITIONAL_AUTOMATION"
-                confidence = round(min(92.0, max(58.0, calibrated_conf)), 1)
+                _target = (ml_probs.get("TRADITIONAL_AUTOMATION", 0.0) * 100.0) if ml_probs else calibrated_conf
+                confidence = round(min(92.0, max(52.0, _target)), 1)
                 risk_score = max(50.0, risk_score)
                 if ml_pred != "TRADITIONAL_AUTOMATION":
                     override_reason = "webdriver_with_ambiguous_behavior"
@@ -1197,13 +1201,14 @@ class DecisionEngine:
         elif (
             strong_human_ml
             or (risk_score <= th["human_max_risk_score"] and rule_score < th["human_max_rule_score"] and ml_pred == "HUMAN")
-            or is_keyboard_human
-            or is_touch_human
+            or ((is_keyboard_human or is_touch_human)
+                and not (ml_pred == "TRADITIONAL_AUTOMATION" and ml_conf >= 97.0))
         ):
             final_verdict = "HUMAN"
             c_target = ml_probs.get("HUMAN", calibrated_conf / 100.0) * 100.0 if ml_probs else calibrated_conf
             heuristic_conf = min(98.0, max(68.0, 100.0 - (risk_score * 1.1)))
-            confidence = round(min(98.0, max(68.0, (c_target * 0.65) + (heuristic_conf * 0.35))), 1)
+            _floor = 68.0 if ml_pred == "HUMAN" else 55.0
+            confidence = round(min(98.0, max(_floor, (c_target * 0.65) + (heuristic_conf * 0.35))), 1)
             if ml_pred != "HUMAN":
                 override_reason = "touch_human_safeguard" if is_touch_human else "keyboard_human_safeguard"
 

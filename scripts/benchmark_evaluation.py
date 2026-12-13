@@ -163,7 +163,7 @@ def run_benchmark(split: str = "dev", report_path: Path = None):
         idx = cls_to_idx[cls]
         tp = confusion[idx][idx]
         fp = sum(confusion[i][idx] for i in range(len(CLASSES)) if i != idx)
-        fn = sum(confusion[idx][j] for j in range(len(CLASSES)) if j != idx)
+        fn = sum(1 for yt, yp in zip(ground_truth, verdicts) if yt == cls and yp != cls)  # UNCERTAIN/other count as FN
         prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
         rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
         f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
