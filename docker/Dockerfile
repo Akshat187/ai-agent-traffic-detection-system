@@ -13,7 +13,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Runtime deps ship as wheels (psycopg[binary], scikit-learn); no compiler
-# or curl needed in the production image.
+# or curl needed in the production image. postgresql-client provides
+# pg_dump/pg_restore so scripts/db_ops.py backups work inside the
+# container against managed PostgreSQL.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

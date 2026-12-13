@@ -1,0 +1,25 @@
+# SentinelTrace Railway service configuration (config as code).
+# No secrets belong in this file: set every variable from .env.example in
+# the Railway service Variables tab (or reference the Postgres/Redis
+# service variables, e.g. reference the Postgres service DATABASE_URL variable).
+# A persistent volume must be attached in the dashboard and mounted at
+# /data (config as code cannot declare volumes); set
+# WS_DB_SPOOL_DIR=/data/spool so the WebSocket outage spool survives
+# redeploys. Attach Railway PostgreSQL and Redis services separately.
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "docker/Dockerfile"
+
+[deploy]
+# Release step: run migrations to completion before the new version
+# takes traffic. A migration failure aborts the deploy.
+preDeployCommand = ["alembic upgrade head"]
+# Readiness gate: /readyz is 503 when the database is down and
+# 200-degraded when only Redis has fallen back, so traffic only swaps
+# to a version that can actually serve. Keep PROTECT_READYZ=false or
+# Railway's unauthenticated probe can never pass.
+healthcheckPath = "/readyz"
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3
