@@ -21,7 +21,7 @@ from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm.attributes import flag_modified
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 from packages.database.models import (
     SessionRecord,
@@ -65,6 +65,30 @@ def _fmt_dt(dt: Optional[datetime]) -> Optional[str]:
     return dt.strftime("%Y-%m-%d %H:%M:%S") if dt else None
 
 
+def synthetic_session_condition():
+    """SQL condition matching synthetic sessions by any marker.
+
+    Case-insensitive and portable: ``lower(coalesce(...))`` behaves the same
+    on SQLite and PostgreSQL, unlike bare ``LIKE`` (case-insensitive on
+    SQLite, case-sensitive on PostgreSQL). COALESCE keeps the condition
+    non-NULL so its negation is safe for rows with NULL source/trust.
+    """
+    return or_(
+        SessionRecord.is_synthetic.is_(True),
+        func.coalesce(func.lower(SessionRecord.data_source), "").like("synthetic%"),
+        func.trim(func.coalesce(func.lower(SessionRecord.label_trust), "")) == "synthetic",
+    )
+
+
+def is_synthetic_session(sess) -> bool:
+    """Python twin of synthetic_session_condition() for loaded rows."""
+    return bool(
+        getattr(sess, "is_synthetic", False)
+        or str(getattr(sess, "data_source", "") or "").lower().startswith("synthetic")
+        or str(getattr(sess, "label_trust", "") or "").strip().upper() == "SYNTHETIC"
+    )
+
+
 def apply_source_filter(query, source: Optional[str], *, exclude_synthetic_when_unfiltered: bool = False):
     """Filter sessions by data source.
 
@@ -74,35 +98,21 @@ def apply_source_filter(query, source: Optional[str], *, exclude_synthetic_when_
       - LIVE → non-synthetic / non-demo traffic
       - DEMO → synthetic / demo traffic
       - any exact data_source value (e.g. realtime_sdk, chrome_extension)
+
+    Synthetic matching (flag, ``synthetic*`` data_source in any case, or
+    SYNTHETIC label_trust) is defined once in synthetic_session_condition().
     """
-    if not source or source == "ALL":
+    if not source or source.upper() == "ALL":
         if exclude_synthetic_when_unfiltered:
-            return query.filter(
-                SessionRecord.is_synthetic.isnot(True),
-                or_(
-                    SessionRecord.data_source.is_(None),
-                    ~SessionRecord.data_source.like("synthetic%"),
-                ),
-            )
+            return query.filter(~synthetic_session_condition())
         return query
     key = source.upper()
     if key == "ALL_WITH_DEMO":
         return query
     if key == "LIVE":
-        return query.filter(
-            SessionRecord.is_synthetic.isnot(True),
-            or_(
-                SessionRecord.data_source.is_(None),
-                ~SessionRecord.data_source.like("synthetic%"),
-            ),
-        )
+        return query.filter(~synthetic_session_condition())
     if key == "DEMO":
-        return query.filter(
-            or_(
-                SessionRecord.is_synthetic.is_(True),
-                SessionRecord.data_source.like("synthetic%"),
-            )
-        )
+        return query.filter(synthetic_session_condition())
     return query.filter(SessionRecord.data_source == source)
 
 
