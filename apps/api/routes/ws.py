@@ -1375,6 +1375,10 @@ class ConnectionManager:
                 await asyncio.wait_for(self._bus_task, timeout=2.0)
             except asyncio.TimeoutError:
                 self._bus_task.cancel()
+                try:
+                    await self._bus_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             except Exception as exc:
                 logger.warning("ws_bus_stop_error err=%s", type(exc).__name__)
             self._bus_task = None
@@ -2938,19 +2942,31 @@ class ConnectionManager:
             sync_client = active_redis_client()
             now_mono = time.monotonic()
 
-            if self._pending_db_spool:
-                await asyncio.to_thread(self.flush_pending_db_events_sync)
+            try:
+                if self._pending_db_spool:
+                    await asyncio.to_thread(self.flush_pending_db_events_sync)
 
-            if (now_mono - self._last_retry_check_mono) >= min(
-                1.0, _resolve_ack_timeout()
-            ):
-                self._last_retry_check_mono = now_mono
-                await self.process_ack_retries_once()
+                if (now_mono - self._last_retry_check_mono) >= min(
+                    1.0, _resolve_ack_timeout()
+                ):
+                    self._last_retry_check_mono = now_mono
+                    await self.process_ack_retries_once()
 
-            if (now_mono - self._last_reauth_mono) >= 15.0:
-                self._last_reauth_mono = now_mono
-                if self._ws_revalidators:
-                    await self.revalidate_connections()
+                if (now_mono - self._last_reauth_mono) >= 15.0:
+                    self._last_reauth_mono = now_mono
+                    if self._ws_revalidators:
+                        await self.revalidate_connections()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # A transient failure must never kill the bus loop silently;
+                # heartbeat would otherwise keep reporting a healthy worker
+                # with no realtime delivery.
+                logger.exception("ws_bus_loop_iteration_error err=%s", type(exc).__name__)
+                metrics_registry.record_worker_loop_error()
+                await self._sleep_or_stop(stop_ev, min(backoff, 5.0))
+                backoff = min(backoff * 2.0, 5.0)
+                continue
 
             # Path A: Test-injected synchronous pubsub double (unit failover tests)
             if (
@@ -3035,8 +3051,18 @@ class ConnectionManager:
                 self._pubsub_status = "reconnecting"
             else:
                 self._pubsub_status = "disabled"
-            await self.broadcast_status()
-            await self.poll_db_once()
+            try:
+                await self.broadcast_status()
+                await self.poll_db_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.exception("ws_bus_poll_error err=%s", type(exc).__name__)
+                metrics_registry.record_worker_loop_error()
+                await self._sleep_or_stop(stop_ev, min(backoff, 5.0))
+                backoff = min(backoff * 2.0, 5.0)
+                continue
+            backoff = 0.4
             delay = 0.25 if self.connection_count() > 0 else 1.0
             await self._sleep_or_stop(stop_ev, delay)
 
