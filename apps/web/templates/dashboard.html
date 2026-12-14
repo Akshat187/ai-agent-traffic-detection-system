@@ -317,7 +317,7 @@
         <!-- KPI Cards with Sparklines & Tooltips -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 kpi-grid">
           <!-- KPI 1: Total Sessions -->
-          <div class="soc-card p-5 space-y-3">
+          <div class="soc-card kpi-card tilt-card p-5 space-y-3">
             <div class="flex items-center justify-between">
               <span class="text-xs font-medium text-slate-400">Total sessions analyzed</span>
               <i data-lucide="activity" class="w-4 h-4 text-blue-400"></i>
@@ -331,7 +331,7 @@
           </div>
 
           <!-- KPI 2: AI Agents Detected -->
-          <div class="soc-card p-5 space-y-3">
+          <div class="soc-card kpi-card tilt-card p-5 space-y-3">
             <div class="flex items-center justify-between">
               <span class="text-xs font-medium text-slate-400 flex items-center gap-1">
                 <span>AI agents detected</span>
@@ -351,7 +351,7 @@
           </div>
 
           <!-- KPI 3: High-Risk / Scripted Automation -->
-          <div class="soc-card p-5 space-y-3">
+          <div class="soc-card kpi-card tilt-card p-5 space-y-3">
             <div class="flex items-center justify-between">
               <span class="text-xs font-medium text-slate-400 flex items-center gap-1">
                 <span>High-risk &amp; bots</span>
@@ -370,13 +370,13 @@
             </div>
           </div>
 
-          <div class="soc-card kpi-card kpi-uncertain p-5 space-y-3">
+          <div class="soc-card kpi-card kpi-uncertain tilt-card p-5 space-y-3">
             <div class="flex items-center justify-between"><span class="text-xs font-medium text-slate-400">Uncertain — needs review</span><i data-lucide="help-circle" class="w-4 h-4 text-slate-300"></i></div>
             <div><div class="text-2xl font-bold text-slate-200 font-mono tracking-tight" id="stat-uncertain">0 (0%)</div>
             <div class="text-[11px] text-slate-400 mt-1">Weak or conflicting signals</div></div>
           </div>
           <!-- KPI 5: Detection Confidence -->
-          <div class="soc-card p-5 space-y-3">
+          <div class="soc-card kpi-card tilt-card p-5 space-y-3">
             <div class="flex items-center justify-between">
               <span class="text-xs font-medium text-slate-400 flex items-center gap-1">
                 <span>Detection confidence</span>
@@ -395,6 +395,41 @@
               </div>
             </div>
           </div>
+        </div>
+
+
+        <!-- Logical topology + incident queue (real recent_activity only) -->
+        <div class="soc-hero-grid" aria-label="Topology and incident queue">
+          <section class="soc-card topology-card p-5" aria-labelledby="topology-title">
+            <div class="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h2 id="topology-title" class="text-sm font-semibold text-white">Logical topology</h2>
+                <p class="text-xs text-slate-400">Isometric session map from real telemetry — not geography. Max 24 nodes.</p>
+              </div>
+              <div class="topology-toggle" role="group" aria-label="Topology view">
+                <button type="button" id="topology-map-btn" class="filter-pill active" data-action="topologyView" data-args='["map"]' aria-pressed="true">Map</button>
+                <button type="button" id="topology-list-btn" class="filter-pill" data-action="topologyView" data-args='["list"]' aria-pressed="false">List</button>
+              </div>
+            </div>
+            <div id="topology-map" class="topology-map" role="group" aria-label="Isometric logical topology map"></div>
+            <div id="topology-list" class="topology-list hidden"></div>
+            <div class="severity-legend" aria-label="Severity legend">
+              <span><b class="sev sev-critical" aria-hidden="true">▲</b> Critical ≥85</span>
+              <span><b class="sev sev-high" aria-hidden="true">◆</b> High ≥70</span>
+              <span><b class="sev sev-medium" aria-hidden="true">●</b> Medium ≥35</span>
+              <span><b class="sev sev-low" aria-hidden="true">■</b> Low &lt;35</span>
+            </div>
+          </section>
+          <section class="soc-card incident-card p-5" aria-labelledby="incident-title">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="incident-title" class="text-sm font-semibold text-white">Incident queue</h2>
+                <p class="text-xs text-slate-400">Highest risk first. Hover/focus freezes reordering.</p>
+              </div>
+              <button type="button" id="incident-new-pill" class="incident-new-pill hidden" data-action="applyPendingIncidents" data-args="[]"></button>
+            </div>
+            <div id="incident-queue" class="incident-queue" tabindex="0" aria-label="Incident queue"></div>
+          </section>
         </div>
 
         <!-- 70% / 30% Traffic Intelligence Row -->

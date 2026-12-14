@@ -23,3 +23,18 @@ def test_live_pause_and_accessibility():
 def test_no_external_assets_and_null_task_search():
     assert "https://cdn" not in HTML and "fonts.googleapis" not in HTML
     assert '(s.task || "")' in JS
+
+
+def test_pr20_topology_queue_live_states():
+    for marker in ("Logical topology", "topology-map", "topology-list",
+                   "incident-queue", "incident-new-pill", "tilt-card",
+                   "Critical ≥85", "Map", "List"):
+        assert marker in HTML
+    for marker in ("renderTopologyAndQueue", "slice(0,24)",
+                   "incidentQueueFrozen", "applyPendingIncidents",
+                   'setLiveState("LIVE")', '"DELAYED"', '"DISCONNECTED"',
+                   "prefers-reduced-motion: reduce", "pointer: coarse",
+                   "no fabricated nodes"):
+        assert marker in JS
+    assert ".soc-hero-grid" in CSS and ".topology-node" in CSS
+    assert "@media(max-width:900px)" in CSS and ".incident-card{order:-1}" in CSS
