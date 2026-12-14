@@ -45,6 +45,10 @@ let wsClientId = (() => {
 })();
 let wsReconnectAttempt = 0;
 let wsReconnectTimer = null;
+let lastWsMessageAt = 0;
+let topologySessions = [];
+let pendingIncidentSessions = null;
+let incidentQueueFrozen = false;
 
 let currentUserPrincipal = null;
 let teamUsersCache = [];
@@ -238,6 +242,10 @@ document.addEventListener("DOMContentLoaded", async function () {
     }
   });
 
+  initKpiTilt();
+  const iq=document.getElementById("incident-queue");
+  if(iq){iq.addEventListener("mouseenter",()=>incidentQueueFrozen=true);iq.addEventListener("mouseleave",()=>incidentQueueFrozen=false);iq.addEventListener("focusin",()=>incidentQueueFrozen=true);iq.addEventListener("focusout",()=>incidentQueueFrozen=false);}
+  setInterval(()=>{if(liveWebSocket&&liveWebSocket.readyState===WebSocket.OPEN&&lastWsMessageAt&&Date.now()-lastWsMessageAt>45000)setLiveState("DELAYED");},5000);
   // Setup Event Listeners
   const siteSelect = document.getElementById("global-site-select");
   if (siteSelect) {
@@ -1235,6 +1243,54 @@ async function submitVerification(sessionId, trueLabel, isCorrect) {
   }
 }
 
+
+function severityForRisk(risk){const r=Number(risk)||0;return r>=85?{name:"critical",glyph:"▲"}:r>=70?{name:"high",glyph:"◆"}:r>=35?{name:"medium",glyph:"●"}:{name:"low",glyph:"■"};}
+function topologyView(view){
+  const map=document.getElementById("topology-map"),list=document.getElementById("topology-list");
+  const mb=document.getElementById("topology-map-btn"),lb=document.getElementById("topology-list-btn");
+  if(!map||!list)return; const showList=view==="list";
+  map.classList.toggle("hidden",showList);list.classList.toggle("hidden",!showList);
+  mb?.classList.toggle("active",!showList);lb?.classList.toggle("active",showList);
+  mb?.setAttribute("aria-pressed",String(!showList));lb?.setAttribute("aria-pressed",String(showList));
+}
+function incidentCandidates(sessions){return [...sessions].filter(x=>x&&(Number(x.risk_score)>=35||x.predicted_label==="UNCERTAIN"||x.predicted_label==="AGENTIC_AI")).sort((a,b)=>(Number(b.risk_score)||0)-(Number(a.risk_score)||0)).slice(0,8);}
+function renderIncidentQueue(sessions){
+  const q=document.getElementById("incident-queue");if(!q)return;
+  const rows=incidentCandidates(sessions);
+  q.innerHTML=rows.length?rows.map(x=>{const sev=severityForRisk(x.risk_score);return `<button type="button" class="incident-row" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([x.session_id]))}"><span class="sev sev-${sev.name}" aria-label="${sev.name} severity">${sev.glyph}</span><span><strong>${escapeHTML(String(x.session_id).slice(0,18))}</strong><br><small>${escapeHTML(String(x.predicted_label||"UNKNOWN"))} · ${escapeHTML(String(x.site_id||"default"))}</small></span><span class="incident-meta">risk ${Math.round(Number(x.risk_score)||0)}<br>${Math.round(Number(x.confidence)||0)}%</span></button>`;}).join(""):'<div class="incident-empty">No incidents in current real telemetry.</div>';
+}
+function applyPendingIncidents(){
+  if(!pendingIncidentSessions)return; renderIncidentQueue(pendingIncidentSessions); pendingIncidentSessions=null;
+  document.getElementById("incident-new-pill")?.classList.add("hidden");
+}
+function renderTopologyAndQueue(sessions,bufferQueue=false){
+  topologySessions=Array.isArray(sessions)?sessions.slice(0,24):[];
+  const map=document.getElementById("topology-map"),list=document.getElementById("topology-list");
+  if(map&&list){
+    if(!topologySessions.length){map.innerHTML='<div class="topology-empty">Waiting for real telemetry — no fabricated nodes.</div>';list.innerHTML='<div class="incident-empty">No sessions yet.</div>';}
+    else{
+      map.innerHTML=topologySessions.map((x,i)=>{const sev=severityForRisk(x.risk_score);const col=i%6,row=Math.floor(i/6);const left=10+col*16+(row%2)*4,top=18+row*21;return `<button type="button" class="topology-node" style="left:${left}%;top:${top}%" title="${escapeHTML(String(x.session_id))} risk ${Math.round(Number(x.risk_score)||0)}" aria-label="${sev.name} ${escapeHTML(String(x.predicted_label||"session"))} ${escapeHTML(String(x.session_id))}" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([x.session_id]))}"><span class="iso-tile"></span><span class="node-glyph sev sev-${sev.name}">${sev.glyph}</span><span class="node-label">${escapeHTML(String(x.predicted_label||"SESSION").replace("TRADITIONAL_AUTOMATION","BOT").replace("AGENTIC_AI","AGENT")+" "+Math.round(Number(x.risk_score)||0))}</span></button>`;}).join("");
+      list.innerHTML=topologySessions.map(x=>{const sev=severityForRisk(x.risk_score);return `<button type="button" class="topology-row" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([x.session_id]))}"><span class="sev sev-${sev.name}">${sev.glyph}</span><span>${escapeHTML(String(x.session_id))}<br><small>${escapeHTML(String(x.predicted_label||"UNKNOWN"))} · ${escapeHTML(String(x.site_id||"default"))}</small></span><span class="incident-meta">risk ${Math.round(Number(x.risk_score)||0)}</span></button>`;}).join("");
+    }
+  }
+  if(bufferQueue&&incidentQueueFrozen){
+    pendingIncidentSessions=sessions;const pill=document.getElementById("incident-new-pill");
+    if(pill){pill.textContent=`↑ ${incidentCandidates(sessions).length} updated`;pill.classList.remove("hidden");}
+  }else renderIncidentQueue(sessions);
+}
+function setLiveState(state){
+  const el=document.getElementById("attn-ws");if(el)el.textContent=state;
+  const delta=document.getElementById("stat-total-delta");
+  if(delta&&state!=="LIVE"){delta.textContent=state==="DELAYED"?"Stream delayed — showing last data":"Stream disconnected — showing last data";}
+}
+function initKpiTilt(){
+  if(window.matchMedia("(prefers-reduced-motion: reduce)").matches||window.matchMedia("(pointer: coarse)").matches)return;
+  document.querySelectorAll(".tilt-card").forEach(card=>{
+    card.addEventListener("pointermove",e=>{const r=card.getBoundingClientRect();const x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;if(Math.abs(x)<.03&&Math.abs(y)<.03)return;card.style.transform=`rotateX(${(-y*3).toFixed(2)}deg) rotateY(${(x*3).toFixed(2)}deg)`;});
+    card.addEventListener("pointerleave",()=>{card.style.transform="";});
+  });
+}
+
 function renderRecentOverviewTable(sessions) {
   const tbody = document.getElementById("overview-recent-tbody");
   const emptyBanner = document.getElementById("overview-empty-state");
@@ -1243,9 +1299,11 @@ function renderRecentOverviewTable(sessions) {
   if (sessions.length === 0) {
     if (emptyBanner) emptyBanner.classList.remove("hidden");
     tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">Waiting for behavioral telemetry...</td></tr>`;
+    renderTopologyAndQueue([]);
     return;
   }
   if (emptyBanner) emptyBanner.classList.add("hidden");
+  renderTopologyAndQueue(sessions);
 
   tbody.innerHTML = sessions.slice(0, 7).map(s => {
     const badgeClass = getBadgeClass(s.predicted_label);
@@ -2390,6 +2448,8 @@ function escapeHTML(str) {
 }
 
 function updateWsStatusUI(statusMsg) {
+  lastWsMessageAt=Date.now();
+  setLiveState(statusMsg?.status==="healthy"?"LIVE":statusMsg?.status==="degraded"?"DELAYED":"DISCONNECTED");
   const wsEl = document.getElementById("sidebar-ws-status");
   const statDelta = document.getElementById("stat-total-delta");
   const engDot = document.getElementById("sidebar-engine-dot");
@@ -2715,12 +2775,13 @@ function initWebSocket() {
     liveWebSocket = ws;
 
     ws.onopen = function () {
+      lastWsMessageAt=Date.now(); setLiveState("LIVE");
       setTimeout(() => { if (liveWebSocket === ws && ws.readyState === WebSocket.OPEN) wsReconnectAttempt = 0; }, 5000);
     };
 
     ws.onmessage = function (event) {
       try {
-        const msg = JSON.parse(event.data);
+        lastWsMessageAt=Date.now(); const msg = JSON.parse(event.data);
         if (!msg) return;
         if (msg.type === "ws_status") {
           updateWsStatusUI(msg);
@@ -2782,6 +2843,7 @@ function initWebSocket() {
           allSessions.unshift(entry);
           if (allSessions.length > 200) allSessions.pop();
         }
+        renderTopologyAndQueue(allSessions,true);
         if (typeof applySessionFilters === "function") {
           applySessionFilters();
         }
@@ -3978,13 +4040,6 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.querySelectorAll(".nav-tab").forEach(b => b.addEventListener("click", () => { setTimeout(syncNav, 0); if (window.innerWidth < 1024 && typeof toggleMobileSidebar === "function") toggleMobileSidebar(false); }));
   syncNav();
-  const wsEl = document.getElementById("sidebar-ws-status");
-  const attnWs = document.getElementById("attn-ws");
-  if (wsEl && attnWs) {
-    const sync = () => { attnWs.textContent = wsEl.textContent; };
-    new MutationObserver(sync).observe(wsEl, { childList: true, characterData: true, subtree: true });
-    sync();
-  }
 });
 
 // Delegated dashboard actions (CSP: no inline event handlers on /dashboard).

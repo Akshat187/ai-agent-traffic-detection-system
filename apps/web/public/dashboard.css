@@ -578,3 +578,33 @@ html.light .analytics-chart-well {
 @media (max-width:640px){.attention-item{flex:1 1 44%;justify-content:center}.soc-card{border-radius:.75rem}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 @media (min-width:1280px){.kpi-grid{grid-template-columns:repeat(5,minmax(0,1fr))!important}}
+
+/* PR20 synthesis: topology, incident queue, KPI tilt */
+:root{--soc-bg:#0b0e14;--soc-panel:#121721;--sev-critical:#ff5d69;--sev-high:#ffaa55;--sev-medium:#f2cc67;--sev-low:#62c6a0}
+body{background:radial-gradient(1000px 500px at 70% -10%,rgba(59,130,246,.12),transparent 60%),var(--soc-bg)}
+.kpi-grid{perspective:900px}.tilt-card{transform-style:preserve-3d;will-change:transform;transition:transform .16s ease,border-color .18s ease}
+.tilt-card .text-2xl{transform:translateZ(18px)}.tilt-card i[data-lucide]{transform:translateZ(10px)}
+.soc-hero-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:1rem}
+.topology-card,.incident-card{min-height:340px;overflow:hidden}
+.topology-toggle{display:inline-flex;background:#111a2b;border:1px solid var(--border-subtle);border-radius:.65rem;padding:.2rem}
+.topology-map{position:relative;height:clamp(250px,34vh,330px);margin-top:1rem;border:1px solid rgba(148,163,184,.14);border-radius:.8rem;overflow:hidden;background:linear-gradient(180deg,rgba(29,53,87,.5),rgba(11,14,20,.92)),repeating-linear-gradient(30deg,transparent 0 31px,rgba(86,141,235,.10) 32px),repeating-linear-gradient(-30deg,transparent 0 31px,rgba(54,201,188,.08) 32px)}
+.topology-node{position:absolute;width:54px;min-height:44px;transform:translate(-50%,-50%);background:transparent;border:0;color:#e6edf5;cursor:pointer;text-align:center;z-index:2}
+.topology-node .iso-tile{display:block;width:34px;height:34px;margin:auto;transform:rotateX(58deg) rotateZ(-45deg);background:linear-gradient(135deg,#335c67,#1d3557);border:1px solid rgba(165,139,239,.65);box-shadow:8px 8px 0 rgba(0,0,0,.28)}
+.topology-node .node-glyph{position:absolute;inset:0 0 auto;height:34px;display:grid;place-items:center;font-size:17px;text-shadow:0 2px 8px #000}
+.topology-node .node-label{display:block;margin-top:2px;font:600 9px var(--font-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#cbd5e1}
+.topology-node:hover,.topology-node:focus-visible{z-index:5}.topology-node:hover .iso-tile{border-color:#fff}
+.topology-empty,.incident-empty{padding:2rem 1rem;text-align:center;color:#94a3b8;font-size:.8rem}
+.topology-list{margin-top:1rem;display:grid;gap:.45rem;max-height:330px;overflow:auto}
+.topology-row,.incident-row{width:100%;display:flex;align-items:center;gap:.65rem;text-align:left;background:#111a2b;border:1px solid var(--border-subtle);border-radius:.65rem;padding:.6rem .7rem;color:#e2e8f0;cursor:pointer}
+.topology-row:hover,.incident-row:hover{border-color:var(--border-strong);background:#162136}
+.severity-legend{display:flex;flex-wrap:wrap;gap:.8rem;margin-top:.75rem;font-size:.68rem;color:#a8b6c8}
+.sev-critical{color:var(--sev-critical)}.sev-high{color:var(--sev-high)}.sev-medium{color:var(--sev-medium)}.sev-low{color:var(--sev-low)}
+.incident-queue{display:grid;gap:.5rem;margin-top:1rem;max-height:330px;overflow:auto}
+.incident-new-pill{background:#f59e0b;color:#111827;border:0;border-radius:999px;padding:.35rem .65rem;font-size:.7rem;font-weight:800;cursor:pointer}
+.incident-meta{margin-left:auto;text-align:right;font-family:var(--font-mono);font-size:.7rem;color:#a8b6c8}
+@media(max-width:900px){.soc-hero-grid{grid-template-columns:1fr}.incident-card{order:-1}.topology-card{min-height:300px}}
+@media(prefers-reduced-motion:reduce){.tilt-card{transform:none!important}}
+html.light .topology-map{background:linear-gradient(180deg,#dbeafe,#f8fafc)}
+html.light .topology-row,html.light .incident-row{background:#fff;color:#0f172a}
+html,body{overflow-x:hidden}.soc-card,.soc-hero-grid>*{min-width:0}.overflow-x-auto{max-width:100%}
+.tilt-card .text-2xl{font-size:clamp(1.15rem,1.7vw,1.5rem);line-height:1.25;overflow-wrap:anywhere}
