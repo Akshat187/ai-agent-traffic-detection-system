@@ -188,6 +188,8 @@ def simulate_attack(
     )
 
     return {
+        "attack_type":     atk,
+        "requested_attack_type": payload.attack_type,
         "attack_name":     desc["attack_name"],
         "threat_model":    desc["threat_model"],
         "l1_result":       l1,

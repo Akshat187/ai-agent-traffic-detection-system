@@ -16,7 +16,10 @@
  * Privacy Guarantees:
  *   - NEVER records keystroke characters, key codes, or form inputs.
  *   - NEVER captures or interacts with type="password" or data-private fields.
- *   - Captures anonymous timing, physics, and kinematic dynamics ONLY.
+ *   - Consent is required by default and is scoped per site. Identifiers
+ *     are created only after consent and removed on decline.
+ *   - Behavioural telemetry can be personal data; site operators must
+ *     disclose it accurately and obtain any legally required consent.
  */
 
 (function (window, document) {
@@ -72,15 +75,12 @@
     (document.body && document.body.dataset.task) ||
     'general';
 
-  const requireConsent = currentScript && currentScript.getAttribute('data-require-consent') === 'true';
+  const requireConsent = !(currentScript && currentScript.getAttribute('data-require-consent') === 'false');
 
   // 2. Constants & Storage Keys
-  const CONSENT_KEYS = [
-    'meridian_telemetry_consent',
-    'meridian_consent',
-    'ws_consent',
-    'ws_sentinel_consent_' + siteId
-  ];
+  // Consent is per site: granting on one customer site must not silently
+  // grant collection on another site in the same browser.
+  const CONSENT_KEYS = ['ws_sentinel_consent_' + siteId];
   const VISITOR_KEY = 'ws_visitor_id';
   const JOURNEY_KEY = 'ws_journey_id';
   const JOURNEY_TIME_KEY = 'ws_journey_last_active';
@@ -100,34 +100,39 @@
     return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
   }
 
-  // 3. Persistent Visitor ID & Tab Journey ID
-  const visitorId = (function () {
-    try {
-      let v = localStorage.getItem(VISITOR_KEY);
-      if (!v) {
-        v = generateId('vis');
-        localStorage.setItem(VISITOR_KEY, v);
-      }
-      return v;
-    } catch (_) {
-      return generateId('vis');
-    }
-  })();
+  // 3. Persistent Visitor ID & Tab Journey ID (created only after consent)
+  let visitorId = null;
+  let tabId = null;
 
-  const tabId = (function () {
-    try {
-      let t = sessionStorage.getItem(TAB_KEY);
-      if (!t) {
-        t = 'tab_' + (window.crypto && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : generateId('tab').slice(4));
-        sessionStorage.setItem(TAB_KEY, t);
+  function ensureIdentity() {
+    if (!consentGranted) return false;
+    if (!visitorId) {
+      try {
+        visitorId = localStorage.getItem(VISITOR_KEY);
+        if (!visitorId) {
+          visitorId = generateId('vis');
+          localStorage.setItem(VISITOR_KEY, visitorId);
+        }
+      } catch (_) {
+        visitorId = generateId('vis');
       }
-      return t;
-    } catch (_) {
-      return generateId('tab');
     }
-  })();
+    if (!tabId) {
+      try {
+        tabId = sessionStorage.getItem(TAB_KEY);
+        if (!tabId) {
+          tabId = 'tab_' + (window.crypto && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : generateId('tab').slice(4));
+          sessionStorage.setItem(TAB_KEY, tabId);
+        }
+      } catch (_) {
+        tabId = generateId('tab');
+      }
+    }
+    return true;
+  }
 
   function getJourneyId() {
+    if (!ensureIdentity()) return null;
     const now = Date.now();
     try {
       const lastActive = parseInt(sessionStorage.getItem(JOURNEY_TIME_KEY) || '0', 10);
@@ -158,15 +163,18 @@
 
   let consentGranted = checkConsent();
   if (consentGranted) {
+    ensureIdentity();
     claimSdkOwnership();
   }
 
   // 5. Page Visit State Factory (Encapsulated State Object)
   function createPageVisit(prevVisitId, task) {
     const sid = generateId('st');
-    try {
-      sessionStorage.setItem(PREV_VISIT_KEY, sid);
-    } catch (_) {}
+    if (consentGranted) {
+      try {
+        sessionStorage.setItem(PREV_VISIT_KEY, sid);
+      } catch (_) {}
+    }
 
     return {
       sessionId: sid,
@@ -202,6 +210,7 @@
   }
 
   const initialPreviousVisitId = (function () {
+    if (!consentGranted) return null;
     try {
       return sessionStorage.getItem(PREV_VISIT_KEY) || null;
     } catch (_) {
@@ -246,9 +255,11 @@
       }
     }
     visit.lastEventTime = now;
-    try {
-      sessionStorage.setItem(JOURNEY_TIME_KEY, String(Date.now()));
-    } catch (_) {}
+    if (consentGranted) {
+      try {
+        sessionStorage.setItem(JOURNEY_TIME_KEY, String(Date.now()));
+      } catch (_) {}
+    }
   }
 
   function getActiveDurationMs(visit) {
@@ -278,6 +289,7 @@
   }
 
   function getClientContext(visit) {
+    ensureIdentity();
     let referrerPath = '';
     try {
       if (document.referrer) {
@@ -286,9 +298,9 @@
     } catch (_) {}
 
     return {
-      tab_id: tabId,
+      tab_id: tabId || '',
       page_path: location.pathname,
-      page_title: (document.title || '').slice(0, 256),
+      page_title: (currentScript && currentScript.getAttribute('data-collect-page-title') === 'true') ? (document.title || '').slice(0, 256) : '',
       // URL privacy (P11): transmit clean origin + pathname without sensitive query parameters or hashes
       page_url: (location.origin + location.pathname).slice(0, 512),
       page_host: location.origin,
@@ -542,7 +554,7 @@
       journey_id: getJourneyId(),
       previous_visit_id: visit.previousVisitId,
       site_id: siteId,
-      visitor_id: visitorId,
+      visitor_id: visitorId || '',
       task: visit.task,
       seq: seq,
       final: Boolean(isFinal),
@@ -684,13 +696,13 @@
       } else if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
         // Permanent 4xx client rejection (e.g. 422 schema validation)
         // Log and drop this chunk so the client does not get stuck retrying forever
-        console.warn('[WebSense Sentinel] Chunk seq ' + inFlight.seq + ' rejected by server (' + resp.status + '); dropping chunk.');
+        console.warn('[SentinelTrace] Chunk seq ' + inFlight.seq + ' rejected by server (' + resp.status + '); dropping chunk.');
         visit.transmissionSeq++;
         visit.inFlight = null;
         return null;
       } else {
         // 429 (Rate limited) or 5xx (Server error) - keep visit.inFlight intact to retry the same payload with same seq
-        console.warn('[WebSense Sentinel] Transient failure (' + resp.status + ') for chunk seq ' + inFlight.seq + '; will retry.');
+        console.warn('[SentinelTrace] Transient failure (' + resp.status + ') for chunk seq ' + inFlight.seq + '; will retry.');
         return null;
       }
     } catch (err) {
@@ -805,6 +817,10 @@
 
     grantConsent: function () {
       consentGranted = true;
+      ensureIdentity();
+      if (currentVisit) {
+        try { sessionStorage.setItem(PREV_VISIT_KEY, currentVisit.sessionId); } catch (_) {}
+      }
       claimSdkOwnership();
       for (let i = 0; i < CONSENT_KEYS.length; i++) {
         try { localStorage.setItem(CONSENT_KEYS[i], 'granted'); } catch (_) {}
@@ -817,12 +833,22 @@
       for (let i = 0; i < CONSENT_KEYS.length; i++) {
         try { localStorage.setItem(CONSENT_KEYS[i], 'declined'); } catch (_) {}
       }
+      try { localStorage.removeItem(VISITOR_KEY); } catch (_) {}
+      try {
+        sessionStorage.removeItem(TAB_KEY);
+        sessionStorage.removeItem(JOURNEY_KEY);
+        sessionStorage.removeItem(JOURNEY_TIME_KEY);
+        sessionStorage.removeItem(PREV_VISIT_KEY);
+      } catch (_) {}
+      visitorId = null;
+      tabId = null;
       if (currentVisit) {
         currentVisit.pendingMouse = [];
         currentVisit.pendingKeyboard = [];
         currentVisit.pendingScroll = [];
         currentVisit.pendingClicks = [];
         currentVisit.pendingActions = [];
+        currentVisit.activeKeyCodes.clear();
         currentVisit.inFlight = null;
         currentVisit.totalEventsCount = 0;
         currentVisit.hasSignificantSignal = false;

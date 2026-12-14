@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>Verify Email — SentinelTrace</title>
+  <link rel="stylesheet" href="/static/vendor/tailwind.css?v=3.4.17">
+</head>
+<body class="min-h-screen bg-[#0B1220] text-slate-100 flex items-center justify-center p-4 antialiased">
+  <main class="w-full max-w-md space-y-6">
+    <div class="text-center space-y-2">
+      <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 shadow-lg shadow-blue-900/40 font-extrabold text-white text-xl">S</div>
+      <h1 class="text-2xl font-bold text-white">Verify your email</h1>
+      <p class="text-xs text-slate-400">Confirm this address to activate your SentinelTrace viewer account.</p>
+    </div>
+    <div class="bg-[#111a2b] border border-slate-800 rounded-2xl shadow-2xl p-6 sm:p-7 space-y-5">
+      <div id="verify-error" class="hidden p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-medium" role="alert"></div>
+      <div id="verify-success" class="hidden p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs leading-relaxed" role="status"></div>
+      <div id="ownership-box" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-100 text-xs leading-relaxed space-y-2">
+        <p class="font-semibold">Next: prove website ownership</p>
+        <p>Add this DNS TXT record, then use <strong>Verify ownership</strong> in the dashboard. Telemetry stays blocked until then.</p>
+        <p>Name: <code id="ownership-dns-name" class="font-mono break-all"></code></p>
+        <p>Value: <code id="ownership-dns-value" class="font-mono break-all"></code></p>
+      </div>
+      <button id="verify-submit-btn" type="button" class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold transition">Verify Email</button>
+      <a id="verify-continue" href="/dashboard" class="hidden w-full text-center py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition">Continue to Dashboard</a>
+
+      <form id="resend-form" class="space-y-3 border-t border-slate-800 pt-5">
+        <label for="resend-email" class="block text-xs font-medium text-slate-300">Need a new verification link?</label>
+        <input id="resend-email" type="email" autocomplete="email" required placeholder="you@company.com"
+          class="w-full bg-[#0B1220] border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition">
+        <button id="resend-submit-btn" type="submit" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white text-sm font-semibold transition">Resend Verification Email</button>
+      </form>
+      <p class="text-center text-xs text-slate-400">Already verified? <a href="/login" class="font-semibold text-blue-400 hover:text-blue-300">Sign in</a></p>
+    </div>
+    <div class="flex items-center justify-between text-[11px] text-slate-500 px-1">
+      <a href="/privacy" class="hover:text-slate-300">Privacy Policy</a>
+      <a href="/terms" class="hover:text-slate-300">Terms of Service</a>
+    </div>
+  </main>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get("token") || "";
+    if (token) window.history.replaceState({}, document.title, "/verify-email");
+    const errEl = document.getElementById("verify-error");
+    const okEl = document.getElementById("verify-success");
+    const verifyBtn = document.getElementById("verify-submit-btn");
+    function showError(message) {
+      errEl.textContent = message;
+      errEl.classList.remove("hidden");
+    }
+    function showSuccess(message) {
+      okEl.textContent = message;
+      okEl.classList.remove("hidden");
+    }
+    if (!token) {
+      verifyBtn.disabled = true;
+      verifyBtn.textContent = "Open the link from your email";
+    }
+    verifyBtn.addEventListener("click", async () => {
+      errEl.classList.add("hidden");
+      verifyBtn.disabled = true;
+      verifyBtn.textContent = "Verifying...";
+      try {
+        const res = await fetch("/api/v1/auth/verify-email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showError(data.detail || "Verification failed. Request a new link below.");
+          verifyBtn.disabled = false;
+          verifyBtn.textContent = "Verify Email";
+          return;
+        }
+        showSuccess("Email verified. Your viewer account is active.");
+        verifyBtn.classList.add("hidden");
+        document.getElementById("verify-continue").classList.remove("hidden");
+        if (data.ownership_status === "pending" && data.ownership_dns_value) {
+          document.getElementById("ownership-dns-name").textContent = data.ownership_dns_name || "";
+          document.getElementById("ownership-dns-value").textContent = data.ownership_dns_value;
+          document.getElementById("ownership-box").classList.remove("hidden");
+        }
+      } catch (_err) {
+        showError("Network error while verifying email.");
+        verifyBtn.disabled = false;
+        verifyBtn.textContent = "Verify Email";
+      }
+    });
+    document.getElementById("resend-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      errEl.classList.add("hidden");
+      const btn = document.getElementById("resend-submit-btn");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/v1/auth/resend-verification", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: document.getElementById("resend-email").value.trim() }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) showError(data.detail || "Could not resend verification email.");
+        else showSuccess(data.message || "If that email has a pending account, a verification link has been sent.");
+      } catch (_err) {
+        showError("Network error while resending verification email.");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

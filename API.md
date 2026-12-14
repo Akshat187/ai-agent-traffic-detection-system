@@ -19,17 +19,34 @@ Interactive Swagger documentation is available at:
   "email": "alex@example.com",
   "password": "a-strong-password-1",
   "website_name": "My Website",
-  "website_origin": "https://example.com"
+  "website_origin": "https://example.com",
+  "accept_terms": true,
+  "captcha_token": "<turnstile-token>"
 }
 ```
 
-Creates a read-only **viewer** account plus one new site for the given
-website origin, grants the account access to only that site, sets the
-session cookie, and returns `201` with the `site_id` and embed snippet.
-Role/scope fields (`role`, `all_sites_access`, `site_ids`, …) are rejected.
-Duplicate email/username returns a generic `409`; attempts are rate-limited
-per IP and email (`AUTH_SIGNUP_MAX_ATTEMPTS`, default 5/hour). Disable with
-`PUBLIC_SIGNUP_ENABLED=false`.
+Production sign-up is fail-closed. It requires Terms/Privacy acceptance,
+Cloudflare Turnstile, SMTP-backed email verification, and DNS TXT proof of
+website ownership. The initial response is `201` with
+`status: "pending_email_verification"`; it does not set a session cookie or
+return a site ID/snippet. The account cannot sign in until the single-use
+email link is verified through `POST /api/v1/auth/verify-email`. Verification
+returns the site and DNS record to add. The site remains inactive and rejects
+telemetry until `POST /api/v1/sites/{site_id}/verify-ownership` confirms the
+TXT record at `_sentineltrace.<host>`.
+
+The account is always a read-only **viewer** with access to only its one new
+site. Role/scope fields (`role`, `all_sites_access`, `site_ids`, …) are
+rejected. Attempts are rate-limited per IP and email
+(`AUTH_SIGNUP_MAX_ATTEMPTS`, default 5/hour), a honeypot field is supported,
+and duplicate responses are generic. `POST /api/v1/auth/resend-verification`
+uses a uniform non-enumerating response. Disable registration with
+`PUBLIC_SIGNUP_ENABLED=false`. Outside production only, operators may relax
+email/ownership checks for local testing; production ignores those relaxations.
+
+New site API keys use the `st_live_` prefix. Existing `ws_live_` keys remain
+valid until rotated. Legacy wildcard origin policies (`*` or
+`chrome-extension://*`) fail closed and must be replaced with explicit origins.
 
 ## 1. Sessions API
 

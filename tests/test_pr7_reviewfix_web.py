@@ -89,10 +89,11 @@ def test_extension_wildcard_anywhere_retired_without_env(monkeypatch, existing):
         ext = _ext_row(db)
         assert ext.allowed_origins == ""
         assert ext.is_active is False
-        # Non-extension sites are untouched by extension retirement.
+        # Customer legacy wildcard tokens are also retired; explicit
+        # origins survive and the site stays active.
         other = db.query(SiteRecord).filter_by(
             site_id="site_customer_other").first()
-        assert other.allowed_origins == "*,https://customer.example"
+        assert other.allowed_origins == "https://customer.example"
         assert other.is_active is True
     finally:
         db.close()

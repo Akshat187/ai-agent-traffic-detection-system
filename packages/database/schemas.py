@@ -161,6 +161,9 @@ class SiteResponse(BaseModel):
     risk_threshold: int = 80
     enforcement_mode: str = "monitor"
     is_active: bool = True
+    ownership_status: str = "legacy_unverified"
+    ownership_verified_at: Optional[str] = None
+    ownership_dns_name: Optional[str] = None
     created_at: str
     total_sessions: int = 0
     embed_snippet: str = ""
@@ -522,6 +525,10 @@ class PublicSignupRequest(BaseModel):
     password: str = Field(..., min_length=10, max_length=256)
     website_name: str = Field(..., min_length=1, max_length=128)
     website_origin: str = Field(..., min_length=8, max_length=512)
+    accept_terms: bool = False
+    captcha_token: Optional[str] = Field(default=None, max_length=4096)
+    # Honeypot: real browsers leave this hidden field empty.
+    company_website: Optional[str] = Field(default=None, max_length=512)
 
 
 class InviteUserRequest(BaseModel):

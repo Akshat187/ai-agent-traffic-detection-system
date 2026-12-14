@@ -608,3 +608,11 @@ html.light .topology-map{background:linear-gradient(180deg,#dbeafe,#f8fafc)}
 html.light .topology-row,html.light .incident-row{background:#fff;color:#0f172a}
 html,body{overflow-x:hidden}.soc-card,.soc-hero-grid>*{min-width:0}.overflow-x-auto{max-width:100%}
 .tilt-card .text-2xl{font-size:clamp(1.15rem,1.7vw,1.5rem);line-height:1.25;overflow-wrap:anywhere}
+/* Consensus review fixes: no permission flash, long values wrap instead of overflowing. */
+body:not(.rbac-ready) [data-perm],body:not(.rbac-ready) [data-any-perm]{display:none!important}
+#tab-health .grid .flex.justify-between{gap:1rem;min-width:0}
+#tab-health .grid .flex.justify-between>span:last-child{min-width:0;text-align:right;overflow-wrap:anywhere}
+#explorer-client-context-grid>div{min-width:0;overflow-wrap:anywhere}
+.synthetic-badge.hidden{display:none!important}
+.synthetic-badge{display:inline-flex;align-items:center;margin-left:.35rem;padding:.08rem .35rem;border:1px solid rgba(167,139,250,.55);border-radius:999px;background:rgba(139,92,246,.16);color:#c4b5fd;font:700 9px var(--font-mono);vertical-align:middle}
+button:disabled{opacity:.45;cursor:not-allowed}

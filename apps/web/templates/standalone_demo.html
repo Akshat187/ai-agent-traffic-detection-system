@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sentinel External Site Embed Demo</title>
-  <meta name="description" content="Independent demo page demonstrating the embeddable WebSense Sentinel SDK.">
+  <meta name="description" content="Independent demo page demonstrating the embeddable SentinelTrace SDK.">
   <style>
     :root {
       --bg: #0f172a;
@@ -143,7 +143,7 @@
   </style>
 
   <!-- ─── Sentinel Embed Script ──────────────────────────────── -->
-  <script src="/sentinel.js" data-site-id="site_meridian_prod" data-task="lead_form" async></script>
+  <script src="/sentinel.js" data-site-id="site_meridian_prod" data-task="lead_form" data-require-consent="true" async></script>
 </head>
 <body data-task="lead_form">
 
@@ -155,6 +155,7 @@
     <h1>External Website Integration</h1>
     <p class="subtitle">This external page instruments user kinematics via a single drop-in script tag.</p>
 
+    <p id="demo-localhost-warning" class="subtitle" hidden><strong>Localhost preview:</strong> this snippet points to your local machine. Set PUBLIC_BASE_URL to your public HTTPS origin before using it on a real website.</p>
     <div class="code-box" id="demo-embed-code">
       &lt;script src="https://your-sentineltrace-origin/sentinel.js" data-site-id="site_meridian_prod" data-task="lead_form" async&gt;&lt;/script&gt;
     </div>
@@ -185,7 +186,7 @@
         <textarea id="lead-notes" rows="3" placeholder="Tell us about your traffic intelligence and bot protection requirements..."></textarea>
       </div>
 
-      <button type="submit" class="btn-submit" id="submit-lead-btn">Submit Telemetry & Inquire →</button>
+      <button type="submit" class="btn-submit" id="submit-lead-btn">Send Inquiry →</button>
     </form>
 
     <div id="status-card" class="status-card">
@@ -201,7 +202,8 @@
   <script>
     const demoEmbedCode = document.getElementById('demo-embed-code');
     if (demoEmbedCode && window.location && window.location.origin) {
-      demoEmbedCode.textContent = '<script src="' + window.location.origin + '/sentinel.js" data-site-id="site_meridian_prod" data-task="lead_form" async><\/script>';
+      demoEmbedCode.textContent = '<script src="' + window.location.origin + '/sentinel.js" data-site-id="site_meridian_prod" data-task="lead_form" data-require-consent="true" async><\/script>';
+      if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/.test(window.location.hostname)) document.getElementById('demo-localhost-warning').hidden = false;
     }
 
     // Rating buttons

@@ -57,7 +57,7 @@ def test_site_registration_lifecycle(client, monkeypatch):
     assert data["site_id"].startswith("site_")
     assert data["name"] == payload["name"]
     assert "https://partner-shop.com" in data["allowed_origins"]
-    assert data["api_key"].startswith("ws_live_")
+    assert data["api_key"].startswith("st_live_")
     assert "/sentinel.js" in data["embed_snippet"]
     assert f'data-site-id="{data["site_id"]}"' in data["embed_snippet"]
     assert "<script " in data["embed_snippet"] and "</script>" in data["embed_snippet"]

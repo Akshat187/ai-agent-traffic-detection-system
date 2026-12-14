@@ -1,6 +1,6 @@
 # SentinelTrace SDK — Embed & Integration Guide
 
-`sentinel.js` is a lightweight, zero-dependency, privacy-first behavioral telemetry script hosted directly by your deployed SentinelTrace server. It enables any external web application to stream anonymized interaction timing and kinematic dynamics to the SentinelTrace engine to detect bots and autonomous AI agents in real time.
+`sentinel.js` is a lightweight, zero-dependency, privacy-first behavioral telemetry script hosted directly by your deployed SentinelTrace server. It enables any external web application to stream behavioural interaction timing and kinematic dynamics to the SentinelTrace engine to detect bots and autonomous AI agents in real time.
 
 > **How deployment works (Customers vs. Analysts):**
 > - **Customer websites (production):** Site owners **never** install a Chrome extension and **never** copy or vendor `sentinel.js` source code. You register your site once, receive a copy-paste `<script>` tag pointing at your deployed SentinelTrace origin (`https://<your-sentineltrace-origin>/sentinel.js`), and paste it into your HTML like an analytics snippet. End visitors install nothing.
@@ -29,14 +29,14 @@ curl -X POST https://<your-sentineltrace-origin>/api/v1/sites \
   "site_id": "site_39a48d8b2e1f",
   "name": "Acme Global Store",
   "allowed_origins": "https://acmestore.com,https://staging.acmestore.com",
-  "api_key": "ws_live_k9d8...7x2",
+  "api_key": "st_live_k9d8...7x2",
   "webhook_url": null,
   "risk_threshold": 80,
   "enforcement_mode": "monitor",
   "is_active": true,
   "created_at": "2026-09-02T06:00:00Z",
   "total_sessions": 0,
-  "embed_snippet": "<script src=\"https://<your-sentineltrace-origin>/sentinel.js\" data-site-id=\"site_39a48d8b2e1f\" data-task=\"general\" async></script>"
+  "embed_snippet": "<script src=\"https://<your-sentineltrace-origin>/sentinel.js\" data-site-id=\"site_39a48d8b2e1f\" data-task=\"general\" data-require-consent=\"true\" async></script>"
 }
 ```
 
@@ -53,6 +53,7 @@ Paste the returned `<script>` tag inside your HTML `<head>` or before the closin
   src="https://<your-sentineltrace-origin>/sentinel.js"
   data-site-id="site_39a48d8b2e1f"
   data-task="shopping"
+  data-require-consent="true"
   async>
 </script>
 ```
@@ -67,7 +68,7 @@ Paste the returned `<script>` tag inside your HTML `<head>` or before the closin
 | `data-site-id` | **Yes** | `site_meridian_prod` | Your registered Site ID. |
 | `data-endpoint` | No | Inferred from `src` origin (`/api/v1/sessions`) | Override API ingestion URL only if self-hosting `sentinel.js` on a separate domain. |
 | `data-task` | No | `general` | Context domain: `general`, `shopping`, `travel`, `forum`, `custom`. |
-| `data-require-consent` | No | `false` | If `true`, pauses collection until `Sentinel.grantConsent()` is invoked. |
+| `data-require-consent` | No | `true` | Consent is required by default and scoped per site. Collection pauses until `Sentinel.grantConsent()` is invoked. Only set `false` where you have a lawful basis and accurate disclosure. |
 
 ---
 
@@ -107,7 +108,7 @@ window.Sentinel.flush('shopping').then(verdict => {
 ```
 
 ### Privacy & Consent Handling
-If `data-require-consent="true"` is configured:
+Consent is required by default. Wire your banner to the SDK:
 
 ```javascript
 // When user accepts cookie/telemetry banner:
@@ -121,10 +122,12 @@ window.Sentinel.declineConsent();
 
 ## 3. Privacy Guarantees
 
-Sentinel is strictly engineered for privacy and security compliance (GDPR / CCPA):
+Behavioural telemetry, identifiers, browser/device signals, page path and IP address can be personal data. Site operators must disclose collection accurately and obtain any legally required consent; this SDK alone does not make a deployment GDPR/CCPA/DPDP compliant.
 1. **Zero Text Capture**: Keystroke character content, letters, digits, and form inputs are **never** captured.
 2. **Timing Only**: Only inter-key latency intervals and key-hold durations are measured.
-3. **Password Protection**: Input fields with `type="password"` or `data-private="true"` are completely excluded from all instrumentation.
+3. **Password Protection**: Input fields with `type="password"` or `data-private="true"` are excluded from value/length instrumentation.
+4. **Consent lifecycle**: Visitor/tab/journey identifiers are created only after consent and removed on decline. Decline stops new telemetry but cannot recall data already sent.
+5. **Page title**: Not collected unless `data-collect-page-title="true"` is explicitly set.
 
 ---
 

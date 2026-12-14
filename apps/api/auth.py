@@ -186,7 +186,7 @@ _mfa_verify_limiter = SharedSlidingWindowLimiter(
 
 def generate_site_api_key() -> str:
     """Generates a high-entropy per-site API key."""
-    return f"ws_live_{secrets.token_urlsafe(24)}"
+    return f"st_live_{secrets.token_urlsafe(24)}"
 
 
 def hash_site_api_key(raw_key: str) -> str:
@@ -197,7 +197,7 @@ def hash_site_api_key(raw_key: str) -> str:
 def mask_site_api_key(raw_key: Optional[str]) -> str:
     """Formats a non-reversible masked preview of a site API key."""
     if not raw_key:
-        return "ws_live_••••••••••••"
+        return "st_live_••••••••••••"
     if len(raw_key) <= 14:
         return f"{raw_key[:4]}••••"
     return f"{raw_key[:10]}••••{raw_key[-4:]}"

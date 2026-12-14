@@ -313,6 +313,23 @@ def _run_experiments_impl(
     sessions = [s for s in sessions if s.session_id in feat_map]
 
     total_n = len(sessions)
+    synthetic_n = sum(
+        1 for s in sessions
+        if bool(getattr(s, "is_synthetic", False))
+        or str(getattr(s, "data_source", "") or "").lower().startswith("synthetic")
+        or str(getattr(s, "label_trust", "") or "").upper() == "SYNTHETIC"
+    )
+    non_synthetic_n = total_n - synthetic_n
+    dataset_provenance = {
+        "synthetic_sessions": synthetic_n,
+        "non_synthetic_sessions": non_synthetic_n,
+        "synthetic_share_pct": round((synthetic_n / total_n * 100.0) if total_n else 0.0, 1),
+        "real_human_validation": "not_established_by_this_benchmark",
+        "warning": (
+            "Metrics are computed from labelled sessions; synthetic/demo rows are "
+            "not evidence of real-human or live-agent accuracy."
+        ),
+    }
 
     # ── Visitor-grouped split ──────────────────────────────────────────────────
     X_train_full, y_train, X_test_full, y_test = _group_split(
@@ -346,8 +363,11 @@ def _run_experiments_impl(
     # ── Best experiment feature importance ──────────────────────────────────────
     best_exp = max(experiment_results, key=lambda e: e["f1_macro"])
     combined_exp = next(
-        (e for e in experiment_results if e["feature_set"] in ("combined", "behavioral_all") and e.get("feature_importance")),
-        best_exp
+        (e for e in experiment_results if e["feature_set"] == "combined" and e.get("feature_importance")),
+        next(
+            (e for e in experiment_results if e["feature_set"] == "behavioral_all" and e.get("feature_importance")),
+            best_exp,
+        ),
     )
     feat_importances_to_return = combined_exp.get("feature_importance") or best_exp.get("feature_importance", [])
 
@@ -371,7 +391,12 @@ def _run_experiments_impl(
             description=exp.get("description", ""),
             dataset_version=sid_hash,
             random_seed=random_seed,
-            training_config={"feature_set": exp["feature_set"], "site_scope": scope_tag},
+            training_config={
+                "feature_set": exp["feature_set"],
+                "site_scope": scope_tag,
+                "dataset_provenance": dataset_provenance,
+                "split_strategy": "visitor_grouped_75_25_outer_then_classifier_60_20_20_inner",
+            },
             feature_set=exp["feature_set"],
             model_name="ExtraTreesClassifier",
             model_version=settings.MODEL_VERSION,
@@ -394,18 +419,37 @@ def _run_experiments_impl(
 
     return {
         "status":               "success",
-        "data_provenance":      "real_computed",   # NEVER 'hardcoded'
+        # Backwards-compatible value: metrics were computed, not hardcoded.
+        # It does NOT mean the labelled rows are real-human traffic; use
+        # dataset_provenance below for the synthetic/non-synthetic split.
+        "data_provenance":      "real_computed",
+        "dataset_provenance":   dataset_provenance,
         "total_sessions":       total_n,
         "train_size":           len(X_train_full),
         "test_size":            len(X_test_full),
         "class_distribution":   class_counts,
         "random_seed":          random_seed,
         "dataset_fingerprint":  sid_hash,
-        "split_strategy":       "visitor_grouped",
+        "split_strategy":       "visitor_grouped_75_25_outer_then_classifier_60_20_20_inner",
+        "split_detail": (
+            "Visitor-grouped 75/25 outer split; each classifier then splits its "
+            "outer-training portion about 60/20/20 for fit/calibration/eval. "
+            "Reported ablation accuracy/confusion use the outer held-out test set."
+        ),
         "experiments":          experiment_results,
         "best_experiment":      best_exp["id"],
+        "best_experiment_name": best_exp["name"],
+        "best_experiment_feature_set": best_exp["feature_set"],
+        "best_experiment_selection": "highest_macro_f1",
         "feature_importance":   feat_importances_to_return,
+        "feature_importance_experiment": combined_exp["id"],
+        "feature_importance_experiment_name": combined_exp["name"],
+        "feature_importance_feature_set": combined_exp["feature_set"],
+        "feature_importance_method": "tree_impurity_or_native_entropy_fallback",
         "confusion_matrix":     best_exp["confusion_matrix"],
+        "confusion_matrix_experiment": best_exp["id"],
+        "confusion_matrix_experiment_name": best_exp["name"],
+        "confusion_matrix_feature_set": best_exp["feature_set"],
     }
 
 
@@ -470,7 +514,10 @@ def get_latest_experiments(
     if records and len(records) >= 6:
         exp_list = []
         best_rec = max(records, key=lambda r: r.f1_macro or 0)
-        combined_rec = next((r for r in records if r.feature_set in ("combined", "behavioral_all") and r.feature_importance), best_rec)
+        combined_rec = next(
+            (r for r in records if r.feature_set == "combined" and r.feature_importance),
+            next((r for r in records if r.feature_set == "behavioral_all" and r.feature_importance), best_rec),
+        )
         for r in reversed(records):
             exp_list.append({
                 "id": r.id,
@@ -484,23 +531,59 @@ def get_latest_experiments(
                 "confusion_matrix": r.confusion_matrix,
                 "feature_importance": r.feature_importance,
             })
+        stored_provenance = (best_rec.training_config or {}).get("dataset_provenance")
         return {
             "status": "success",
             "data_provenance": "real_computed",
+            "dataset_provenance": stored_provenance or {
+                "synthetic_sessions": None,
+                "non_synthetic_sessions": None,
+                "synthetic_share_pct": None,
+                "real_human_validation": "unknown_for_legacy_run",
+                "warning": "Legacy benchmark run did not store synthetic/non-synthetic counts; treat as synthetic/demo unless independently proven otherwise.",
+            },
             "total_sessions": best_rec.sample_size or 0,
+            "train_size": best_rec.train_size,
+            "test_size": best_rec.test_size,
+            "split_strategy": (best_rec.training_config or {}).get(
+                "split_strategy", "visitor_grouped_75_25_outer_then_classifier_60_20_20_inner"
+            ),
+            "split_detail": "Visitor-grouped 75/25 outer split; classifier fit/calibration/eval split inside outer training portion.",
             "experiments": exp_list,
             "best_experiment": best_rec.id,
+            "best_experiment_name": best_rec.name,
+            "best_experiment_feature_set": best_rec.feature_set,
+            "best_experiment_selection": "highest_macro_f1",
             "feature_importance": combined_rec.feature_importance or best_rec.feature_importance or [],
+            "feature_importance_experiment": combined_rec.id,
+            "feature_importance_experiment_name": combined_rec.name,
+            "feature_importance_feature_set": combined_rec.feature_set,
+            "feature_importance_method": "tree_impurity_or_native_entropy_fallback",
             "confusion_matrix": best_rec.confusion_matrix or [],
+            "confusion_matrix_experiment": best_rec.id,
+            "confusion_matrix_experiment_name": best_rec.name,
+            "confusion_matrix_feature_set": best_rec.feature_set,
         }
     # A GET must not run experiments or write history (CSRF + cost).
     return {
         "status": "empty",
         "data_provenance": "real_computed",
+        "dataset_provenance": {
+            "synthetic_sessions": 0,
+            "non_synthetic_sessions": 0,
+            "synthetic_share_pct": 0.0,
+            "real_human_validation": "not_established_by_this_benchmark",
+            "warning": "No benchmark run loaded.",
+        },
         "total_sessions": 0,
+        "train_size": 0,
+        "test_size": 0,
         "experiments": [],
+        "best_experiment": None,
         "feature_importance": [],
+        "feature_importance_experiment": None,
         "confusion_matrix": [],
+        "confusion_matrix_experiment": None,
     }
 
 

@@ -119,7 +119,7 @@ def validate_allowed_origins(raw: Optional[str], *, allow_wildcard: bool = False
     """
     Validates comma-separated allowed_origins policies for customer sites.
     Rejects empty policies and bare '*' wildcards unless allow_wildcard=True.
-    Permits explicit http(s)://host[:port], chrome-extension://<id|*>, or '*.domain.tld'.
+    Permits explicit http(s)://host[:port], chrome-extension://<id>, or '*.domain.tld'.
     """
     if raw is None:
         raise ValueError("allowed_origins is required; specify explicit origins like https://example.com.")
@@ -162,6 +162,11 @@ def validate_allowed_origins(raw: Optional[str], *, allow_wildcard: bool = False
             raise ValueError(f"Missing host in allowed origin: {tok!r}")
 
         if scheme == "chrome-extension":
+            if parsed.netloc.lower() == "*":
+                raise ValueError(
+                    "Wildcard chrome-extension origins are not allowed; "
+                    "specify the exact extension ID."
+                )
             normalized.append(f"chrome-extension://{parsed.netloc.lower()}")
         else:
             normalized.append(f"{scheme}://{parsed.netloc.lower()}")
@@ -173,8 +178,6 @@ def origin_matches_policy(origin: Optional[str], allowed_origins: Optional[str])
     """Checks whether an Origin/Referer URL matches a site's allowed_origins policy."""
     if not allowed_origins or not allowed_origins.strip():
         return False
-    if allowed_origins.strip() == "*":
-        return True
     if not origin:
         return False
 
@@ -191,9 +194,11 @@ def origin_matches_policy(origin: Optional[str], allowed_origins: Optional[str])
         allowed = raw_allowed.strip().rstrip("/").lower()
         if not allowed:
             continue
-        if allowed == "*" or allowed == origin_host:
-            return True
-        if allowed == "chrome-extension://*" and scheme == "chrome-extension":
+        # Legacy bare/extension wildcards fail closed. Startup retires
+        # them; they must never match a live origin again.
+        if allowed in _WILDCARD_ORIGIN_TOKENS:
+            continue
+        if allowed == origin_host:
             return True
         if allowed.startswith("*."):
             # Scheme-bound: wildcard subdomains match https origins only,
@@ -226,6 +231,82 @@ def has_wildcard_origin_token(raw: Optional[str]) -> bool:
     wildcards even though neither equals the old exact default string.
     """
     return any(tok in _WILDCARD_ORIGIN_TOKENS for tok in origin_policy_tokens(raw))
+
+
+def strip_wildcard_origin_tokens(raw: Optional[str]) -> str:
+    """Origin policy with bare/extension wildcard tokens removed."""
+    kept = [
+        tok for tok in origin_policy_tokens(raw)
+        if tok not in _WILDCARD_ORIGIN_TOKENS
+    ]
+    return ",".join(dict.fromkeys(kept))
+
+
+def ownership_dns_name(website_origin: Optional[str]) -> Optional[str]:
+    """DNS TXT name used to prove control of a website origin's host."""
+    if not website_origin:
+        return None
+    host = (urlparse(website_origin).hostname or "").strip().lower().rstrip(".")
+    if not host or host in {"localhost", "127.0.0.1", "::1"}:
+        return None
+    return f"_sentineltrace.{host}"
+
+
+def ownership_txt_value(raw_token: str) -> str:
+    return f"sentineltrace-site-verification={raw_token}"
+
+
+def lookup_dns_txt_records(name: str, *, timeout: float = 5.0) -> List[str]:
+    """TXT records via a fixed DNS-over-HTTPS resolver.
+
+    The destination is fixed (Cloudflare DoH); only the validated record
+    name varies, so this cannot be aimed at internal services. Any error
+    returns no records and verification fails closed.
+    """
+    if not re.fullmatch(r"[a-z0-9_.-]{1,253}", name or ""):
+        return []
+    try:
+        with httpx.Client(follow_redirects=False, timeout=timeout, trust_env=False) as client:
+            resp = client.get(
+                "https://cloudflare-dns.com/dns-query",
+                params={"name": name, "type": "TXT"},
+                headers={"Accept": "application/dns-json"},
+            )
+        if resp.status_code != 200:
+            return []
+        payload = resp.json()
+    except Exception:
+        return []
+    records: List[str] = []
+    for answer in payload.get("Answer") or []:
+        if int(answer.get("type") or 0) != 16:
+            continue
+        data = str(answer.get("data") or "").strip()
+        # DoH returns quoted, possibly chunked, TXT strings.
+        chunks = re.findall(r'"([^"]*)"', data)
+        records.append("".join(chunks) if chunks else data.strip('"'))
+    return records
+
+
+def verify_site_ownership_dns(
+    website_origin: Optional[str], token_hash: Optional[str]
+) -> bool:
+    """True only if the site's DNS TXT record carries the issued token."""
+    if not token_hash:
+        return False
+    name = ownership_dns_name(website_origin)
+    if not name:
+        return False
+    prefix = "sentineltrace-site-verification="
+    for record in lookup_dns_txt_records(name):
+        value = record.strip()
+        if not value.startswith(prefix):
+            continue
+        candidate = value[len(prefix):].strip()
+        candidate_hash = hashlib.sha256(candidate.encode("utf-8")).hexdigest()
+        if hmac.compare_digest(candidate_hash, token_hash):
+            return True
+    return False
 
 
 def sanitize_extension_origin_policy(raw: Optional[str]) -> str:

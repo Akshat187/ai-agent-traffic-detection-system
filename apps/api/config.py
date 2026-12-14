@@ -90,7 +90,7 @@ def _resolve_require_persistent_spool() -> bool:
 
 
 class Settings(BaseModel):
-    APP_NAME: str = "WebSense — Behavioral Intelligence for the Modern Web"
+    APP_NAME: str = "SentinelTrace — Behavioral Analysis for the Modern Web"
     APP_VERSION: str = APP_VERSION
     APP_ENV: str = _resolve_effective_app_env()
     DEBUG: bool = _env_bool_strict("DEBUG")
@@ -123,6 +123,23 @@ class Settings(BaseModel):
     # IP and per email address.
     PUBLIC_SIGNUP_ENABLED: bool = resolve_bool_setting("PUBLIC_SIGNUP_ENABLED", True)
     AUTH_SIGNUP_MAX_ATTEMPTS: int = _env_int("AUTH_SIGNUP_MAX_ATTEMPTS", 5)
+    # Public sign-up is fail-closed in production: email verification,
+    # CAPTCHA and DNS site-ownership proof are all required there even if
+    # an operator tries to switch one off. Outside production an operator
+    # may explicitly relax email verification / ownership for local demos;
+    # CAPTCHA is enforced whenever it is configured.
+    SIGNUP_REQUIRE_EMAIL_VERIFICATION: bool = resolve_bool_setting(
+        "SIGNUP_REQUIRE_EMAIL_VERIFICATION", True
+    )
+    SIGNUP_REQUIRE_SITE_OWNERSHIP: bool = resolve_bool_setting(
+        "SIGNUP_REQUIRE_SITE_OWNERSHIP", True
+    )
+    SIGNUP_EMAIL_VERIFICATION_TTL_HOURS: int = _env_int(
+        "SIGNUP_EMAIL_VERIFICATION_TTL_HOURS", 24
+    )
+    SIGNUP_CAPTCHA_PROVIDER: str = os.getenv("SIGNUP_CAPTCHA_PROVIDER", "").strip().lower()
+    SIGNUP_CAPTCHA_SITE_KEY: str = os.getenv("SIGNUP_CAPTCHA_SITE_KEY", "").strip()
+    SIGNUP_CAPTCHA_SECRET_KEY: str = os.getenv("SIGNUP_CAPTCHA_SECRET_KEY", "").strip()
     MFA_VERIFY_MAX_ATTEMPTS: int = _env_int("MFA_VERIFY_MAX_ATTEMPTS", 5)
 
     SMTP_HOST: str = os.getenv("SMTP_HOST", "").strip()
@@ -375,6 +392,7 @@ _NUMERIC_ENV = {
     "AUTH_RESET_MAX_ATTEMPTS": (int, 1, 100),
     "AUTH_INVITE_MAX_ATTEMPTS": (int, 1, 1000),
     "AUTH_SIGNUP_MAX_ATTEMPTS": (int, 1, 1000),
+    "SIGNUP_EMAIL_VERIFICATION_TTL_HOURS": (int, 1, 168),
     "MFA_VERIFY_MAX_ATTEMPTS": (int, 1, 100),
     "PORT": (int, 1, 65535),
     "TELEMETRY_RETENTION_DAYS": (int, 1, 3650),
@@ -409,7 +427,8 @@ _RESOLVE_BOOL_FLAGS = (
     "ENABLE_DEMO_SEED", "DEMO_MODE", "ALLOW_PRIVATE_WEBHOOKS",
     "ALLOW_INSECURE_WEBHOOKS", "ALLOW_ANONYMOUS_INGEST",
     "ENFORCE_SUPER_ADMIN_MFA", "SMTP_USE_TLS", "SMTP_USE_SSL", "ENABLE_API_DOCS",
-    "PUBLIC_SIGNUP_ENABLED",
+    "PUBLIC_SIGNUP_ENABLED", "SIGNUP_REQUIRE_EMAIL_VERIFICATION",
+    "SIGNUP_REQUIRE_SITE_OWNERSHIP",
     "METRICS_ALLOW_ADMIN_AUTH", "PROTECT_READYZ", "REQUIRE_ACTIVE_WORKER",
     "REQUIRE_PERSISTENT_SPOOL",
 )
@@ -786,6 +805,38 @@ def validate_deployment_config(env=None, *, production=None) -> dict:
                  "when SMTP is configured in production")
     elif smtp_username or smtp_password:
         fail("SMTP_HOST must be set when SMTP credentials are configured")
+
+    # --- public sign-up abuse controls -------------------------------------
+    # Sign-up defaults on, so in production it must be protected or be
+    # explicitly disabled. Runtime also fails closed if these are missing.
+    signup_raw = env.get("PUBLIC_SIGNUP_ENABLED", "").strip()
+    signup_enabled = _truthy(signup_raw) if signup_raw else True
+    if signup_enabled:
+        for flag in ("SIGNUP_REQUIRE_EMAIL_VERIFICATION",
+                     "SIGNUP_REQUIRE_SITE_OWNERSHIP"):
+            raw_flag = env.get(flag, "").strip()
+            if raw_flag and not _truthy(raw_flag):
+                fail(f"{flag} must be true in production when public "
+                     "sign-up is enabled")
+        if not smtp_host:
+            fail("SMTP_HOST must be set in production when public sign-up "
+                 "is enabled (email verification cannot be delivered)")
+        from_email = env.get("SMTP_FROM_EMAIL", "").strip()
+        if not from_email or not _EMAIL_RE.match(from_email) or not _host_is_public(from_email.rsplit("@", 1)[-1]):
+            fail("SMTP_FROM_EMAIL must be a valid address on a public domain "
+                 "in production when public sign-up is enabled")
+        captcha_provider = env.get("SIGNUP_CAPTCHA_PROVIDER", "").strip().lower()
+        captcha_site_key = env.get("SIGNUP_CAPTCHA_SITE_KEY", "").strip()
+        captcha_secret = env.get("SIGNUP_CAPTCHA_SECRET_KEY", "").strip()
+        if captcha_provider != "turnstile":
+            fail("SIGNUP_CAPTCHA_PROVIDER must be turnstile in production "
+                 "when public sign-up is enabled")
+        if not captcha_site_key or _is_placeholder(captcha_site_key):
+            fail("SIGNUP_CAPTCHA_SITE_KEY must be set in production when "
+                 "public sign-up is enabled")
+        if not captcha_secret or _is_placeholder(captcha_secret) or len(captcha_secret) < 20:
+            fail("SIGNUP_CAPTCHA_SECRET_KEY must be set to a real secret in "
+                 "production when public sign-up is enabled")
 
     # --- origins / public URL: explicit, https, non-local, no wildcard -----
     public = env.get("PUBLIC_BASE_URL", "").strip()

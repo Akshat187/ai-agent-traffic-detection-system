@@ -319,7 +319,7 @@
             </div>
           </div>
           <div class="form-field">
-            <label class="form-label" for="travelDate">Departure Date</label>
+            <label class="form-label" for="travelDate">Departure Date (DD/MM/YYYY)</label>
             <input class="form-input" type="date" id="travelDate" min="">
           </div>
           <button class="btn btn-primary btn-lg" id="searchFlights" style="flex-shrink:0;justify-content:center;white-space:nowrap;">Search Flights</button>
@@ -502,7 +502,7 @@
         <div><div class="footer-col__title">Shop</div><div class="footer-col__links"><a href="/visitor/shop" class="footer-col__link">All Products</a><a href="/visitor/shop" class="footer-col__link">Homeware</a><a href="/visitor/shop" class="footer-col__link">Books</a></div></div>
         <div><div class="footer-col__title">Explore</div><div class="footer-col__links"><a href="/visitor/travel" class="footer-col__link">Search Flights</a><a href="/visitor/travel" class="footer-col__link">Top Destinations</a><a href="/visitor/forum" class="footer-col__link">Community</a></div></div>
         <div><div class="footer-col__title">Company</div><div class="footer-col__links"><a href="/visitor" class="footer-col__link">About</a><a href="/visitor" class="footer-col__link">Careers</a><a href="/visitor" class="footer-col__link">Contact</a></div></div>
-        <div><div class="footer-col__title">Legal</div><div class="footer-col__links"><a href="/visitor" class="footer-col__link">Privacy Policy</a><a href="/visitor" class="footer-col__link">Terms of Service</a><a href="/visitor" class="footer-col__link">Cookie Policy</a></div></div>
+        <div><div class="footer-col__title">Legal</div><div class="footer-col__links"><a href="/privacy" class="footer-col__link">Privacy Policy</a><a href="/terms" class="footer-col__link">Terms of Service</a><a href="/privacy" class="footer-col__link">Cookie & Telemetry Notice</a></div></div>
       </div>
       <div class="meridian-footer__bottom">
         <p class="footer-copy">© 2026 Meridian — Curated goods, travel & community.</p>
@@ -513,7 +513,7 @@
 
   <!-- Consent Banner -->
   <div id="consent-banner" role="dialog" aria-live="polite" aria-label="Cookie and analytics consent">
-    <p><strong>Cookie & Analytics Notice</strong>&ensp;Meridian uses anonymous interaction analytics to improve your experience. No personal data is collected.</p>
+    <p><strong>Behavioural Telemetry Notice</strong>&ensp;Meridian collects mouse, scroll, click and typing-timing behaviour, page path, browser/device signals, identifiers and IP address to detect automation. Raw typed text and passwords are not collected. Decline stops new telemetry. <a href="/privacy">Privacy Policy</a></p>
     <div class="consent-actions">
       <button class="consent-btn consent-btn--decline" id="consent-decline">Decline</button>
       <button class="consent-btn consent-btn--accept" id="consent-accept">Accept & Continue</button>
@@ -541,6 +541,10 @@
   })();
 
   // ── Set today as min date ────────────────────────────────────────────────
+  function formatTravelDate(value) {
+    var parts = String(value || '').split('-');
+    return parts.length === 3 ? parts[2] + '/' + parts[1] + '/' + parts[0] : value;
+  }
   document.getElementById('travelDate').min = new Date().toISOString().split('T')[0];
   document.getElementById('travelDate').value = new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0];
 
@@ -652,7 +656,7 @@
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem 1.5rem;">' +
         '<div><div style="font-size:0.75rem;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.2rem">Airline</div><div style="font-weight:600;">' + f.airline.name + '</div></div>' +
         '<div><div style="font-size:0.75rem;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.2rem">Route</div><div style="font-weight:600;">' + f.from + ' → ' + f.to + '</div></div>' +
-        '<div><div style="font-size:0.75rem;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.2rem">Departure</div><div style="font-weight:600;">' + document.getElementById('travelDate').value + ' · ' + f.dep + '</div></div>' +
+        '<div><div style="font-size:0.75rem;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.2rem">Departure</div><div style="font-weight:600;">' + formatTravelDate(document.getElementById('travelDate').value) + ' · ' + f.dep + '</div></div>' +
         '<div><div style="font-size:0.75rem;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.2rem">Amount Paid</div><div style="font-weight:800;color:var(--accent);">₹' + f.price.toLocaleString('en-IN') + '</div></div>' +
       '</div>';
     var modal = document.getElementById('bookingModal');
@@ -678,7 +682,7 @@
     if (!consent) {
       setTimeout(function() { if (banner) banner.classList.add('visible'); }, 800);
       document.getElementById('consent-accept').addEventListener('click', function() {
-        localStorage.setItem(CONSENT_KEY, 'granted');
+        localStorage.setItem(CONSENT_KEY, 'granted'); localStorage.setItem('ws_sentinel_consent_site_meridian_prod', 'granted');
         localStorage.setItem(LEGACY_KEY, 'granted');
         if (window.Sentinel && window.Sentinel.grantConsent) {
           window.Sentinel.grantConsent();
@@ -686,7 +690,7 @@
         hideBanner();
       });
       document.getElementById('consent-decline').addEventListener('click', function() {
-        localStorage.setItem(CONSENT_KEY, 'declined');
+        localStorage.setItem(CONSENT_KEY, 'declined'); localStorage.setItem('ws_sentinel_consent_site_meridian_prod', 'declined');
         localStorage.setItem(LEGACY_KEY, 'declined');
         if (window.Sentinel && window.Sentinel.declineConsent) {
           window.Sentinel.declineConsent();

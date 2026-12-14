@@ -1,5 +1,5 @@
 /**
- * WebSense Dashboard Client Application
+ * SentinelTrace Dashboard Client Application
  * Powers real-time analytics, 2D mouse trajectory visualizer,
  * FP-Agent Experiment Lab, and Adversarial Attack Simulation.
  */
@@ -49,6 +49,8 @@ let lastWsMessageAt = 0;
 let topologySessions = [];
 let pendingIncidentSessions = null;
 let incidentQueueFrozen = false;
+let replayEventFilter = "all";
+let lastBenchmarkData = null;
 
 let currentUserPrincipal = null;
 let teamUsersCache = [];
@@ -73,7 +75,14 @@ function hasAnyPerm(...permIds) {
   return permIds.some((pid) => hasPerm(pid));
 }
 
+function mfaEnrollmentBlocksPlatform() {
+  return Boolean(currentUserPrincipal?.mfa_setup_required && currentUserPrincipal?.mfa_enforced);
+}
+
 function canAccessTab(tabId) {
+  if (mfaEnrollmentBlocksPlatform() && tabId !== "tab-security" && tabId !== "tab-profile") {
+    return false;
+  }
   switch (tabId) {
     case "tab-team":
       return hasAnyPerm("users.read", "users.invite", "users.manage", "roles.manage");
@@ -101,6 +110,7 @@ function canAccessTab(tabId) {
 
 function applyRbacUiVisibility() {
   if (!currentUserPrincipal) return;
+  document.body.classList.add("rbac-ready");
   document.querySelectorAll("[data-perm]").forEach((el) => {
     const perm = el.getAttribute("data-perm");
     if (!perm) return;
@@ -114,12 +124,27 @@ function applyRbacUiVisibility() {
 
   const banner = document.getElementById("mfa-required-banner");
   if (banner) {
-    banner.classList.toggle("hidden", !currentUserPrincipal.mfa_setup_required);
+    const onSecurityTab = !document.getElementById("tab-security")?.classList.contains("hidden");
+    banner.classList.toggle("hidden", !currentUserPrincipal.mfa_setup_required || onSecurityTab);
+    const title = document.getElementById("mfa-banner-title");
+    const message = document.getElementById("mfa-banner-message");
+    if (currentUserPrincipal.mfa_enforced) {
+      if (title) title.textContent = "MFA enrolment required — platform access is blocked";
+      if (message) message.textContent = "This deployment enforces Super Admin MFA. Complete TOTP enrolment and save recovery codes before using platform endpoints.";
+    } else {
+      if (title) title.textContent = "MFA enrolment required for Super Admin in production";
+      if (message) message.textContent = "This non-production deployment does not enforce enrolment yet. Configure a TOTP authenticator and save recovery codes before production use.";
+    }
   }
+  document.body.classList.toggle("mfa-enrollment-blocked", mfaEnrollmentBlocksPlatform());
+  const viewerCta = document.getElementById("overview-viewer-install-cta");
+  if (viewerCta) viewerCta.classList.toggle("hidden", !(hasPerm("sites.read") && !hasPerm("sites.create")));
 
   const nameEl = document.getElementById("sidebar-user-name");
   if (nameEl) {
-    nameEl.textContent = currentUserPrincipal.full_name || currentUserPrincipal.username || currentUserPrincipal.email || "user";
+    const displayName = currentUserPrincipal.full_name || currentUserPrincipal.username || currentUserPrincipal.email || "user";
+    nameEl.textContent = displayName;
+    nameEl.title = [displayName, currentUserPrincipal.email].filter(Boolean).join(" · ");
   }
   const roleEl = document.getElementById("sidebar-user-role");
   if (roleEl) {
@@ -194,7 +219,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   const initialState = parseDashboardStateFromUrl();
   if (!canAccessTab(initialState.tab)) {
-    initialState.tab = hasPerm("sessions.read") ? "tab-overview" : "tab-profile";
+    initialState.tab = mfaEnrollmentBlocksPlatform() ? "tab-security" : (hasPerm("sessions.read") ? "tab-overview" : "tab-profile");
     initialState.session = null;
   }
   syncDashboardHistory(initialState, { replace: true });
@@ -429,9 +454,14 @@ function setSourceFilter(value) {
 }
 
 function isDemoSession(s) {
+  if (!s) return false;
   const src = (s.data_source || "").toLowerCase();
   return !!(s.is_synthetic || src.startsWith("synthetic")
     || String(s.label_trust || "").trim().toUpperCase() === "SYNTHETIC");
+}
+function renderSyntheticBadge(session) {
+  return isDemoSession(session)
+    ? '<span class="synthetic-badge" title="Synthetic/demo-labelled session — not real-user evidence">SYNTHETIC / DEMO</span>' : "";
 }
 
 // Load Registered Sites
@@ -443,12 +473,15 @@ function populateSiteFilterDropdowns() {
 
   selects.forEach(select => {
     const currentVal = select.value || selectedSite || "ALL";
-    select.innerHTML = '<option value="ALL">All Sites</option>';
+    const allSitesLabel = currentUserPrincipal?.all_sites_access || currentUserPrincipal?.role === "super_admin" ? "All Sites" : "All my sites";
+    select.innerHTML = `<option value="ALL">${allSitesLabel}</option>`;
+    select.title = allSitesLabel;
 
     registeredSites.forEach(site => {
       const opt = document.createElement("option");
       opt.value = site.site_id;
       opt.textContent = site.name ? `${site.name} (${site.site_id})` : site.site_id;
+      opt.title = opt.textContent;
       select.appendChild(opt);
     });
 
@@ -492,10 +525,10 @@ function buildSiteSnippet(site, taskOverride) {
     if (/data-task="[^"]*"/.test(site.embed_snippet)) {
       return site.embed_snippet.replace(/data-task="[^"]*"/, `data-task="${task}"`);
     }
-    return site.embed_snippet.replace(/async><\/script>$/, `data-task="${task}" async></script>`);
+    return site.embed_snippet.replace(/async><\/script>$/, `data-task="${task}" data-require-consent="true" async></script>`);
   }
   const origin = window.location.origin.replace(/\/$/, "");
-  return `<script src="${origin}/sentinel.js" data-site-id="${site.site_id}" data-task="${task}" async></script>`;
+  return `<script src="${origin}/sentinel.js" data-site-id="${site.site_id}" data-task="${task}" data-require-consent="true" async></script>`;
 }
 
 function updateInstallApiKeyDisplay() {
@@ -507,7 +540,7 @@ function updateInstallApiKeyDisplay() {
 
   const siteId = selectedInstallSite?.site_id;
   const oneTimeSecret = (siteId && oneTimeMintedSiteKeys[siteId]) || "";
-  const preview = selectedInstallSite?.api_key_preview || "ws_live_••••••••••••";
+  const preview = selectedInstallSite?.api_key_preview || "st_live_••••••••••••";
 
   wrapEl.classList.remove("hidden");
   keyValEl.textContent = preview;
@@ -581,7 +614,7 @@ async function fetchWebhookDeliveries() {
 
     const rows = data.deliveries || [];
     if (rows.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="py-6 text-center text-slate-500">No webhook deliveries recorded yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="py-6 text-center text-slate-500">No webhook deliveries recorded yet. Configure a webhook on a site, then use Test Webhook.</td></tr>';
       return;
     }
 
@@ -672,7 +705,7 @@ async function fetchAuditLogs() {
     const data = await res.json();
     const logs = data.logs || [];
     if (logs.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">No audit events recorded yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">No audit events recorded yet. Account, site, and security actions will appear here.</td></tr>';
       return;
     }
     tbody.innerHTML = logs.map(entry => {
@@ -718,8 +751,8 @@ function showSiteInstallSnippet(site, taskOverride) {
   }
   if (idEl) idEl.textContent = site.site_id;
   if (originsEl) {
-    originsEl.textContent = site.allowed_origins || "*";
-    originsEl.title = site.allowed_origins || "*";
+    originsEl.textContent = site.allowed_origins || "Not configured";
+    originsEl.title = site.allowed_origins || "No explicit origins configured; telemetry fails closed";
   }
 
   const chosenTask = taskOverride || taskSelect?.value || "general";
@@ -736,7 +769,83 @@ function showSiteInstallSnippet(site, taskOverride) {
   if (localWarnEl) localWarnEl.classList.toggle("hidden", !isLocalOrigin);
   if (originPreviewEl) originPreviewEl.textContent = resolvedOrigin;
 
+  renderOwnershipPanel(site);
   updateInstallApiKeyDisplay();
+}
+
+function renderOwnershipPanel(site) {
+  const panel = document.getElementById("install-ownership-panel");
+  if (!panel || !site) return;
+  const status = String(site.ownership_status || "legacy_unverified");
+  const origins = String(site.allowed_origins || "");
+  const wildcard = origins.split(",").map(v => v.trim().toLowerCase()).some(v => v === "*" || v === "chrome-extension://*");
+  const title = document.getElementById("install-ownership-title");
+  const message = document.getElementById("install-ownership-message");
+  const dns = document.getElementById("install-ownership-dns");
+  const error = document.getElementById("install-ownership-error");
+  if (error) { error.textContent = ""; error.classList.add("hidden"); }
+  if (dns) dns.classList.add("hidden");
+  const canVerifyOwnership = Boolean(site.ownership_dns_name) && !wildcard && Boolean(origins);
+  ["ownership-token-btn", "ownership-verify-btn"].forEach(id => {
+    document.getElementById(id)?.classList.toggle("hidden", !canVerifyOwnership);
+  });
+  if (status === "pending") {
+    panel.classList.remove("hidden");
+    if (title) title.textContent = "Website ownership verification required";
+    if (message) message.textContent = "Telemetry is blocked until DNS ownership proof succeeds. Get the DNS record, add it at your DNS provider, then verify.";
+  } else if (wildcard || !origins) {
+    panel.classList.remove("hidden");
+    if (title) title.textContent = "Explicit origins required";
+    if (message) message.textContent = "This site has an empty or legacy wildcard origin policy, so telemetry fails closed. Configure explicit origins.";
+  } else if (status === "legacy_unverified") {
+    panel.classList.remove("hidden");
+    if (title) title.textContent = "Legacy site — ownership not verified";
+    if (message) message.textContent = "This site predates DNS ownership verification. A site manager should verify ownership or rotate access if the origin is not trusted.";
+  } else {
+    panel.classList.add("hidden");
+  }
+}
+
+async function issueOwnershipToken() {
+  const site = selectedInstallSite;
+  if (!site) return;
+  const error = document.getElementById("install-ownership-error");
+  try {
+    const res = await apiFetch(`/api/v1/sites/${encodeURIComponent(site.site_id)}/ownership-token`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    site.ownership_status = data.ownership_status;
+    site.is_active = data.is_active;
+    renderOwnershipPanel(site);
+    const dns = document.getElementById("install-ownership-dns");
+    const nameEl = document.getElementById("install-ownership-dns-name");
+    const valueEl = document.getElementById("install-ownership-dns-value");
+    if (nameEl) nameEl.textContent = data.ownership_dns_name || "";
+    if (valueEl) valueEl.textContent = data.ownership_dns_value || "";
+    if (dns) dns.classList.remove("hidden");
+  } catch (err) {
+    if (error) { error.textContent = String(err.message || err); error.classList.remove("hidden"); }
+  }
+}
+
+async function verifyOwnership() {
+  const site = selectedInstallSite;
+  if (!site) return;
+  const error = document.getElementById("install-ownership-error");
+  const message = document.getElementById("install-ownership-message");
+  try {
+    const res = await apiFetch(`/api/v1/sites/${encodeURIComponent(site.site_id)}/verify-ownership`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    site.ownership_status = data.ownership_status;
+    site.is_active = data.is_active;
+    await fetchSites();
+    const refreshed = registeredSites.find(s => s.site_id === site.site_id) || site;
+    showSiteInstallSnippet(refreshed, document.getElementById("install-snippet-task")?.value || "general");
+    if (message) message.textContent = "Ownership verified. Telemetry is now accepted from the verified origin.";
+  } catch (err) {
+    if (error) { error.textContent = String(err.message || err); error.classList.remove("hidden"); }
+  }
 }
 
 function selectSiteForInstall(siteId) {
@@ -772,10 +881,11 @@ function renderSitesTable(sites) {
       <tr>
         <td class="py-3 px-3.5 font-semibold text-white">${escapeHTML(String(site.name || site.site_id))}</td>
         <td class="py-3 px-3.5 font-mono text-[11px] text-indigo-700">${escapeHTML(String(site.site_id))}</td>
-        <td class="py-3 px-3.5 font-mono text-[11px] text-slate-400 max-w-[220px] truncate" title="${escapeHTML(String(site.allowed_origins || "*"))}">${escapeHTML(String(site.allowed_origins || "*"))}</td>
+        <td class="py-3 px-3.5 font-mono text-[11px] text-slate-400 max-w-[220px] truncate" title="${escapeHTML(String(site.allowed_origins || "Not configured"))}">${escapeHTML(String(site.allowed_origins || "Not configured"))}</td>
         <td class="py-3 px-3.5">
           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${modeBadgeClass}">${escapeHTML(mode.toUpperCase())}</span>
           <span class="text-[11px] font-mono text-slate-500 ml-1">&ge;${escapeHTML(String(threshold))}</span>
+          <div class="text-[10px] font-mono ${site.ownership_status === "verified" ? "text-emerald-300" : site.ownership_status === "pending" ? "text-amber-300" : "text-slate-500"}">${escapeHTML(String(site.ownership_status || "legacy_unverified").replaceAll("_", " "))}${site.is_active ? "" : " · inactive"}</div>
         </td>
         <td class="py-3 px-3.5 font-mono font-semibold text-slate-200">${escapeHTML(String(site.total_sessions ?? 0))}</td>
         <td class="py-3 px-3.5 text-right whitespace-nowrap space-x-1.5">
@@ -953,6 +1063,7 @@ async function fetchOverviewStats() {
 
     document.getElementById("stat-total").textContent = data.total_sessions || 0;
     const totalDeltaEl = document.getElementById("stat-total-delta");
+    if (totalDeltaEl) totalDeltaEl.dataset.demoMode = data.demo_mode ? "true" : "false";
     if (totalDeltaEl) {
       if (data.demo_mode) {
         totalDeltaEl.textContent = "DEMO MODE active (synthetic included)";
@@ -1056,7 +1167,9 @@ function feedbackScopeLabel(range, source) {
   const sourceLabel = !source || source === "ALL" ? "all sources" : source;
   const syntheticView = source === "DEMO"
     || String(source || "").toLowerCase().startsWith("synthetic");
-  return `${rangeLabel} · ${sourceLabel} · ${syntheticView ? "synthetic included" : "live-only"}`;
+  const demoMode = document.getElementById("stat-total-delta")?.dataset.demoMode === "true";
+  const scope = syntheticView ? "synthetic included" : (demoMode ? "verified live-only; KPI totals include synthetic in DEMO MODE" : "live-only");
+  return `${rangeLabel} · ${sourceLabel} · ${scope}`;
 }
 
 function invalidateFeedbackStats() {
@@ -1129,6 +1242,11 @@ function shortActorLabel(label) {
   return "Uncertain";
 }
 
+function displaySessionId(id) {
+  const value = String(id || "");
+  return value.length > 26 ? `${value.slice(0, 12)}…${value.slice(-12)}` : value;
+}
+
 function renderTrustBadge(trust, provenance) {
   const status = String(trust || "UNVERIFIED").toUpperCase();
   const titleAttr = escapeHTML(provenance ? `${status} (${provenance})` : status);
@@ -1160,7 +1278,7 @@ function renderVerifyCell(s) {
   if (s.feedback_is_correct === true) {
     return `
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-300 border border-emerald-200">✓ Correct</span>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40">✓ Correct</span>
         ${trustPill}
         ${canFeedback ? `<button data-action="openCorrectionPicker" data-pass-element="1" data-args="${escapeHTML(JSON.stringify([sid, pred, true]))}" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>` : ""}
       </div>
@@ -1170,28 +1288,32 @@ function renderVerifyCell(s) {
   if (s.feedback_is_correct === false && s.feedback_label) {
     return `
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-400 border border-rose-200">✗ Actually: ${shortActorLabel(s.feedback_label)}</span>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/40">✗ Actually: ${shortActorLabel(s.feedback_label)}</span>
         ${trustPill}
         ${canFeedback ? `<button data-action="openCorrectionPicker" data-pass-element="1" data-args="${escapeHTML(JSON.stringify([sid, pred, true]))}" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>` : ""}
       </div>
     `;
   }
 
-  if (!canFeedback) {
-    return `<div class="inline-flex items-center gap-1 whitespace-nowrap">${trustPill}</div>`;
+  if (isDemoSession(s)) {
+    return `<div class="inline-flex items-center gap-1 whitespace-nowrap">${trustPill}<span class="text-[10px] text-slate-400" title="Generator label is fixed; analyst feedback cannot overwrite synthetic ground truth">label fixed</span></div>`;
+  }
+  if (!canFeedback) return `<div class="inline-flex items-center gap-1 whitespace-nowrap">${trustPill}</div>`;
+  if (pred === "UNCERTAIN") {
+    return `<div class="inline-flex items-center gap-1 whitespace-nowrap"><span class="text-[10px] text-slate-400" title="Confirming UNCERTAIN does not count as verified accuracy">Needs class:</span><button data-action="openCorrectionPicker" data-pass-element="1" data-args="${escapeHTML(JSON.stringify([sid, pred, true]))}" class="px-2 py-1 rounded-lg bg-slate-700/50 hover:bg-slate-700 text-slate-200 border border-slate-500/50 text-[11px] font-bold transition">Classify</button>${trustPill}</div>`;
   }
 
   return `
     <div class="inline-flex items-center gap-1 whitespace-nowrap">
       <button data-action="submitVerification" data-args="${escapeHTML(JSON.stringify([sid, pred, true]))}"
               title="Mark prediction as correct"
-              class="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-300 border border-emerald-200 text-[11px] font-bold transition">
-        ✓
+              class="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold transition">
+        ✓ Correct
       </button>
       <button data-action="openCorrectionPicker" data-pass-element="1" data-args="${escapeHTML(JSON.stringify([sid, pred, false]))}"
               title="Mark prediction as wrong and pick correct class"
-              class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-400 border border-rose-200 text-[11px] font-bold transition">
-        ✗
+              class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40 text-[11px] font-bold transition">
+        ✗ Wrong
       </button>
       ${trustPill}
     </div>
@@ -1201,11 +1323,12 @@ function renderVerifyCell(s) {
 function openCorrectionPicker(btn, sessionId, predictedLabel, includeAll) {
   const cell = btn.closest("td");
   if (!cell) return;
+  if (!cell.dataset.verifyOriginalHtml) cell.dataset.verifyOriginalHtml = cell.innerHTML;
 
   const options = [
-    { value: "HUMAN", label: "Human", cls: "bg-emerald-50 hover:bg-emerald-100 text-emerald-300 border-emerald-200" },
-    { value: "TRADITIONAL_AUTOMATION", label: "Bot", cls: "bg-rose-50 hover:bg-rose-100 text-rose-400 border-rose-200" },
-    { value: "AGENTIC_AI", label: "AI Agent", cls: "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200" },
+    { value: "HUMAN", label: "Human", cls: "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40" },
+    { value: "TRADITIONAL_AUTOMATION", label: "Bot", cls: "bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-rose-500/40" },
+    { value: "AGENTIC_AI", label: "AI Agent", cls: "bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40" },
   ].filter(o => includeAll || o.value !== predictedLabel);
 
   cell.innerHTML = `
@@ -1216,13 +1339,19 @@ function openCorrectionPicker(btn, sessionId, predictedLabel, includeAll) {
           ${o.label}
         </button>
       `).join("")}
-      <button data-action="refreshAll" data-args="${escapeHTML(JSON.stringify([]))}"
-              class="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-slate-300">✕</button>
+      <button data-action="cancelCorrectionPicker" data-pass-element="1" data-args="${escapeHTML(JSON.stringify([]))}" class="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-slate-300" title="Cancel">✕</button>
     </div>
   `;
 }
 
+function cancelCorrectionPicker(btn) {
+  const cell = btn.closest("td");
+  if (cell?.dataset.verifyOriginalHtml) { cell.innerHTML = cell.dataset.verifyOriginalHtml; delete cell.dataset.verifyOriginalHtml; }
+}
 async function submitVerification(sessionId, trueLabel, isCorrect) {
+  const cell = document.activeElement?.closest?.("td");
+  const buttons = cell ? [...cell.querySelectorAll("button")] : [];
+  buttons.forEach(b => { b.disabled = true; });
   try {
     const res = await apiFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/feedback`, {
       method: "POST",
@@ -1235,11 +1364,15 @@ async function submitVerification(sessionId, trueLabel, isCorrect) {
     });
     if (!res.ok) {
       console.error("Feedback failed:", await res.text());
+      if (cell) { const err=document.createElement("span"); err.className="text-[10px] text-rose-300 font-bold"; err.textContent=`Failed (HTTP ${res.status})`; cell.appendChild(err); }
+      buttons.forEach(b => { b.disabled = false; });
       return;
     }
     await Promise.all([fetchOverviewStats(), fetchSessions()]);
   } catch (err) {
     console.error("Failed to submit verification:", err);
+    if (cell) { const errEl=document.createElement("span"); errEl.className="text-[10px] text-rose-300 font-bold"; errEl.textContent="Failed — retry"; cell.appendChild(errEl); }
+    buttons.forEach(b => { b.disabled = false; });
   }
 }
 
@@ -1257,7 +1390,7 @@ function incidentCandidates(sessions){return [...sessions].filter(x=>x&&(Number(
 function renderIncidentQueue(sessions){
   const q=document.getElementById("incident-queue");if(!q)return;
   const rows=incidentCandidates(sessions);
-  q.innerHTML=rows.length?rows.map(x=>{const sev=severityForRisk(x.risk_score);return `<button type="button" class="incident-row" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([x.session_id]))}"><span class="sev sev-${sev.name}" aria-label="${sev.name} severity">${sev.glyph}</span><span><strong>${escapeHTML(String(x.session_id).slice(0,18))}</strong><br><small>${escapeHTML(String(x.predicted_label||"UNKNOWN"))} · ${escapeHTML(String(x.site_id||"default"))}</small></span><span class="incident-meta">risk ${Math.round(Number(x.risk_score)||0)}<br>${Math.round(Number(x.confidence)||0)}%</span></button>`;}).join(""):'<div class="incident-empty">No incidents in current real telemetry.</div>';
+  q.innerHTML=rows.length?rows.map(x=>{const sev=severityForRisk(x.risk_score);return `<button type="button" class="incident-row" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([x.session_id]))}"><span class="sev sev-${sev.name}" aria-label="${sev.name} severity">${sev.glyph}</span><span><strong title="${escapeHTML(String(x.session_id))}">${escapeHTML(displaySessionId(x.session_id))}</strong>${renderSyntheticBadge(x)}<br><small title="${escapeHTML(String(x.site_id||"default"))}">${escapeHTML(String(x.predicted_label||"UNKNOWN"))} · ${escapeHTML(String(x.site_id||"default"))}</small></span><span class="incident-meta">risk ${Math.round(Number(x.risk_score)||0)}<br>${Math.round(Number(x.confidence)||0)}%</span></button>`;}).join(""):'<div class="incident-empty">No incidents in current sessions.</div>';
 }
 function applyPendingIncidents(){
   if(!pendingIncidentSessions)return; renderIncidentQueue(pendingIncidentSessions); pendingIncidentSessions=null;
@@ -1267,10 +1400,10 @@ function renderTopologyAndQueue(sessions,bufferQueue=false){
   topologySessions=Array.isArray(sessions)?sessions.slice(0,24):[];
   const map=document.getElementById("topology-map"),list=document.getElementById("topology-list");
   if(map&&list){
-    if(!topologySessions.length){map.innerHTML='<div class="topology-empty">Waiting for real telemetry — no fabricated nodes.</div>';list.innerHTML='<div class="incident-empty">No sessions yet.</div>';}
+    if(!topologySessions.length){map.innerHTML='<div class="topology-empty">Waiting for sessions — no fabricated nodes.</div>';list.innerHTML='<div class="incident-empty">No sessions yet.</div>';}
     else{
-      map.innerHTML=topologySessions.map((x,i)=>{const sev=severityForRisk(x.risk_score);const col=i%6,row=Math.floor(i/6);const left=10+col*16+(row%2)*4,top=18+row*21;return `<button type="button" class="topology-node" style="left:${left}%;top:${top}%" title="${escapeHTML(String(x.session_id))} risk ${Math.round(Number(x.risk_score)||0)}" aria-label="${sev.name} ${escapeHTML(String(x.predicted_label||"session"))} ${escapeHTML(String(x.session_id))}" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([x.session_id]))}"><span class="iso-tile"></span><span class="node-glyph sev sev-${sev.name}">${sev.glyph}</span><span class="node-label">${escapeHTML(String(x.predicted_label||"SESSION").replace("TRADITIONAL_AUTOMATION","BOT").replace("AGENTIC_AI","AGENT")+" "+Math.round(Number(x.risk_score)||0))}</span></button>`;}).join("");
-      list.innerHTML=topologySessions.map(x=>{const sev=severityForRisk(x.risk_score);return `<button type="button" class="topology-row" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([x.session_id]))}"><span class="sev sev-${sev.name}">${sev.glyph}</span><span>${escapeHTML(String(x.session_id))}<br><small>${escapeHTML(String(x.predicted_label||"UNKNOWN"))} · ${escapeHTML(String(x.site_id||"default"))}</small></span><span class="incident-meta">risk ${Math.round(Number(x.risk_score)||0)}</span></button>`;}).join("");
+      map.innerHTML=topologySessions.map((x,i)=>{const sev=severityForRisk(x.risk_score);const col=i%6,row=Math.floor(i/6);const left=10+col*16+(row%2)*4,top=18+row*21;return `<button type="button" class="topology-node" style="left:${left}%;top:${top}%" title="${escapeHTML(String(x.session_id))} risk ${Math.round(Number(x.risk_score)||0)}" aria-label="${sev.name} ${escapeHTML(String(x.predicted_label||"session"))} ${escapeHTML(String(x.session_id))}" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([x.session_id]))}"><span class="iso-tile"></span><span class="node-glyph sev sev-${sev.name}">${sev.glyph}</span><span class="node-label">${escapeHTML(String(x.predicted_label||"SESSION").replace("TRADITIONAL_AUTOMATION","BOT").replace("AGENTIC_AI","AGENT")+" "+Math.round(Number(x.risk_score)||0))}${isDemoSession(x)?" · SYNTH":""}</span></button>`;}).join("");
+      list.innerHTML=topologySessions.map(x=>{const sev=severityForRisk(x.risk_score);return `<button type="button" class="topology-row" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([x.session_id]))}"><span class="sev sev-${sev.name}">${sev.glyph}</span><span title="${escapeHTML(String(x.session_id))}">${escapeHTML(displaySessionId(x.session_id))}${renderSyntheticBadge(x)}<br><small title="${escapeHTML(String(x.site_id||"default"))}">${escapeHTML(String(x.predicted_label||"UNKNOWN"))} · ${escapeHTML(String(x.site_id||"default"))}</small></span><span class="incident-meta">risk ${Math.round(Number(x.risk_score)||0)}</span></button>`;}).join("");
     }
   }
   if(bufferQueue&&incidentQueueFrozen){
@@ -1280,8 +1413,7 @@ function renderTopologyAndQueue(sessions,bufferQueue=false){
 }
 function setLiveState(state){
   const el=document.getElementById("attn-ws");if(el)el.textContent=state;
-  const delta=document.getElementById("stat-total-delta");
-  if(delta&&state!=="LIVE"){delta.textContent=state==="DELAYED"?"Stream delayed — showing last data":"Stream disconnected — showing last data";}
+  // Do not overwrite #stat-total-delta: it carries synthetic/live scope.
 }
 function initKpiTilt(){
   if(window.matchMedia("(prefers-reduced-motion: reduce)").matches||window.matchMedia("(pointer: coarse)").matches)return;
@@ -1309,15 +1441,16 @@ function renderRecentOverviewTable(sessions) {
     const badgeClass = getBadgeClass(s.predicted_label);
     const riskColor = s.risk_score >= 70 ? 'text-red-400 font-bold' : s.risk_score >= 35 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-semibold';
     const siteDisplay = s.site_id ? s.site_id.replace(/^site_/, '').substring(0, 18) : "default";
+    const siteTitle = s.site_id || "default";
     const labelShort = s.predicted_label === 'TRADITIONAL_AUTOMATION' ? 'Automation' : s.predicted_label === 'AGENTIC_AI' ? 'AI Agent' : s.predicted_label === 'HUMAN' ? 'Human' : s.predicted_label;
 
     return `
       <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([s.session_id]))}">
-        <td class="py-3 px-4 font-mono font-semibold text-blue-400">${escapeHTML(String(s.session_id).substring(0, 14))}</td>
+        <td class="py-3 px-4 font-mono font-semibold text-blue-400" title="${escapeHTML(s.session_id)}">${escapeHTML(displaySessionId(s.session_id))}${renderSyntheticBadge(s)}</td>
         <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHTML(labelShort)}</span></td>
         <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
         <td class="py-3 px-4 font-mono text-slate-300">${s.confidence.toFixed(0)}%</td>
-        <td class="py-3 px-4 text-slate-300 font-medium">${escapeHTML(siteDisplay)}</td>
+        <td class="py-3 px-4 text-slate-300 font-medium" title="${escapeHTML(siteTitle)}">${escapeHTML(siteDisplay)}${siteTitle.length > 18 ? "…" : ""}</td>
         <td class="py-3 px-4 font-mono text-[11px] text-slate-400 whitespace-nowrap">${s.created_at ? formatActivityTimestamp(s.created_at) : '—'}</td>
         <td class="py-3 px-4 text-right">
           <button type="button" data-action="inspectSession" data-stop="1" data-args="${escapeHTML(JSON.stringify([s.session_id]))}" class="text-xs text-blue-400 hover:text-blue-300 font-semibold transition">View investigation →</button>
@@ -1417,15 +1550,16 @@ function applySessionFilters() {
     const badgeClass = getBadgeClass(s.predicted_label);
     const riskColor = s.risk_score >= 70 ? 'text-red-400 font-bold' : s.risk_score >= 35 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-semibold';
     const siteDisplay = s.site_id ? s.site_id.replace(/^site_/, '').substring(0, 18) : "default";
+    const siteTitle = s.site_id || "default";
     const labelShort = s.predicted_label === 'TRADITIONAL_AUTOMATION' ? 'Automation' : s.predicted_label === 'AGENTIC_AI' ? 'AI Agent' : s.predicted_label === 'HUMAN' ? 'Human' : s.predicted_label;
 
     return `
       <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([s.session_id]))}">
-        <td class="py-3 px-4 font-mono font-semibold text-blue-400">${escapeHTML(String(s.session_id).substring(0, 16))}</td>
+        <td class="py-3 px-4 font-mono font-semibold text-blue-400" title="${escapeHTML(s.session_id)}">${escapeHTML(displaySessionId(s.session_id))}${renderSyntheticBadge(s)}</td>
         <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHTML(labelShort)}</span></td>
         <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
         <td class="py-3 px-4 font-mono text-slate-300">${s.confidence.toFixed(0)}%</td>
-        <td class="py-3 px-4 text-slate-300 font-medium">${escapeHTML(siteDisplay)}</td>
+        <td class="py-3 px-4 text-slate-300 font-medium" title="${escapeHTML(siteTitle)}">${escapeHTML(siteDisplay)}${siteTitle.length > 18 ? "…" : ""}</td>
         <td class="py-3 px-4 font-mono text-[11px] text-slate-400 whitespace-nowrap">${s.created_at ? formatActivityTimestamp(s.created_at) : '—'}</td>
         <td class="py-3 px-4" data-stop="1">${renderVerifyCell(s)}</td>
         <td class="py-3 px-4 text-right">
@@ -1539,7 +1673,14 @@ function resetExplorerView() {
   if (select) select.value = "";
 
   const idEl = document.getElementById("explorer-session-id");
-  if (idEl) idEl.textContent = "No session selected";
+  if (idEl) { idEl.textContent = "No session selected"; idEl.title = ""; }
+  document.getElementById("explorer-synthetic-badge")?.classList.add("hidden");
+  const fbError = document.getElementById("explorer-fb-error");
+  if (fbError) { fbError.textContent = ""; fbError.classList.add("hidden"); }
+  ["trajectory-play-btn", "trajectory-reset-btn"].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) { btn.disabled = true; btn.setAttribute("aria-disabled", "true"); }
+  });
 
   const badge = document.getElementById("explorer-verdict-badge");
   if (badge) {
@@ -1555,7 +1696,10 @@ function resetExplorerView() {
   const promptEl = document.getElementById("explorer-fb-prompt");
   const pickerEl = document.getElementById("explorer-fb-picker");
   const statusEl = document.getElementById("explorer-fb-status");
-  if (promptEl) promptEl.classList.remove("hidden");
+  if (promptEl) {
+    promptEl.classList.remove("hidden");
+    promptEl.querySelectorAll("button").forEach(b => { b.disabled = true; b.setAttribute("aria-disabled", "true"); });
+  }
   if (pickerEl) pickerEl.classList.add("hidden");
   if (statusEl) {
     statusEl.textContent = "";
@@ -1575,7 +1719,7 @@ function resetExplorerView() {
     "ctx-visitor-id",
   ].forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.textContent = "—";
+    if (el) { el.textContent = "—"; el.title = ""; }
   });
   const visitorEl = document.getElementById("ctx-visitor-id");
   if (visitorEl) visitorEl.onclick = null;
@@ -1585,7 +1729,7 @@ function resetExplorerView() {
   const straightEl = document.getElementById("canvas-straightness");
   if (pointCountEl) pointCountEl.textContent = "0";
   if (pathLenEl) pathLenEl.textContent = "0px";
-  if (straightEl) straightEl.textContent = "1.00";
+  if (straightEl) straightEl.textContent = "—";
 
   const canvas = document.getElementById("trajectory-canvas");
   if (canvas) {
@@ -1593,6 +1737,8 @@ function resetExplorerView() {
     if (ctx) {
       ctx.fillStyle = "#090d16";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#64748b"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("Select a session to view its trajectory", canvas.width / 2, canvas.height / 2);
     }
   }
 
@@ -1655,15 +1801,25 @@ function navigateExplorerBack() {
   syncDashboardHistory({ tab: "tab-sessions", session: null });
 }
 
-function activateTab(tabId, { refresh = true } = {}) {
+function activateTab(tabId, { refresh = true, navEl = null, focus = null } = {}) {
   let resolvedId = normalizeTabId(tabId);
   if (!canAccessTab(resolvedId)) {
-    resolvedId = hasPerm("sessions.read") ? "tab-overview" : "tab-profile";
+    resolvedId = mfaEnrollmentBlocksPlatform() ? "tab-security" : (hasPerm("sessions.read") ? "tab-overview" : "tab-profile");
   }
-  const tabs = document.querySelectorAll(".nav-tab");
+  const tabs = [...document.querySelectorAll(".nav-tab")];
+  const activeNav = (navEl && navEl.dataset.target === resolvedId)
+    ? navEl
+    : tabs.find(t => t.dataset.target === resolvedId && !t.dataset.focus)
+      || tabs.find(t => t.dataset.target === resolvedId);
   tabs.forEach(t => {
-    t.classList.toggle("active", t.dataset.target === resolvedId);
+    const isActive = t === activeNav;
+    t.classList.toggle("active", isActive);
+    if (isActive) t.setAttribute("aria-current", "page");
+    else t.removeAttribute("aria-current");
   });
+  const mfaBanner = document.getElementById("mfa-required-banner");
+  if (mfaBanner && resolvedId === "tab-security") mfaBanner.classList.add("hidden");
+  else if (mfaBanner && currentUserPrincipal?.mfa_setup_required) mfaBanner.classList.remove("hidden");
 
   document.querySelectorAll(".tab-content").forEach(content => {
     if (content.id === resolvedId) {
@@ -1685,6 +1841,8 @@ function activateTab(tabId, { refresh = true } = {}) {
           if (hasPerm("audit.read")) fetchAuditLogs();
         } else if (resolvedId === "tab-health" && hasPerm("system.health.read")) {
           fetchSystemHealth();
+        } else if (resolvedId === "tab-settings" && hasPerm("model.configure")) {
+          loadDetectionSettings();
         } else if (resolvedId === "tab-team") {
           loadTeamData();
         } else if (resolvedId === "tab-profile") {
@@ -1698,16 +1856,20 @@ function activateTab(tabId, { refresh = true } = {}) {
     }
   });
 
-  if (resolvedId === "tab-explorer" && selectedSession) {
-    requestAnimationFrame(() => drawStaticTrajectory());
+  if (resolvedId === "tab-explorer") {
+    if (selectedSession) requestAnimationFrame(() => drawStaticTrajectory());
+    else if (!pendingExplorerSessionId) resetExplorerView();
   }
+  const focusTargets = { layers: "l1-badge", replay: "trajectory-canvas", model: "experiments-cards-container" };
+  const focusEl = focus ? document.getElementById(focusTargets[focus]) : null;
+  if (focusEl) setTimeout(() => focusEl.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
 }
 
 function initTabs() {
   const tabs = document.querySelectorAll(".nav-tab");
   tabs.forEach(tab => {
     tab.addEventListener("click", function () {
-      activateTab(this.dataset.target);
+      activateTab(this.dataset.target, { navEl: this, focus: this.dataset.focus || null });
       syncDashboardHistory(getDashboardNavState());
     });
   });
@@ -1840,16 +2002,18 @@ function renderClientContext(session) {
     return;
   }
   block.classList.remove("hidden");
-  document.getElementById("ctx-tab-id").textContent = session.tab_id || ctx.tab_id || '—';
-  document.getElementById("ctx-page-title").textContent = session.page_title || ctx.page_title || '—';
-  document.getElementById("ctx-page-path").textContent = session.page_path || ctx.page_url || ctx.page_path || '—';
-  document.getElementById("ctx-transmission-seq").textContent = session.transmission_seq || ctx.transmission_seq || '—';
-  document.getElementById("ctx-visibility").textContent = ctx.visibility_state || '—';
-  document.getElementById("ctx-referrer").textContent = ctx.referrer_path || '—';
-  document.getElementById("ctx-sdk-version").textContent = ctx.sdk_version || '—';
+  const setCtx = (id, value) => { const el=document.getElementById(id); if(el){ el.textContent=value || '—'; el.title=value || ''; } };
+  setCtx("ctx-tab-id", session.tab_id || ctx.tab_id);
+  setCtx("ctx-page-title", session.page_title || ctx.page_title);
+  setCtx("ctx-page-path", session.page_path || ctx.page_url || ctx.page_path);
+  setCtx("ctx-transmission-seq", session.transmission_seq || ctx.transmission_seq);
+  setCtx("ctx-visibility", ctx.visibility_state);
+  setCtx("ctx-referrer", ctx.referrer_path);
+  setCtx("ctx-sdk-version", ctx.sdk_version);
   const visitorEl = document.getElementById("ctx-visitor-id");
   if (visitorEl) {
     visitorEl.textContent = session.visitor_id || '—';
+    visitorEl.title = session.visitor_id || '';
     visitorEl.onclick = session.visitor_id ? () => filterByVisitor(session.visitor_id) : null;
   }
 }
@@ -1925,9 +2089,9 @@ function updateExplorerDropdown(sessions) {
   const curr = select.value || pendingExplorerSessionId || selectedSession?.session?.session_id || "";
   select.innerHTML = '<option value="">Choose session to explore...</option>' +
     sessions.map(s => {
-      const shortId = s.session_id.length > 16 ? `${escapeHTML(String(s.session_id).substring(0, 16))}…` : s.session_id;
+      const shortId = displaySessionId(s.session_id);
       const when = s.created_at ? formatActivityTimestamp(s.created_at, { short: true }) : "";
-      const meta = [s.predicted_label, s.task, when].filter(Boolean).join(" · ");
+      const meta = [isDemoSession(s) ? "SYNTHETIC/DEMO" : null, s.predicted_label, s.task, when].filter(Boolean).join(" · ");
       return `<option value="${escapeHTML(s.session_id)}">${escapeHTML(shortId)}${meta ? ` — ${escapeHTML(meta)}` : ""}</option>`;
     }).join("");
   if (curr) {
@@ -1944,13 +2108,23 @@ async function inspectSession(sessionId) {
   await selectExplorerSession(sessionId);
 }
 
+function showExplorerLoadError(sessionId, message) {
+  resetExplorerView();
+  const select = document.getElementById("explorer-session-select");
+  if (select) { ensureExplorerOption(select, sessionId); select.value = sessionId; }
+  const idEl = document.getElementById("explorer-session-id");
+  if (idEl) { idEl.textContent = sessionId; idEl.title = sessionId; }
+  const expl = document.getElementById("explorer-explanation-text");
+  if (expl) expl.textContent = message;
+}
+
 async function loadSessionDetails(sessionId) {
   if (!sessionId) return;
   const requestToken = ++explorerLoadToken;
   try {
     const res = await apiFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}`);
     if (!res.ok) {
-      if (requestToken === explorerLoadToken) pendingExplorerSessionId = null;
+      if (requestToken === explorerLoadToken) showExplorerLoadError(sessionId, `Could not load this session (HTTP ${res.status}). It may be outside your site access or no longer exist.`);
       return;
     }
     const detail = await res.json();
@@ -1964,13 +2138,28 @@ async function loadSessionDetails(sessionId) {
       select.value = detail.session.session_id;
     }
 
-    document.getElementById("explorer-session-id").textContent = detail.session.session_id;
+    const explorerIdEl = document.getElementById("explorer-session-id");
+    explorerIdEl.textContent = detail.session.session_id;
+    explorerIdEl.title = detail.session.session_id;
+    document.getElementById("explorer-synthetic-badge")?.classList.toggle("hidden", !isDemoSession(detail.session));
     renderClientContext(detail.session);
     const badge = document.getElementById("explorer-verdict-badge");
     if (badge) {
       badge.textContent = detail.session.predicted_label;
       badge.className = `px-2.5 py-0.5 rounded-full text-[10px] font-bold ${getBadgeClass(detail.session.predicted_label)}`;
     }
+    const syntheticSession = isDemoSession(detail.session);
+    document.querySelectorAll("#explorer-fb-prompt button").forEach((b, idx) => {
+      const disable = syntheticSession || (idx === 0 && detail.session.predicted_label === "UNCERTAIN");
+      b.disabled = disable;
+      if (disable) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
+      b.title = syntheticSession ? "Synthetic generator label is fixed" : (disable ? "Confirming UNCERTAIN does not count as verified accuracy; choose a class with Wrong/Classify" : "");
+    });
+    const mouseCount = detail.telemetry?.mouse_events?.length || 0;
+    ["trajectory-play-btn", "trajectory-reset-btn"].forEach(id => {
+      const btn = document.getElementById(id);
+      if (btn) { btn.disabled = mouseCount < 2; btn.setAttribute("aria-disabled", String(mouseCount < 2)); }
+    });
     loadExplorerFeedbackState(detail.session.session_id, detail.session.predicted_label);
 
     const timeWrap = document.getElementById("explorer-session-time");
@@ -1986,29 +2175,30 @@ async function loadSessionDetails(sessionId) {
       }
     }
 
-    // 5 Layer summary
-    const v = detail.verdict;
-    document.getElementById("l1-badge").textContent = `Score: ${v.l1_rule_score}`;
-    document.getElementById("l1-badge").className = v.l1_rule_score > 50 ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30";
-    
-    const mlConfText = v.l2_ml_confidence != null ? ` (${Number(v.l2_ml_confidence).toFixed(0)}%)` : "";
-    document.getElementById("l2-badge").textContent = `Pred: ${v.l2_ml_pred}${mlConfText}`;
-    document.getElementById("l2-badge").className = v.l2_ml_pred === "HUMAN" ? "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30" : "font-bold text-indigo-300 px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-400/30";
-
-    document.getElementById("l3-badge").textContent = v.l3_is_anomaly ? "OUTLIER" : `Normal (${v.l3_anomaly_score > 0 ? '+' : ''}${v.l3_anomaly_score})`;
-    document.getElementById("l3-badge").className = v.l3_is_anomaly ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-slate-300 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10";
-
-    document.getElementById("l4-badge").textContent = v.l4_is_replay ? `REPLAY (${(v.l4_replay_similarity * 100).toFixed(0)}%)` : "No Replay";
-    document.getElementById("l4-badge").className = v.l4_is_replay ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30";
-
-    const l5Status = v.l5_status || (v.l5_context_valid ? "valid" : "violated");
-    document.getElementById("l5-badge").textContent = l5Status === "not_applicable" ? "N/A" : (v.l5_context_valid ? "Valid ✓" : "Violation ⚠️");
-    document.getElementById("l5-badge").className = l5Status === "not_applicable"
-      ? "font-bold text-slate-300 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10"
-      : (v.l5_context_valid ? "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30" : "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30");
+    // 5 Layer summary (guard legacy/no-verdict sessions: unknown is —, not fake normal)
+    const v = detail.verdict || {};
+    const hasVerdict = v.l1_rule_score != null || v.l2_ml_pred != null || v.l3_anomaly_score != null;
+    const setBadge = (id, text, cls) => { const el=document.getElementById(id); if(el){ el.textContent=text; el.className=cls; } };
+    const neutralCls = "font-bold text-slate-300 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10";
+    if (!hasVerdict) {
+      ["l1-badge","l2-badge","l3-badge","l4-badge","l5-badge"].forEach(id => setBadge(id, "—", neutralCls));
+    } else {
+      setBadge("l1-badge", v.l1_rule_score == null ? "—" : `Score: ${v.l1_rule_score}`,
+        v.l1_rule_score > 50 ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30");
+      const mlConfText = v.l2_ml_confidence != null ? ` (${Number(v.l2_ml_confidence).toFixed(0)}%)` : "";
+      setBadge("l2-badge", v.l2_ml_pred ? `Pred: ${v.l2_ml_pred}${mlConfText}` : "—",
+        v.l2_ml_pred === "HUMAN" ? "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30" : "font-bold text-indigo-300 px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-400/30");
+      setBadge("l3-badge", v.l3_anomaly_score == null ? "—" : (v.l3_is_anomaly ? "OUTLIER" : `Normal (${v.l3_anomaly_score > 0 ? '+' : ''}${v.l3_anomaly_score})`),
+        v.l3_is_anomaly ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : neutralCls);
+      setBadge("l4-badge", v.l4_is_replay == null ? "—" : (v.l4_is_replay ? `REPLAY (${(Number(v.l4_replay_similarity || 0) * 100).toFixed(0)}%)` : "No Replay"),
+        v.l4_is_replay ? "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30" : "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30");
+      const l5Status = v.l5_status || (v.l5_context_valid == null ? null : (v.l5_context_valid ? "valid" : "violated"));
+      setBadge("l5-badge", !l5Status ? "—" : (l5Status === "not_applicable" ? "N/A" : (v.l5_context_valid ? "Valid ✓" : "Violation ⚠️")),
+        !l5Status || l5Status === "not_applicable" ? neutralCls : (v.l5_context_valid ? "font-bold text-emerald-300 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30" : "font-bold text-rose-400 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30"));
+    }
 
     // Explainability & Layer Conflict Analysis
-    document.getElementById("explorer-explanation-text").textContent = v.human_explanation;
+    document.getElementById("explorer-explanation-text").textContent = v.human_explanation || "Analysis pending; no verdict has been recorded for this session.";
     const sigList = document.getElementById("explorer-signals-list");
     if (sigList) {
       const conflictNote = (v.conflict_analysis && v.conflict_analysis.has_conflict)
@@ -2030,16 +2220,16 @@ async function loadSessionDetails(sessionId) {
     }
 
     // Kinematic Feature Grid
-    const f = detail.features;
-    document.getElementById("f-mean-vel").textContent = `${f.mean_velocity || 0} px/s`;
-    document.getElementById("f-straightness").textContent = f.straightness_ratio || "1.00";
-    document.getElementById("f-micro-corr").textContent = f.micro_corrections || 0;
-    document.getElementById("f-key-cv").textContent = f.key_latency_cv || "0.00";
+    const f = detail.features || {};
+    document.getElementById("f-mean-vel").textContent = f.mean_velocity == null ? "—" : `${f.mean_velocity} px/s`;
+    document.getElementById("f-straightness").textContent = f.straightness_ratio ?? "—";
+    document.getElementById("f-micro-corr").textContent = f.micro_corrections ?? "—";
+    document.getElementById("f-key-cv").textContent = f.key_latency_cv ?? "—";
 
     // Update Keystroke Chart
     const kbEvents = detail.telemetry?.keyboard_events || [];
-    if (keystrokeChart && kbEvents.length > 0) {
-      const latencies = kbEvents.slice(0, 15).map((k, i) => k.interval || 100);
+    if (keystrokeChart) {
+      const latencies = kbEvents.slice(0, 15).map(k => k.interval || 100);
       keystrokeChart.data.labels = latencies.map((_, i) => `K${i + 1}`);
       keystrokeChart.data.datasets[0].data = latencies;
       keystrokeChart.update();
@@ -2047,7 +2237,7 @@ async function loadSessionDetails(sessionId) {
 
     drawStaticTrajectory();
   } catch (err) {
-    if (requestToken === explorerLoadToken) pendingExplorerSessionId = null;
+    if (requestToken === explorerLoadToken) showExplorerLoadError(sessionId, "Could not load this session. Check your connection and try again.");
     console.warn("Failed to load details:", err);
   }
 }
@@ -2067,10 +2257,13 @@ function drawStaticTrajectory() {
 
   const mouseEvents = selectedSession.telemetry?.mouse_events || [];
   const clicks = selectedSession.telemetry?.click_events || [];
+  const keyboardEvents = selectedSession.telemetry?.keyboard_events || [];
+  const scrollEvents = selectedSession.telemetry?.scroll_events || [];
+  const showMouse = replayEventFilter === "all" || replayEventFilter === "mouse";
 
   document.getElementById("canvas-point-count").textContent = mouseEvents.length;
   document.getElementById("canvas-path-len").textContent = `${selectedSession.features?.path_length || 0}px`;
-  document.getElementById("canvas-straightness").textContent = selectedSession.features?.straightness_ratio || "1.00";
+  document.getElementById("canvas-straightness").textContent = selectedSession.features?.straightness_ratio ?? "—";
 
   if (mouseEvents.length < 2) {
     ctx.fillStyle = "#64748b";
@@ -2099,7 +2292,7 @@ function drawStaticTrajectory() {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
-  for (let i = 1; i < mouseEvents.length; i++) {
+  for (let i = 1; showMouse && i < mouseEvents.length; i++) {
     const p1 = mouseEvents[i - 1];
     const p2 = mouseEvents[i];
     const dt = Math.max(1, p2.t - p1.t);
@@ -2118,8 +2311,15 @@ function drawStaticTrajectory() {
     ctx.stroke();
   }
 
+  if (!showMouse) {
+    ctx.fillStyle = "#94a3b8"; ctx.font = "13px sans-serif"; ctx.textAlign = "center";
+    const label = replayEventFilter === "typing"
+      ? `${keyboardEvents.length} keyboard timing events (see cadence chart below; raw keys are not collected)`
+      : `${scrollEvents.length} scroll events${scrollEvents.length ? ` · max scroll_y ${Math.max(...scrollEvents.map(e => Number(e.scroll_y) || 0))}px` : ""}`;
+    ctx.fillText(label, canvas.width / 2, canvas.height / 2);
+  }
   // Draw Clicks
-  clicks.forEach(clk => {
+  (showMouse ? clicks : []).forEach(clk => {
     const cx = mapX(clk.x);
     const cy = mapY(clk.y);
     ctx.beginPath();
@@ -2134,6 +2334,7 @@ function drawStaticTrajectory() {
 
 function playTrajectoryAnimation() {
   if (!selectedSession) return;
+  if (replayEventFilter === "typing" || replayEventFilter === "scroll") { drawStaticTrajectory(); return; }
   const mouseEvents = selectedSession.telemetry?.mouse_events || [];
   if (mouseEvents.length < 2) return;
 
@@ -2251,91 +2452,105 @@ async function handleSeedDemo() {
 // Render Experiment Lab Data (Cards, Confusion Matrix, Feature Importance)
 function renderExperimentData(data) {
   if (!data) return;
+  lastBenchmarkData = data;
+  const datasetEl = document.getElementById("bench-dataset-size");
+  const lastRunEl = document.getElementById("bench-last-run");
+  const methodologyEl = document.getElementById("bench-methodology");
+  const matrixTitle = document.getElementById("confusion-matrix-title");
+  const featureTitle = document.getElementById("feature-importance-title");
+  const expDDescription = document.getElementById("exp-d-description");
+  const clearMetrics = () => {
+    ["exp-a-acc","exp-a-f1","exp-b-acc","exp-b-f1","exp-c-acc","exp-c-f1","exp-d-acc","exp-d-f1",
+     "cm-hh","cm-hb","cm-ha","cm-bh","cm-bb","cm-ba","cm-ah","cm-ab","cm-aa"].forEach(id => {
+      const el = document.getElementById(id); if (el) el.textContent = "—";
+    });
+  };
+  if (!data.experiments || data.experiments.length === 0) {
+    if (datasetEl) datasetEl.textContent = "No benchmark run loaded";
+    if (lastRunEl) lastRunEl.textContent = "Not run yet";
+    if (matrixTitle) matrixTitle.textContent = "Confusion Matrix (3-Class) — no run loaded";
+    if (featureTitle) featureTitle.textContent = "Top 8 Feature Importances — no run loaded";
+    if (expDDescription) expDDescription.textContent = "Highest macro-F1 feature-set experiment; not the full 5-layer engine.";
+    clearMetrics();
+    const fc = document.getElementById("feature-importance-bars");
+    if (fc) fc.innerHTML = '<p class="text-slate-400">Run Full Benchmark to compute feature importance.</p>';
+    return;
+  }
+  const prov = data.dataset_provenance || {};
+  const provText = prov.synthetic_sessions == null
+    ? "synthetic/non-synthetic counts unknown for this legacy run — treat as synthetic/demo"
+    : `${prov.synthetic_sessions} synthetic/demo + ${prov.non_synthetic_sessions} non-synthetic labelled`;
+  if (datasetEl) datasetEl.textContent = `${data.total_sessions || 0} labelled sessions (${provText})`;
+  if (lastRunEl) lastRunEl.textContent = data.test_size ? `Outer held-out test n=${data.test_size}` : "Loaded (test n unknown)";
+  if (methodologyEl && data.split_detail) methodologyEl.textContent = data.split_detail;
 
-  // Update experiment metric cards
-  if (data.experiments && data.experiments.length > 0) {
-    const expA = data.experiments.find(e => e.feature_set === "browser_only");
-    const expB = data.experiments.find(e => e.feature_set === "mouse_only" || e.feature_set === "behavioral_all");
-    const expC = data.experiments.find(e => e.feature_set === "combined");
-    const expD = data.experiments.find(e => e.id === data.best_experiment) || data.experiments[data.experiments.length - 1];
-
-    if (expA) {
-      const accEl = document.getElementById("exp-a-acc");
-      const f1El = document.getElementById("exp-a-f1");
-      if (accEl) accEl.textContent = `${(expA.accuracy * 100).toFixed(1)}%`;
-      if (f1El) f1El.textContent = (expA.f1_macro || 0).toFixed(2);
-    }
-    if (expB) {
-      const accEl = document.getElementById("exp-b-acc");
-      const f1El = document.getElementById("exp-b-f1");
-      if (accEl) accEl.textContent = `${(expB.accuracy * 100).toFixed(1)}%`;
-      if (f1El) f1El.textContent = (expB.f1_macro || 0).toFixed(2);
-    }
-    if (expC) {
-      const accEl = document.getElementById("exp-c-acc");
-      const f1El = document.getElementById("exp-c-f1");
-      if (accEl) accEl.textContent = `${(expC.accuracy * 100).toFixed(1)}%`;
-      if (f1El) f1El.textContent = (expC.f1_macro || 0).toFixed(2);
-    }
-    if (expD) {
-      const accEl = document.getElementById("exp-d-acc");
-      const f1El = document.getElementById("exp-d-f1");
-      if (accEl) accEl.textContent = `${(expD.accuracy * 100).toFixed(1)}%`;
-      if (f1El) f1El.textContent = (expD.f1_macro || 0).toFixed(2);
-    }
+  const expA = data.experiments.find(e => e.feature_set === "browser_only");
+  const expB = data.experiments.find(e => e.feature_set === "mouse_only");
+  const expC = data.experiments.find(e => e.feature_set === "combined");
+  const expD = data.experiments.find(e => e.id === data.best_experiment) || [...data.experiments].sort((a,b)=>(b.f1_macro||0)-(a.f1_macro||0))[0];
+  const setCard = (prefix, exp) => {
+    const accEl = document.getElementById(`${prefix}-acc`);
+    const f1El = document.getElementById(`${prefix}-f1`);
+    if (accEl) accEl.textContent = exp ? `${(exp.accuracy * 100).toFixed(1)}%` : "—";
+    if (f1El) f1El.textContent = exp ? (exp.f1_macro || 0).toFixed(2) : "—";
+  };
+  setCard("exp-a", expA); setCard("exp-b", expB); setCard("exp-c", expC); setCard("exp-d", expD);
+  if (expDDescription) {
+    expDDescription.textContent = expD
+      ? `${expD.name || expD.feature_set} — highest macro-F1 ML ablation, not the full 5-layer engine.`
+      : "Highest macro-F1 feature-set experiment; not the full 5-layer engine.";
   }
 
-  // Update Confusion Matrix if available
+  if (matrixTitle) {
+    const cmName = data.confusion_matrix_experiment_name || expD?.name || expD?.feature_set || "best-F1 experiment";
+    matrixTitle.textContent = `Confusion Matrix (3-Class) — ${cmName}${data.test_size ? `, outer test n=${data.test_size}` : ""}`;
+  }
   if (data.confusion_matrix && data.confusion_matrix.length >= 3) {
     const cm = data.confusion_matrix;
-    const setCell = (id, val) => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = val;
-    };
-    setCell("cm-hh", cm[0]?.[0] ?? 0);
-    setCell("cm-hb", cm[0]?.[1] ?? 0);
-    setCell("cm-ha", cm[0]?.[2] ?? 0);
-
-    setCell("cm-bh", cm[1]?.[0] ?? 0);
-    setCell("cm-bb", cm[1]?.[1] ?? 0);
-    setCell("cm-ba", cm[1]?.[2] ?? 0);
-
-    setCell("cm-ah", cm[2]?.[0] ?? 0);
-    setCell("cm-ab", cm[2]?.[1] ?? 0);
-    setCell("cm-aa", cm[2]?.[2] ?? 0);
+    const setCell = (id, val) => { const el=document.getElementById(id); if(el) el.textContent = val ?? "—"; };
+    setCell("cm-hh", cm[0]?.[0]); setCell("cm-hb", cm[0]?.[1]); setCell("cm-ha", cm[0]?.[2]);
+    setCell("cm-bh", cm[1]?.[0]); setCell("cm-bb", cm[1]?.[1]); setCell("cm-ba", cm[1]?.[2]);
+    setCell("cm-ah", cm[2]?.[0]); setCell("cm-ab", cm[2]?.[1]); setCell("cm-aa", cm[2]?.[2]);
+  } else {
+    ["cm-hh","cm-hb","cm-ha","cm-bh","cm-bb","cm-ba","cm-ah","cm-ab","cm-aa"].forEach(id => {
+      const el=document.getElementById(id); if(el) el.textContent="—";
+    });
   }
 
-  // Update Feature Importance Bars
   const featContainer = document.getElementById("feature-importance-bars");
+  if (featureTitle) {
+    const featName = data.feature_importance_experiment_name || data.feature_importance_feature_set || "combined experiment";
+    featureTitle.textContent = `Top 8 Feature Importances — ${featName} (tree impurity; native fallback uses entropy gain)`;
+  }
   if (featContainer && data.feature_importance && data.feature_importance.length > 0) {
     const maxImp = Math.max(...data.feature_importance.map(f => f.importance || 0), 0.01);
-    featContainer.innerHTML = data.feature_importance.slice(0, 8).map(f => {
+    const shown = data.feature_importance.slice(0, 8);
+    featContainer.innerHTML = shown.map(f => {
       const pct = (f.importance * 100).toFixed(1);
       const barWidth = Math.max(4, Math.min(100, ((f.importance || 0) / maxImp) * 100));
-      return `
-        <div class="space-y-1.5">
-          <div class="flex justify-between text-xs">
-            <span class="font-mono text-slate-300 font-semibold">${escapeHTML(f.feature)}</span>
-            <span class="text-indigo-600 font-mono font-bold">${pct}%</span>
-          </div>
-          <div class="w-full h-2.5 bg-white/10 rounded-full overflow-hidden">
-            <div class="h-full bg-gradient-to-r from-indigo-500 to-purple-600 rounded-full transition-all duration-500" style="width: ${barWidth}%"></div>
-          </div>
-        </div>
-      `;
-    }).join("");
+      return `<div class="space-y-1.5"><div class="flex justify-between text-xs"><span class="font-mono text-slate-300 font-semibold">${escapeHTML(f.feature)}</span><span class="text-indigo-300 font-mono font-bold">${pct}%</span></div><div class="w-full h-2.5 bg-white/10 rounded-full overflow-hidden"><div class="h-full bg-gradient-to-r from-indigo-500 to-purple-600 rounded-full transition-all duration-500" style="width: ${barWidth}%"></div></div></div>`;
+    }).join("") + (data.feature_importance.length > shown.length
+      ? `<p class="text-slate-500">Showing top ${shown.length} of ${data.feature_importance.length} features; percentages are shares of total importance.</p>` : "");
+  } else if (featContainer) {
+    featContainer.innerHTML = '<p class="text-slate-400">No feature importance in this run. Run Full Benchmark to compute it.</p>';
   }
 }
 
-// Automatically load latest lab benchmark metrics
 async function loadLabData() {
   try {
     const res = await apiFetch("/api/v1/experiments/latest");
-    if (!res.ok) return;
-    const data = await res.json();
-    renderExperimentData(data);
+    if (!res.ok) {
+      renderExperimentData({ experiments: [] });
+      const datasetEl = document.getElementById("bench-dataset-size");
+      if (datasetEl) datasetEl.textContent = `Benchmark unavailable (HTTP ${res.status})`;
+      return;
+    }
+    renderExperimentData(await res.json());
   } catch (err) {
     console.warn("Could not auto-load experiment lab data:", err);
+    renderExperimentData({ experiments: [] });
+    const datasetEl = document.getElementById("bench-dataset-size");
+    if (datasetEl) datasetEl.textContent = "Benchmark unavailable — check connection";
   }
 }
 
@@ -2361,7 +2576,8 @@ async function runBenchmark() {
     }
     const data = await res.json();
     renderExperimentData(data);
-    alert(`Benchmark completed! Evaluated on ${data.total_sessions} real sessions across visitor-grouped splits.`);
+    const prov = data.dataset_provenance || {};
+    alert(`Benchmark completed on ${data.total_sessions} labelled sessions (${prov.synthetic_sessions ?? "?"} synthetic/demo + ${prov.non_synthetic_sessions ?? "?"} non-synthetic), visitor-grouped outer split. This is not real-human accuracy.`);
   } catch (err) {
     alert("Benchmark failed: " + err);
   } finally {
@@ -2374,63 +2590,83 @@ async function runBenchmark() {
 
 
 // Adversarial Attack Simulation
+const ATTACK_CATCH_VERDICT = {
+  simple_bot: "TRADITIONAL_AUTOMATION",
+  synthetic_jitter: "TRADITIONAL_AUTOMATION",
+  jitter_evasion: "TRADITIONAL_AUTOMATION",
+  cross_context: "TRADITIONAL_AUTOMATION",
+  evasive_bot: "TRADITIONAL_AUTOMATION",
+  trajectory_replay: "TRADITIONAL_AUTOMATION",
+  simulated_agent: "AGENTIC_AI",
+};
+function adversarialOutcome(attackType, data) {
+  if (!data || data.error || !data.final_verdict) return { label: "ERROR", detected: false, uncertain: false };
+  const expected = ATTACK_CATCH_VERDICT[attackType] || "TRADITIONAL_AUTOMATION";
+  if (data.final_verdict === expected) return { label: `DETECTED: ${data.final_verdict}`, detected: true, uncertain: false };
+  if (data.final_verdict === "UNCERTAIN") return { label: "UNCERTAIN — not caught as expected class", detected: false, uncertain: true };
+  return { label: `EVADED DETECTION: ${data.final_verdict}`, detected: false, uncertain: false };
+}
+function adversarialLayers(data) {
+  if (!data) return [];
+  return [
+    String(data.l1_result || "").includes("TRIGGER") ? "L1" : null,
+    /CAUGHT|BOT|TRADITIONAL_AUTOMATION|AGENT/.test(String(data.l2_result || "")) ? "L2" : null,
+    String(data.l3_result || "").includes("OUTLIER") ? "L3" : null,
+    String(data.l4_result || "").includes("TRIGGER") ? "L4" : null,
+    String(data.l5_result || "").includes("VIOLATION") ? "L5" : null,
+  ].filter(Boolean);
+}
+let adversarialRunning = false;
 async function runAdversarialSimulation(attackType) {
   const resultsBox = document.getElementById("adversarial-results-box");
-  if (!resultsBox) return;
-
+  if (!resultsBox || adversarialRunning) return;
+  adversarialRunning = true;
+  const buttons = [...document.querySelectorAll('[data-action="runAdversarialSimulation"], #run-all-attacks-btn')];
+  buttons.forEach(b => { b.disabled = true; });
   resultsBox.classList.remove("hidden");
   resultsBox.scrollIntoView({ behavior: "smooth" });
-
-  // Attacks 1–4 intend to look like bots/humans to evade detection.
-  // Attack 5 (simulated_agent) is "caught" if classified as AGENTIC_AI.
-  const ATTACK_CATCH_VERDICT = {
-    simple_bot:         "TRADITIONAL_AUTOMATION",
-    synthetic_jitter:   "TRADITIONAL_AUTOMATION",
-    jitter_evasion:     "TRADITIONAL_AUTOMATION",
-    cross_context:      "TRADITIONAL_AUTOMATION",
-    evasive_bot:        "TRADITIONAL_AUTOMATION",
-    trajectory_replay:  "TRADITIONAL_AUTOMATION",
-    simulated_agent:    "AGENTIC_AI",
-  };
-
+  document.getElementById("adv-attack-name").textContent = "Running simulation…";
+  const badge = document.getElementById("adv-final-badge");
+  badge.textContent = "Running…"; badge.className = "px-3 py-1 rounded-full text-xs font-bold badge-uncertain";
+  ["adv-l1","adv-l2","adv-l3","adv-l4","adv-l5"].forEach(id => {
+    const el=document.getElementById(id); if(el){ el.textContent="…"; el.className="font-bold text-slate-400 mt-1"; }
+  });
+  document.getElementById("adv-explanation").textContent = "Running generated scenario through the detection engine…";
   try {
     const res = await apiFetch("/api/v1/adversarial/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ attack_type: attackType })
     });
-    const data = await res.json();
-
-    document.getElementById("adv-attack-name").textContent = data.attack_name;
-    const badge = document.getElementById("adv-final-badge");
-    const expectedCatch = ATTACK_CATCH_VERDICT[attackType] || "TRADITIONAL_AUTOMATION";
-    const wasCaught = data.final_verdict === expectedCatch;
-    // Use accurate language: "DETECTED" when caught, "EVADED DETECTION" when it slipped through
-    badge.textContent = wasCaught
-      ? `✓ DETECTED: ${data.final_verdict}`
-      : `⚠ EVADED DETECTION: ${data.final_verdict}`;
-    badge.className = `px-3 py-1 rounded-full text-xs font-bold ${
-      wasCaught ? getBadgeClass(data.final_verdict) : "badge-uncertain"
-    }`;
-
-    document.getElementById("adv-l1").textContent = data.l1_result;
-    document.getElementById("adv-l1").className = data.l1_result.includes("TRIGGER") ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
-
-    document.getElementById("adv-l2").textContent = data.l2_result;
-    document.getElementById("adv-l2").className = data.l2_result.includes("BOT") || data.l2_result.includes("TRADITIONAL_AUTOMATION") || data.l2_result.includes("AGENT") ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
-
-    document.getElementById("adv-l3").textContent = data.l3_result;
-    document.getElementById("adv-l3").className = data.l3_result.includes("OUTLIER") ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
-
-    document.getElementById("adv-l4").textContent = data.l4_result;
-    document.getElementById("adv-l4").className = data.l4_result.includes("REPLAY") ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
-
-    document.getElementById("adv-l5").textContent = data.l5_result;
-    document.getElementById("adv-l5").className = data.l5_result.includes("VIOLATION") ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
-
-    document.getElementById("adv-explanation").textContent = data.explanation;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error || !data.final_verdict) {
+      throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+    }
+    document.getElementById("adv-attack-name").textContent = data.attack_name || attackType;
+    const outcome = adversarialOutcome(attackType, data);
+    badge.textContent = outcome.detected ? `✓ ${outcome.label}` : `⚠ ${outcome.label}`;
+    badge.className = `px-3 py-1 rounded-full text-xs font-bold ${outcome.detected ? getBadgeClass(data.final_verdict) : "badge-uncertain"}`;
+    const setLayer = (id, value, triggered) => {
+      const el=document.getElementById(id); if(!el) return;
+      el.textContent = value || "—";
+      el.className = triggered ? "font-bold text-rose-400 mt-1" : "font-bold text-slate-400 mt-1";
+    };
+    const layers = adversarialLayers(data);
+    setLayer("adv-l1", data.l1_result, layers.includes("L1"));
+    setLayer("adv-l2", data.l2_result, layers.includes("L2"));
+    setLayer("adv-l3", data.l3_result, layers.includes("L3"));
+    setLayer("adv-l4", data.l4_result, layers.includes("L4"));
+    setLayer("adv-l5", data.l5_result, layers.includes("L5"));
+    document.getElementById("adv-explanation").textContent = data.explanation || "No explanation returned.";
   } catch (err) {
-    alert("Adversarial simulation error: " + err);
+    document.getElementById("adv-attack-name").textContent = "Simulation failed";
+    badge.textContent = "ERROR"; badge.className = "px-3 py-1 rounded-full text-xs font-bold badge-bot";
+    ["adv-l1","adv-l2","adv-l3","adv-l4","adv-l5"].forEach(id => {
+      const el=document.getElementById(id); if(el){ el.textContent="—"; el.className="font-bold text-slate-400 mt-1"; }
+    });
+    document.getElementById("adv-explanation").textContent = `Simulation failed: ${err.message || err}`;
+  } finally {
+    adversarialRunning = false;
+    buttons.forEach(b => { b.disabled = false; });
   }
 }
 
@@ -2451,7 +2687,6 @@ function updateWsStatusUI(statusMsg) {
   lastWsMessageAt=Date.now();
   setLiveState(statusMsg?.status==="healthy"?"LIVE":statusMsg?.status==="degraded"?"DELAYED":"DISCONNECTED");
   const wsEl = document.getElementById("sidebar-ws-status");
-  const statDelta = document.getElementById("stat-total-delta");
   const engDot = document.getElementById("sidebar-engine-dot");
   const engLabel = document.getElementById("sidebar-engine-label");
   const engWrap = document.getElementById("sidebar-engine-status");
@@ -2472,10 +2707,6 @@ function updateWsStatusUI(statusMsg) {
       wsEl.textContent = "Reconnecting…";
       wsEl.className = "text-rose-400 font-semibold";
     }
-  }
-  if (statDelta && (cond === "healthy" || cond === "degraded")) {
-    statDelta.textContent = cond === "healthy" ? `Live (${backendLabel})` : "Degraded (DB Fallback)";
-    statDelta.className = `text-[11px] mt-1 font-medium ${cond === "healthy" ? "text-emerald-400" : "text-amber-400"}`;
   }
   if (engDot && engLabel && engWrap) {
     if (cond === "unavailable") {
@@ -2531,20 +2762,38 @@ function _applyHealthBadge(el, level, prefix = "") {
 }
 
 async function acknowledgeOperationalAlert(alertId) {
-  if (!alertId) return;
+  if (!alertId || !hasPerm("system.health.write")) return;
   try {
-    const res = await apiFetch(`/api/v1/observability/alerts/${encodeURIComponent(alertId)}/acknowledge`, {
-      method: "POST",
-    });
+    const res = await apiFetch(`/api/v1/observability/alerts/${encodeURIComponent(alertId)}/acknowledge`, { method: "POST" });
     if (res.ok) await fetchSystemHealth();
-  } catch (_) {}
+    else {
+      const notice = document.getElementById("health-stale-notice");
+      if (notice) { notice.textContent = `Could not acknowledge alert (HTTP ${res.status}).`; notice.classList.remove("hidden"); }
+    }
+  } catch (_) {
+    const notice = document.getElementById("health-stale-notice");
+    if (notice) { notice.textContent = "Could not acknowledge alert — check connection."; notice.classList.remove("hidden"); }
+  }
 }
 
 async function fetchSystemHealth() {
+  const staleNotice = document.getElementById("health-stale-notice");
   try {
     const res = await apiFetch("/api/v1/observability/summary");
-    if (!res.ok) return;
+    if (!res.ok) {
+      if (staleNotice) { staleNotice.textContent = `Health unavailable (HTTP ${res.status}) — showing last loaded values, which may be stale.`; staleNotice.classList.remove("hidden"); }
+      const badge = document.getElementById("health-overall-badge");
+      if (badge && badge.textContent === "Checking…") badge.textContent = "Unknown";
+      return;
+    }
     const d = await res.json();
+    if (staleNotice) staleNotice.classList.add("hidden");
+    const scopeNotice = document.getElementById("health-scope-notice");
+    if (scopeNotice) {
+      scopeNotice.textContent = d.scope_notice || "";
+      scopeNotice.classList.toggle("hidden", !d.scope_notice);
+    }
+    const globalAvailable = d.global_metrics_available !== false;
     const comps = d.components || {};
     const indicators = d.health_indicators || {};
     const dbInfo = comps.database || {};
@@ -2580,17 +2829,17 @@ async function fetchSystemHealth() {
     _applyHealthBadge(document.getElementById("health-badge-workers"), indicators.workers || "unknown");
     _applyHealthBadge(document.getElementById("health-badge-spool"), indicators.spool || "unknown", "Spool: ");
 
-    const wCount = Number(d.workers_active ?? 0);
-    const wStale = Number(d.workers_stale ?? 0);
-    const wFailures = Number(d.worker_processing_failures_total ?? 0);
+    const wCount = globalAvailable ? Number(d.workers_active ?? 0) : null;
+    const wStale = globalAvailable ? Number(d.workers_stale ?? 0) : null;
+    const wFailures = globalAvailable ? Number(d.worker_processing_failures_total ?? 0) : null;
     const workersTitle = document.getElementById("health-workers-title");
-    if (workersTitle) workersTitle.textContent = `${wCount} Active Worker${wCount === 1 ? "" : "s"}`;
+    if (workersTitle) workersTitle.textContent = wCount == null ? "Workers unavailable (scoped view)" : `${wCount} Active Worker${wCount === 1 ? "" : "s"}`;
     const apiStatus = document.getElementById("health-api-status");
-    const apiLevel = String(indicators.api || "healthy");
+    const apiLevel = String(indicators.api || "unknown").toLowerCase();
     if (apiStatus) {
-      const apiDot = apiLevel === "critical" ? "bg-rose-400" : (apiLevel === "warning" ? "bg-amber-400" : "bg-emerald-400");
-      const apiTxtCls = apiLevel === "critical" ? "text-rose-400" : (apiLevel === "warning" ? "text-amber-400" : "text-emerald-400");
-      const apiLabel = apiLevel === "critical" ? "Critical" : (apiLevel === "warning" ? "Warning" : "Healthy (FastAPI)");
+      const apiDot = apiLevel === "critical" ? "bg-rose-400" : (apiLevel === "warning" ? "bg-amber-400" : (apiLevel === "healthy" ? "bg-emerald-400" : "bg-slate-400"));
+      const apiTxtCls = apiLevel === "critical" ? "text-rose-400" : (apiLevel === "warning" ? "text-amber-400" : (apiLevel === "healthy" ? "text-emerald-400" : "text-slate-400"));
+      const apiLabel = apiLevel === "critical" ? "Critical" : (apiLevel === "warning" ? "Warning" : (apiLevel === "healthy" ? "Healthy (FastAPI)" : "Unknown"));
       apiStatus.innerHTML = `<span class="w-2 h-2 rounded-full ${apiDot}"></span>${apiLabel}`;
       apiStatus.className = `text-[11px] font-mono flex items-center gap-1.5 ${apiTxtCls}`;
     }
@@ -2600,7 +2849,7 @@ async function fetchSystemHealth() {
     if (dbTitle) dbTitle.textContent = dbInfo.backend || "Unknown";
     if (dbMeta) {
       const dbOk = dbInfo.status === "healthy";
-      dbMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${dbOk ? "bg-emerald-400" : "bg-rose-400"}"></span>${dbOk ? `Healthy · ${dbInfo.latency_ms ?? 0}ms · ${escapeHTML(String(dbInfo.schema_version || "-"))}` : "Critical · Unavailable"}`;
+      dbMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${dbOk ? "bg-emerald-400" : "bg-rose-400"}"></span>${dbOk ? `Healthy${dbInfo.latency_ms == null ? "" : ` · ${dbInfo.latency_ms}ms`}${dbInfo.schema_version ? ` · ${escapeHTML(String(dbInfo.schema_version))}` : ""}` : "Critical · Unavailable"}`;
       dbMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${dbOk ? "text-emerald-400" : "text-rose-400"}`;
     }
 
@@ -2618,7 +2867,7 @@ async function fetchSystemHealth() {
         rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span>Unknown / Not Configured`;
         rMeta.className = "text-[11px] font-mono text-slate-400 flex items-center gap-1.5";
       } else if (rInfo.status === "healthy") {
-        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy · ${rInfo.latency_ms ?? 0}ms · ${escapeHTML(String(rtInfo.pubsub_status || "connected"))}`;
+        rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy${rInfo.latency_ms == null ? "" : ` · ${rInfo.latency_ms}ms`} · ${escapeHTML(String(rtInfo.pubsub_status || "connected"))}`;
         rMeta.className = "text-[11px] font-mono text-emerald-400 flex items-center gap-1.5";
       } else {
         rMeta.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span>Warning · DB Fallback`;
@@ -2628,10 +2877,10 @@ async function fetchSystemHealth() {
 
     const mlTitle = document.getElementById("health-ml-status");
     const mlMeta = document.getElementById("health-ml-meta");
-    if (mlTitle) mlTitle.textContent = `${mlInfo.model_name || "ExtraTrees"} ${mlInfo.model_version || ""}`.trim();
+    if (mlTitle) mlTitle.textContent = mlInfo.model_name ? `${mlInfo.model_name} ${mlInfo.model_version || ""}`.trim() : "Model unavailable (scoped view)";
     if (mlMeta) {
       const mlOk = mlInfo.status === "healthy" && Boolean(mlInfo.model_trained);
-      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Healthy · Loaded & Calibrated" : escapeHTML(String(mlInfo.ml_init_error || mlInfo.init_status || "Fallback"))}`;
+      mlMeta.innerHTML = `<span class="w-2 h-2 rounded-full ${mlOk ? "bg-emerald-400" : "bg-amber-400"}"></span>${mlOk ? "Healthy · Loaded (synthetic calibration only)" : escapeHTML(String(mlInfo.ml_init_error || mlInfo.init_status || "Fallback"))}`;
       mlMeta.className = `text-[11px] font-mono flex items-center gap-1.5 ${mlOk ? "text-emerald-400" : "text-amber-400"}`;
     }
 
@@ -2639,30 +2888,30 @@ async function fetchSystemHealth() {
     if (widEl) widEl.textContent = `Worker: ${d.worker_id || "—"}`;
 
     const latEl = document.getElementById("health-metric-latency");
-    if (latEl) latEl.textContent = `${httpInfo.p50_latency_ms ?? 0}ms / ${httpInfo.p95_latency_ms ?? 0}ms / ${httpInfo.avg_latency_ms ?? 0}ms`;
+    if (latEl) latEl.textContent = globalAvailable ? `${httpInfo.p50_latency_ms ?? "—"}ms / ${httpInfo.p95_latency_ms ?? "—"}ms / ${httpInfo.avg_latency_ms ?? "—"}ms` : "Unavailable (scoped view)";
 
     const errEl = document.getElementById("health-metric-error-rate");
     if (errEl) {
       const rate = Number(httpInfo.recent_5xx_rate_pct ?? httpInfo.error_rate_pct ?? 0);
-      errEl.textContent = `${httpInfo.requests_total ?? 0} req · ${httpInfo.errors_total ?? 0} err (${rate.toFixed(2)}% 5xx)`;
+      errEl.textContent = globalAvailable ? `${httpInfo.requests_total ?? "—"} req · ${httpInfo.errors_total ?? "—"} errors total · ${httpInfo.recent_5xx_errors ?? "—"} recent 5xx (${rate.toFixed(2)}%)` : "Unavailable (scoped view)";
       errEl.className = `font-semibold ${rate >= 15 ? "text-rose-400" : (rate >= 5 ? "text-amber-400" : "text-emerald-400")}`;
     }
 
     const detEl = document.getElementById("health-metric-detection");
-    if (detEl) detEl.textContent = `${detInfo.avg_latency_ms ?? 0}ms avg · ${detInfo.total_classified ?? 0} verdicts`;
+    if (detEl) detEl.textContent = globalAvailable ? `${detInfo.avg_latency_ms ?? "—"}ms avg · ${detInfo.total_classified ?? "—"} verdicts since worker start (seeded sessions excluded)` : "Unavailable (scoped view)";
 
     const repEl = document.getElementById("health-metric-replay");
-    if (repEl) repEl.textContent = `${repInfo.count ?? 0}/${repInfo.capacity ?? 25} (${repInfo.backend || "database"})`;
+    if (repEl) repEl.textContent = globalAvailable ? `${repInfo.count ?? "—"}/${repInfo.capacity ?? "—"} (${repInfo.backend || "unknown"})` : "Unavailable (scoped view)";
 
     const wsMetEl = document.getElementById("health-metric-ws");
-    if (wsMetEl) wsMetEl.textContent = `${rtInfo.cluster_connections ?? 0} active · ${rtInfo.events_published ?? 0} pub · ${rtInfo.events_deduped ?? 0} dedup`;
+    if (wsMetEl) wsMetEl.textContent = globalAvailable ? `${rtInfo.cluster_connections ?? "—"} active · ${rtInfo.events_published ?? "—"} pub · ${rtInfo.events_deduped ?? "—"} dedup` : "Unavailable (scoped view)";
 
     const wsQueueEl = document.getElementById("health-metric-ws-queue");
     if (wsQueueEl) {
       const qDepth = Number(rtInfo.queue_depth ?? 0);
       const recEvents = Number(rtInfo.recovery_events_total ?? rtInfo.catchup_sent ?? 0);
       const failCnt = Number(rtInfo.delivery_failures_total ?? 0);
-      wsQueueEl.textContent = `${qDepth} pending · ${recEvents} recovered · ${failCnt} fail`;
+      wsQueueEl.textContent = globalAvailable ? `${qDepth} pending · ${recEvents} recovered · ${failCnt} fail` : "Unavailable (scoped view)";
       wsQueueEl.className = `font-semibold ${failCnt > 0 || qDepth > 100 ? "text-amber-400" : "text-slate-200"}`;
     }
 
@@ -2671,7 +2920,7 @@ async function fetchSystemHealth() {
       const lagSec = Number(rtInfo.delivery_lag_seconds ?? 0);
       const pAcks = Number(rtInfo.pending_acks ?? 0);
       const ackDelay = Number(rtInfo.ack_processing_delay_seconds ?? 0);
-      wsLagEl.textContent = `${lagSec.toFixed(2)}s lag · ${pAcks} pending ACKs · ${ackDelay.toFixed(2)}s ack`;
+      wsLagEl.textContent = globalAvailable ? `${lagSec.toFixed(2)}s lag · ${pAcks} pending ACKs · ${ackDelay.toFixed(2)}s ack` : "Unavailable (scoped view)";
       wsLagEl.className = `font-semibold ${lagSec >= 15 ? "text-rose-400" : (lagSec >= 5 ? "text-amber-400" : "text-slate-200")}`;
     }
 
@@ -2685,14 +2934,14 @@ async function fetchSystemHealth() {
       const sPersist = Boolean(rtInfo.spool_persistent_configured);
       const sPersistReq = Boolean(rtInfo.spool_persistent_required);
       const sModeLabel = !sWriteOk ? "write-error" : (sPersist ? "persistent" : "ephemeral");
-      spoolEl.textContent = `${sPct.toFixed(1)}% (${sDepth}/${sCap}) · ${sModeLabel} · dropped: ${sDrop}`;
+      spoolEl.textContent = globalAvailable ? `${sPct.toFixed(1)}% (${sDepth}/${sCap}) · ${sModeLabel} · dropped: ${sDrop}` : `Write health: ${sWriteOk ? "ok" : "error"} · detailed spool metrics unavailable (scoped view)`;
       spoolEl.className = `font-semibold ${!sWriteOk || sDrop > 0 || sPct >= 90 ? "text-rose-400" : ((sPct >= 70 || (sPersistReq && !sPersist)) ? "text-amber-400" : "text-slate-200")}`;
     }
 
     const wDetEl = document.getElementById("health-metric-workers-detail");
     if (wDetEl) {
       const wRestarts = Number(d.worker_restarts_total ?? 0);
-      wDetEl.textContent = `${wCount} active · ${wStale} stale · ${wFailures} failures · ${wRestarts} restarts`;
+      wDetEl.textContent = globalAvailable ? `${wCount} active · ${wStale} stale · ${wFailures} failures · ${wRestarts} restarts` : "Unavailable (scoped view)";
       wDetEl.className = `font-semibold ${wStale > 0 ? "text-rose-400" : (wFailures > 0 ? "text-amber-400" : "text-emerald-400")}`;
     }
 
@@ -2721,7 +2970,9 @@ async function fetchSystemHealth() {
     if (alertsListEl) {
       const items = Array.isArray(d.recent_alerts) ? d.recent_alerts : [];
       if (items.length === 0) {
-        alertsListEl.innerHTML = `<div class="text-slate-400 font-mono py-2">No operational alerts recorded. System healthy.</div>`;
+        alertsListEl.innerHTML = activeAlertsCount > 0
+          ? `<div class="text-amber-300 font-mono py-2">${activeAlertsCount} active alert(s) are counted, but none are visible in this scoped list.</div>`
+          : `<div class="text-slate-400 font-mono py-2">No operational alerts recorded in this view.</div>`;
       } else {
         alertsListEl.innerHTML = items.slice(0, 15).map((al) => {
           const sev = String(al.severity || "warning").toLowerCase();
@@ -2729,7 +2980,7 @@ async function fetchSystemHealth() {
           const sevCls = sev === "critical"
             ? "bg-rose-500/15 text-rose-400 border-rose-500/30"
             : (sev === "warning" ? "bg-amber-500/15 text-amber-400 border-amber-500/30" : "bg-sky-500/15 text-sky-400 border-sky-500/30");
-          const ackBtn = st === "active"
+          const ackBtn = st === "active" && hasPerm("system.health.write")
             ? `<button type="button" data-action="acknowledgeOperationalAlert" data-args="${escapeHTML(JSON.stringify([String(al.id || "")]))}" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[10px] font-mono text-slate-200">Acknowledge</button>`
             : `<span class="text-[10px] font-mono text-slate-500">${escapeHTML(st)}</span>`;
           return `
@@ -2749,7 +3000,9 @@ async function fetchSystemHealth() {
         }).join("");
       }
     }
-  } catch (_) {}
+  } catch (_) {
+    if (staleNotice) { staleNotice.textContent = "Health unavailable — showing last loaded values, which may be stale."; staleNotice.classList.remove("hidden"); }
+  }
 }
 
 function initWebSocket() {
@@ -2833,7 +3086,11 @@ function initWebSocket() {
           risk_score: msg.risk_score,
           confidence: msg.confidence,
           duration_ms: prev.duration_ms || 0,
-          data_source: prev.data_source || msg.data_source || "",
+          data_source: msg.data_source || prev.data_source || "",
+          is_synthetic: msg.is_synthetic ?? prev.is_synthetic ?? false,
+          label_trust: msg.label_trust || prev.label_trust || "UNVERIFIED",
+          label_provenance: msg.label_provenance || prev.label_provenance || null,
+          ground_truth_label: msg.ground_truth_label ?? prev.ground_truth_label ?? null,
           created_at: prev.created_at || msg.created_at || null,
           action: msg.action || prev.action || "ALLOW",
         });
@@ -2871,78 +3128,137 @@ async function loadExplorerFeedbackState(sessionId, predictedLabel) {
   const promptEl = document.getElementById("explorer-fb-prompt");
   const pickerEl = document.getElementById("explorer-fb-picker");
   const statusEl = document.getElementById("explorer-fb-status");
+  const editBtn = document.getElementById("explorer-fb-edit");
+  const errorEl = document.getElementById("explorer-fb-error");
   if (!promptEl || !pickerEl || !statusEl) return;
-
-  if (hasPerm("sessions.feedback")) {
-    promptEl.classList.remove("hidden");
-  } else {
-    promptEl.classList.add("hidden");
-  }
+  if (errorEl) errorEl.classList.add("hidden");
+  if (editBtn) editBtn.classList.add("hidden");
+  const synthetic = isDemoSession(selectedSession?.session);
+  promptEl.classList.toggle("hidden", synthetic || !hasPerm("sessions.feedback"));
   pickerEl.classList.add("hidden");
   statusEl.classList.add("hidden");
-
+  if (synthetic) {
+    statusEl.textContent = "Synthetic generator label fixed";
+    statusEl.className = "text-[10px] font-bold text-violet-300 px-2";
+    statusEl.classList.remove("hidden");
+    return;
+  }
   try {
     const res = await apiFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/feedback`);
-    if (res.ok) {
-      const data = await res.json();
-      if (selectedSession?.session?.session_id !== sessionId) return;
-      const trustTag = data.label_trust ? ` [${data.label_trust}]` : "";
-      if (data.feedback && data.label_trust === "DISPUTED") {
-        promptEl.classList.add("hidden");
-        pickerEl.classList.add("hidden");
-        statusEl.textContent = `⚠ Label DISPUTED (${data.label_provenance || "conflict"})`;
-        statusEl.className = "text-[10px] font-bold text-rose-400 px-2";
-        statusEl.classList.remove("hidden");
-      } else if (data.verified && data.feedback) {
-        promptEl.classList.add("hidden");
-        pickerEl.classList.add("hidden");
-        statusEl.textContent = data.feedback.is_correct
-          ? `✓ Confirmed as ${data.feedback.analyst_label}${trustTag}`
-          : `✓ Corrected to ${data.feedback.analyst_label}${trustTag}`;
-        statusEl.className = data.feedback.is_correct
-          ? "text-[10px] font-bold text-emerald-300 px-2"
-          : "text-[10px] font-bold text-blue-300 px-2";
-        statusEl.classList.remove("hidden");
-      }
+    if (!res.ok) return;
+    const data = await res.json();
+    if (selectedSession?.session?.session_id !== sessionId) return;
+    const trustTag = data.label_trust ? ` [${data.label_trust}]` : "";
+    if (data.feedback && data.label_trust === "DISPUTED") {
+      promptEl.classList.add("hidden"); pickerEl.classList.add("hidden");
+      statusEl.textContent = `⚠ Label DISPUTED (${data.label_provenance || "conflict"})`;
+      statusEl.className = "text-[10px] font-bold text-rose-400 px-2";
+      statusEl.classList.remove("hidden");
+      if (editBtn && hasPerm("sessions.feedback")) { editBtn.textContent = "Resolve"; editBtn.classList.remove("hidden"); }
+    } else if (data.verified && data.feedback) {
+      promptEl.classList.add("hidden"); pickerEl.classList.add("hidden");
+      statusEl.textContent = data.feedback.is_correct
+        ? `✓ Confirmed as ${data.feedback.analyst_label}${trustTag}`
+        : `✓ Corrected to ${data.feedback.analyst_label}${trustTag}`;
+      statusEl.className = data.feedback.is_correct ? "text-[10px] font-bold text-emerald-300 px-2" : "text-[10px] font-bold text-blue-300 px-2";
+      statusEl.classList.remove("hidden");
+      if (editBtn && hasPerm("sessions.feedback")) { editBtn.textContent = "Edit"; editBtn.classList.remove("hidden"); }
     }
   } catch (_) {}
 }
 
-function openExplorerCorrectionPicker() {
+function openExplorerCorrectionPicker(includeAll = false) {
+  if (isDemoSession(selectedSession?.session)) return;
   const promptEl = document.getElementById("explorer-fb-prompt");
   const pickerEl = document.getElementById("explorer-fb-picker");
-  const pred = selectedSession && selectedSession.session ? selectedSession.session.predicted_label : "";
+  const statusEl = document.getElementById("explorer-fb-status");
+  const editBtn = document.getElementById("explorer-fb-edit");
+  const pred = selectedSession?.session?.predicted_label || "";
   if (promptEl) promptEl.classList.add("hidden");
+  if (statusEl) statusEl.classList.add("hidden");
+  if (editBtn) editBtn.classList.add("hidden");
   if (pickerEl) {
     pickerEl.classList.remove("hidden");
-    pickerEl.querySelectorAll("[data-fb-cls]").forEach((btn) => {
-      btn.style.display = btn.getAttribute("data-fb-cls") === pred ? "none" : "inline-block";
+    pickerEl.querySelectorAll("[data-fb-cls]").forEach(btn => {
+      btn.style.display = (!includeAll && btn.getAttribute("data-fb-cls") === pred) ? "none" : "inline-block";
+      btn.disabled = false;
     });
   }
 }
 
 function confirmExplorerVerdict() {
-  if (!selectedSession || !selectedSession.session) return;
+  if (!selectedSession?.session || isDemoSession(selectedSession.session)) return;
+  if (selectedSession.session.predicted_label === "UNCERTAIN") return;
   submitExplorerFeedback(selectedSession.session.predicted_label, true);
 }
 
 async function submitExplorerFeedback(analystLabel, isCorrect) {
-  const sidEl = document.getElementById("explorer-session-id");
-  const sessionId = (selectedSession && selectedSession.session && selectedSession.session.session_id) || (sidEl ? sidEl.textContent.trim() : "");
-  if (!sessionId || sessionId === "No session selected") return;
+  const sessionId = selectedSession?.session?.session_id;
+  if (!sessionId || isDemoSession(selectedSession.session)) return;
+  const buttons = [...document.querySelectorAll("#explorer-feedback-bar button")];
+  const errorEl = document.getElementById("explorer-fb-error");
+  buttons.forEach(b => { b.disabled = true; });
+  if (errorEl) errorEl.classList.add("hidden");
   try {
     const res = await apiFetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/feedback`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ analyst_label: analystLabel, is_correct: isCorrect, notes: "Dashboard Session Explorer verification" }),
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ analyst_label: analystLabel, is_correct: analystLabel === selectedSession.session.predicted_label, notes: "Dashboard Session Explorer verification" }),
     });
-    if (res.ok) {
-      await loadExplorerFeedbackState(sessionId, analystLabel);
-      fetchFeedbackStats();
-      fetchSessions();
-      fetchOverviewStats();
-    }
-  } catch (_) {}
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await loadExplorerFeedbackState(sessionId, analystLabel);
+    fetchFeedbackStats(); fetchSessions(); fetchOverviewStats();
+  } catch (err) {
+    if (errorEl) { errorEl.textContent = `Feedback failed (${err.message || err}) — retry`; errorEl.classList.remove("hidden"); }
+    buttons.forEach(b => { b.disabled = false; });
+  }
+}
+
+function setDetectionSettingValues(cfg) {
+  const pairs = [
+    ["setting-straightness-range", "setting-straightness-num", cfg.straightness_threshold],
+    ["setting-dtw-range", "setting-dtw-num", cfg.replay_similarity_threshold],
+    ["setting-keycv-range", "setting-keycv-num", cfg.key_cv_threshold],
+  ];
+  pairs.forEach(([rangeId, numId, value]) => {
+    if (value == null) return;
+    const range = document.getElementById(rangeId); const num = document.getElementById(numId);
+    if (range) range.value = value; if (num) num.value = value;
+  });
+}
+async function loadDetectionSettings() {
+  const status = document.getElementById("settings-status");
+  try {
+    const res = await apiFetch("/api/v1/model/config");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    setDetectionSettingValues(await res.json());
+    document.getElementById("settings-unsaved-badge")?.classList.add("hidden");
+    if (status) { status.textContent = "Loaded live threshold configuration."; status.classList.remove("hidden"); }
+  } catch (err) {
+    if (status) { status.textContent = `Could not load live thresholds (${err.message || err}); shown values may be defaults.`; status.classList.remove("hidden"); }
+  }
+}
+async function saveDetectionThresholds() {
+  const btn = document.getElementById("btn-save-thresholds");
+  const status = document.getElementById("settings-status");
+  const payload = {
+    straightness_threshold: Number(document.getElementById("setting-straightness-num")?.value),
+    replay_similarity_threshold: Number(document.getElementById("setting-dtw-num")?.value),
+    key_cv_threshold: Number(document.getElementById("setting-keycv-num")?.value),
+  };
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("/api/v1/model/config", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    setDetectionSettingValues(data);
+    document.getElementById("settings-unsaved-badge")?.classList.add("hidden");
+    if (status) { status.textContent = "Thresholds saved and live. Classifiers were not retrained."; status.classList.remove("hidden"); }
+    if (hasPerm("audit.read")) fetchAuditLogs();
+  } catch (err) {
+    if (status) { status.textContent = `Could not save thresholds: ${err.message || err}`; status.classList.remove("hidden"); }
+  } finally { if (btn) btn.disabled = false; }
 }
 
 async function triggerModelRetrain() {
@@ -2955,7 +3271,8 @@ async function triggerModelRetrain() {
   }
   try {
     const res = await apiFetch("/api/v1/model/retrain", { method: "POST" });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
     if (hasPerm("audit.read")) fetchAuditLogs();
     if (statusEl) {
       const f1Info = typeof data.candidate_f1 === "number" ? ` (Candidate F1: ${data.candidate_f1.toFixed(4)})` : "";
@@ -3159,7 +3476,7 @@ function renderTeamInvitationsTable() {
   if (!tbody) return;
   const rows = teamInvitationsCache || [];
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">No invitations sent yet.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">No invitations sent yet. Use Invite Member when you are ready to add a teammate.</td></tr>';
     return;
   }
 
@@ -3686,6 +4003,8 @@ async function loadProfileTab() {
   document.getElementById("profile-user-id").textContent = me.user_id || "(API Key Service)";
   document.getElementById("profile-role-badge").textContent = String(me.role || "viewer").replace("_", " ").toUpperCase();
   document.getElementById("profile-mfa-badge").textContent = me.mfa_enabled ? "Enabled (TOTP)" : me.mfa_required ? "Required (Setup Pending)" : "Disabled";
+  const emailVerifiedEl = document.getElementById("profile-email-verified");
+  if (emailVerifiedEl) emailVerifiedEl.textContent = me.email_verified ? "Verified" : "Not verified / legacy account";
 
   const fullNameInput = document.getElementById("profile-full-name");
   const usernameInput = document.getElementById("profile-username");
@@ -3980,6 +4299,9 @@ function bindAccountAndTeamListeners() {
 // Global Window Exports for Inline HTML Handlers
 window.submitVerification = submitVerification;
 window.openCorrectionPicker = openCorrectionPicker;
+window.cancelCorrectionPicker = cancelCorrectionPicker;
+window.saveDetectionThresholds = saveDetectionThresholds;
+window.loadDetectionSettings = loadDetectionSettings;
 window.confirmExplorerVerdict = confirmExplorerVerdict;
 window.openExplorerCorrectionPicker = openExplorerCorrectionPicker;
 window.submitExplorerFeedback = submitExplorerFeedback;
@@ -4000,6 +4322,8 @@ window.fetchWebhookDeliveries = fetchWebhookDeliveries;
 window.retryWebhookDelivery = retryWebhookDelivery;
 window.testSiteWebhook = testSiteWebhook;
 window.rotateSiteApiKey = rotateSiteApiKey;
+window.issueOwnershipToken = issueOwnershipToken;
+window.verifyOwnership = verifyOwnership;
 window.logoutAdmin = logoutAdmin;
 window.loadTeamData = loadTeamData;
 window.openInviteModal = openInviteModal;

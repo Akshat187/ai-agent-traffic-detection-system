@@ -33,7 +33,7 @@
           </div>
           <div>
             <div class="text-xs font-extrabold tracking-wider text-white uppercase">SentinelTrace</div>
-            <div class="text-[10px] text-slate-400 font-medium">Behavioral Intelligence</div>
+            <div class="text-[10px] text-slate-400 font-medium">Behavioral Analysis (beta)</div>
           </div>
         </div>
         <button type="button" aria-label="Close navigation" data-action="toggleMobileSidebar" data-args="[false]" class="lg:hidden text-slate-400 hover:text-white p-1">
@@ -177,7 +177,7 @@
             <i data-lucide="menu" class="w-4 h-4"></i>
           </button>
 
-          <div class="relative w-44 xl:w-60 hidden sm:block">
+          <div class="relative w-36 sm:w-44 xl:w-60 block min-w-0">
             <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
             <input id="topbar-session-search" aria-label="Search sessions" type="text" placeholder="Search sessions (ses_...)" class="w-full bg-[#111a2b] border border-slate-700/50 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
           </div>
@@ -186,7 +186,7 @@
         <!-- Right: Blister-Pack Site/Source Filters + Particle Switch + Real Glass Light Toggle + Actions -->
         <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
           <!-- Blister Pack Dropdown Filter (tugmviq-blister-pack-dropdown-filter) -->
-          <div class="hidden md:flex blister-pack-tray text-xs">
+          <div class="flex blister-pack-tray text-xs basis-full md:basis-auto order-3 md:order-none overflow-x-auto">
             <label class="blister-cell">
               <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Site</span>
               <select id="global-site-select" aria-label="Site filter" class="bg-transparent border-0 text-xs text-slate-100 font-medium focus:outline-none max-w-[9.5rem] cursor-pointer">
@@ -214,11 +214,11 @@
 
           <button id="seed-demo-btn" type="button" data-perm="seed.demo" title="Seeds synthetic sessions for evaluation" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-slate-200 text-xs font-medium transition">
             <i data-lucide="database" class="w-3.5 h-3.5 text-blue-400"></i>
-            <span class="hidden sm:inline">Sample Data</span>
+            <span class="hidden sm:inline">Seed Demo Data</span>
           </button>
 
           <!-- Particle Toggle Switch (22ons3q-80-000-particle-toggle-switch) -->
-          <button id="particle-fx-toggle" type="button" aria-pressed="true" title="Toggle High-Density Particle Mesh" class="particle-switch hidden sm:inline-flex">
+          <button id="particle-fx-toggle" type="button" aria-pressed="true" title="Particle mesh background (visual only)" class="particle-switch hidden xl:inline-flex" title="Particle mesh background">
             <canvas id="particle-switch-canvas" class="particle-switch-canvas"></canvas>
             <span class="particle-switch-knob"></span>
             <span class="relative z-10 text-[10px] font-mono font-semibold text-slate-200 tracking-wide">Mesh</span>
@@ -240,11 +240,11 @@
 
           <!-- Honey Sites Dropdown -->
           <div class="relative group">
-            <button type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-slate-300 text-xs font-medium transition">
+            <button type="button" aria-haspopup="true" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-slate-300 text-xs font-medium transition">
               <span class="hidden sm:inline">Demo Sites</span>
               <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400"></i>
             </button>
-            <div class="absolute right-0 mt-1 w-52 bg-[#1A2536] border border-slate-700/70 rounded-xl shadow-2xl py-1.5 hidden group-hover:block z-50">
+            <div class="absolute right-0 mt-1 w-52 bg-[#1A2536] border border-slate-700/70 rounded-xl shadow-2xl py-1.5 hidden group-hover:block group-focus-within:block z-50">
               <a href="/visitor/shop" target="_blank" class="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300 hover:bg-white/5 hover:text-white">E-Commerce Shop</a>
               <a href="/visitor/travel" target="_blank" class="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300 hover:bg-white/5 hover:text-white">Travel Booking</a>
               <a href="/visitor/forum" target="_blank" class="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300 hover:bg-white/5 hover:text-white">Community Forum</a>
@@ -263,9 +263,9 @@
       <div id="mfa-required-banner" class="hidden soc-card p-4 border-amber-500/40 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="space-y-0.5">
           <div class="text-xs font-bold text-amber-300 flex items-center gap-2">
-            <span>Two-Factor Authentication (MFA) Enrollment Required for Super Admin</span>
+            <span id="mfa-banner-title">Two-Factor Authentication (MFA) Enrollment Required for Super Admin</span>
           </div>
-          <p class="text-[11px] text-amber-200/80">
+          <p id="mfa-banner-message" class="text-[11px] text-amber-200/80">
             Protect platform-wide privileges by configuring a TOTP authenticator app and saving your recovery codes.
           </p>
         </div>
@@ -379,10 +379,10 @@
           <div class="soc-card kpi-card tilt-card p-5 space-y-3">
             <div class="flex items-center justify-between">
               <span class="text-xs font-medium text-slate-400 flex items-center gap-1">
-                <span>Detection confidence</span>
+                <span>Model confidence (not validated accuracy)</span>
                 <span class="soc-tooltip">
                   <i data-lucide="info" class="w-3 h-3 text-slate-500"></i>
-                  <span class="soc-tooltip-text">Mean ensemble confidence across all 5 detection layers, paired with analyst-verified accuracy.</span>
+                  <span class="soc-tooltip-text">Mean model score only. It is not measured accuracy; real-human validation is still pending.</span>
                 </span>
               </span>
               <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
@@ -404,7 +404,7 @@
             <div class="flex items-start justify-between gap-3 flex-wrap">
               <div>
                 <h2 id="topology-title" class="text-sm font-semibold text-white">Logical topology</h2>
-                <p class="text-xs text-slate-400">Isometric session map from real telemetry — not geography. Max 24 nodes.</p>
+                <p class="text-xs text-slate-400">Isometric session map from recent sessions (synthetic/demo rows are labelled) — not geography. Max 24 nodes.</p>
               </div>
               <div class="topology-toggle" role="group" aria-label="Topology view">
                 <button type="button" id="topology-map-btn" class="filter-pill active" data-action="topologyView" data-args='["map"]' aria-pressed="true">Map</button>
@@ -534,6 +534,9 @@
             </button>
             <button type="button" data-perm="seed.demo" data-action="clickTarget" data-args="[&quot;#seed-demo-btn&quot;]" class="px-4 py-2 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition">
               Load Demo Data
+            </button>
+            <button id="overview-viewer-install-cta" type="button" data-action="openSitesTab" data-args="[]" class="hidden px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
+              View my site &amp; install snippet
             </button>
           </div>
         </div>
@@ -668,6 +671,7 @@
               </button>
               <span class="text-[10px] font-mono font-semibold text-slate-400 uppercase tracking-wider">Session Investigation</span>
               <span id="explorer-verdict-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold badge-uncertain">—</span>
+              <span id="explorer-synthetic-badge" class="synthetic-badge hidden">SYNTHETIC / DEMO</span>
             </div>
             <div class="flex items-center gap-3 flex-wrap min-w-0">
               <span id="explorer-session-id" class="font-mono text-sm font-bold text-blue-400 truncate max-w-full">No session selected</span>
@@ -681,8 +685,8 @@
             <div id="explorer-feedback-bar" data-perm="sessions.feedback" class="flex items-center gap-1.5 bg-[#111a2b] p-1 rounded-lg border border-slate-700/60 text-[10px]">
               <div id="explorer-fb-prompt" class="flex items-center gap-1">
                 <span class="text-slate-400 font-semibold px-1.5">Verify:</span>
-                <button type="button" data-action="confirmExplorerVerdict" data-args="[]" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-emerald-500/20 text-emerald-400 font-semibold border border-slate-700/60">Correct</button>
-                <button type="button" data-action="openExplorerCorrectionPicker" data-args="[]" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-red-500/20 text-red-400 font-semibold border border-slate-700/60">Wrong</button>
+                <button type="button" data-action="confirmExplorerVerdict" data-args="[]" disabled aria-disabled="true" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-emerald-500/20 text-emerald-400 font-semibold border border-slate-700/60">Correct</button>
+                <button type="button" data-action="openExplorerCorrectionPicker" data-args="[]" disabled aria-disabled="true" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-red-500/20 text-red-400 font-semibold border border-slate-700/60">Wrong</button>
               </div>
               <div id="explorer-fb-picker" class="hidden flex items-center gap-1">
                 <span class="text-slate-400 font-semibold px-1">True class:</span>
@@ -691,6 +695,8 @@
                 <button type="button" data-fb-cls="AGENTIC_AI" data-action="submitExplorerFeedback" data-args="[&quot;AGENTIC_AI&quot;, false]" class="px-2 py-1 rounded bg-[#1A2536] hover:bg-amber-500/20 text-amber-400 font-semibold border border-slate-700/60">AI Agent</button>
               </div>
               <span id="explorer-fb-status" class="text-[10px] font-bold text-emerald-400 px-2 hidden"></span>
+              <button id="explorer-fb-edit" type="button" data-action="openExplorerCorrectionPicker" data-args="[true]" class="hidden px-2 py-1 rounded bg-[#1A2536] hover:bg-blue-500/20 text-blue-300 font-semibold border border-slate-700/60">Edit / Resolve</button>
+              <span id="explorer-fb-error" class="text-[10px] font-bold text-rose-300 px-2 hidden" role="alert"></span>
             </div>
             <select id="explorer-session-select" class="bg-[#111a2b] border border-slate-700/60 rounded-lg px-3 py-1.5 text-xs text-slate-200 w-full lg:w-72 focus:outline-none focus:border-blue-500">
               <option value="">Choose session to explore...</option>
@@ -707,27 +713,27 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs font-mono">
             <div class="p-3.5 bg-[#111a2b] border border-slate-700/50 rounded-xl space-y-1.5">
               <div class="text-[10px] text-slate-400 uppercase">01 · Rule Engine</div>
-              <div id="l1-badge" class="inline-block font-bold text-emerald-300 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[11px]">Score: 0</div>
+              <div id="l1-badge" class="inline-block font-bold text-emerald-300 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[11px]">—</div>
               <div class="text-[10px] text-slate-400 font-sans" id="l1-summary">Heuristic triggers &amp; penalties</div>
             </div>
             <div class="p-3.5 bg-[#111a2b] border border-slate-700/50 rounded-xl space-y-1.5">
               <div class="text-[10px] text-slate-400 uppercase">02 · Behavioral ML</div>
-              <div id="l2-badge" class="inline-block font-bold text-blue-300 px-2 py-0.5 rounded bg-blue-500/15 border border-blue-400/30 text-[11px]">Pred: HUMAN</div>
-              <div class="text-[10px] text-slate-400 font-sans" id="l2-summary">Random Forest Kinematics</div>
+              <div id="l2-badge" class="inline-block font-bold text-blue-300 px-2 py-0.5 rounded bg-blue-500/15 border border-blue-400/30 text-[11px]">—</div>
+              <div class="text-[10px] text-slate-400 font-sans" id="l2-summary">ExtraTrees / native fallback kinematics</div>
             </div>
             <div class="p-3.5 bg-[#111a2b] border border-slate-700/50 rounded-xl space-y-1.5">
               <div class="text-[10px] text-slate-400 uppercase">03 · Anomaly Isolation</div>
-              <div id="l3-badge" class="inline-block font-bold text-slate-300 px-2 py-0.5 rounded bg-slate-700/40 border border-slate-600/50 text-[11px]">Normal (+0.62)</div>
+              <div id="l3-badge" class="inline-block font-bold text-slate-300 px-2 py-0.5 rounded bg-slate-700/40 border border-slate-600/50 text-[11px]">—</div>
               <div class="text-[10px] text-slate-400 font-sans" id="l3-summary">Mahalanobis deviation</div>
             </div>
             <div class="p-3.5 bg-[#111a2b] border border-slate-700/50 rounded-xl space-y-1.5">
               <div class="text-[10px] text-slate-400 uppercase">04 · Replay (DTW)</div>
-              <div id="l4-badge" class="inline-block font-bold text-emerald-300 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[11px]">No Replay</div>
+              <div id="l4-badge" class="inline-block font-bold text-emerald-300 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[11px]">—</div>
               <div class="text-[10px] text-slate-400 font-sans" id="l4-summary">Trajectory duplication</div>
             </div>
             <div class="p-3.5 bg-[#111a2b] border border-slate-700/50 rounded-xl space-y-1.5">
               <div class="text-[10px] text-slate-400 uppercase">05 · Context Integrity</div>
-              <div id="l5-badge" class="inline-block font-bold text-emerald-300 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[11px]">Valid</div>
+              <div id="l5-badge" class="inline-block font-bold text-emerald-300 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[11px]">—</div>
               <div class="text-[10px] text-slate-400 font-sans" id="l5-summary">DOM workflow logic</div>
             </div>
           </div>
@@ -749,8 +755,8 @@
                   <option value="2">2x</option>
                   <option value="4">4x</option>
                 </select>
-                <button id="trajectory-play-btn" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition">Play</button>
-                <button id="trajectory-reset-btn" class="px-3 py-1.5 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 rounded-lg text-xs font-medium transition">Reset</button>
+                <button id="trajectory-play-btn" disabled aria-disabled="true" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition">Play</button>
+                <button id="trajectory-reset-btn" disabled aria-disabled="true" class="px-3 py-1.5 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 rounded-lg text-xs font-medium transition">Reset</button>
               </div>
             </div>
 
@@ -769,7 +775,7 @@
             <div class="relative w-full aspect-video studio-canvas-container overflow-hidden">
               <canvas id="trajectory-canvas" class="w-full h-full block"></canvas>
               <div id="trajectory-overlay-stats" class="absolute bottom-3 left-3 px-3 py-1.5 bg-[#0c1322]/90 backdrop-blur border border-slate-700/60 rounded-lg text-[11px] font-mono text-slate-200">
-                Points: <span id="canvas-point-count">0</span> | Path: <span id="canvas-path-len">0px</span> | Straightness: <span id="canvas-straightness">1.00</span>
+                Points: <span id="canvas-point-count">0</span> | Path: <span id="canvas-path-len">0px</span> | Straightness: <span id="canvas-straightness">—</span>
               </div>
             </div>
 
@@ -832,14 +838,14 @@
             <div>
               <h1 class="text-lg font-bold text-white">FP-Agent Benchmark Lab</h1>
               <p class="text-xs text-slate-400 mt-0.5">
-                Empirical evaluation comparing Browser Fingerprints vs Behavioral Kinematics across 5 detection layers.
+                Synthetic/demo-labelled evaluation only — not validated on real-human or live agentic traffic.
               </p>
               <div class="flex items-center gap-3 mt-2 text-[11px] font-mono text-slate-400 flex-wrap">
-                <span>Dataset: <strong class="text-slate-200" id="bench-dataset-size">90 sessions (30/class)</strong></span>
+                <span>Dataset: <strong class="text-slate-200" id="bench-dataset-size">No benchmark run loaded</strong></span>
                 <span>•</span>
-                <span>Methodology: <strong class="text-slate-200">5-Fold Stratified CV</strong></span>
+                <span>Methodology: <strong class="text-slate-200" id="bench-methodology">Visitor-grouped 75/25 outer split; classifier fit/calibration/eval split inside training portion</strong></span>
                 <span>•</span>
-                <span>Last Run: <strong class="text-slate-200" id="bench-last-run">Baseline</strong></span>
+                <span>Last Run: <strong class="text-slate-200" id="bench-last-run">Not run yet</strong></span>
               </div>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
@@ -858,52 +864,53 @@
               </div>
               <p class="text-[11px] text-slate-400">UserAgent, Screen Dims, Webdriver flag only</p>
               <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-800">
-                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-white" id="exp-a-acc">62.5%</span></div>
-                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-white" id="exp-a-f1">0.58</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-white" id="exp-a-acc">—</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-white" id="exp-a-f1">—</span></div>
               </div>
             </div>
 
             <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 space-y-2.5">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-white">Exp B: Behavioral Only</span>
+                <span class="text-xs font-semibold text-white">Exp B: Mouse Only</span>
                 <span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-mono">STRONG</span>
               </div>
-              <p class="text-[11px] text-slate-400">Mouse kinematics, typing CV, scroll cadence</p>
+              <p class="text-[11px] text-slate-400">Mouse kinematics only (no keyboard, scroll, or webdriver)</p>
               <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-800">
-                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-amber-400" id="exp-b-acc">91.8%</span></div>
-                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-amber-400" id="exp-b-f1">0.91</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-amber-400" id="exp-b-acc">—</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-amber-400" id="exp-b-f1">—</span></div>
               </div>
             </div>
 
             <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 space-y-2.5">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-white">Exp C: Combined ML</span>
+                <span class="text-xs font-semibold text-white">Exp C: Combined Features</span>
                 <span class="text-[10px] px-2 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-500/30 font-mono">HIGH</span>
               </div>
-              <p class="text-[11px] text-slate-400">Browser + Behavioral Kinematic features</p>
+              <p class="text-[11px] text-slate-400">All behavioural features + webdriver flag (ML ablation, not full engine)</p>
               <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-800">
-                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-blue-400" id="exp-c-acc">95.4%</span></div>
-                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-blue-400" id="exp-c-f1">0.95</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-blue-400" id="exp-c-acc">—</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-blue-400" id="exp-c-f1">—</span></div>
               </div>
             </div>
 
             <div class="bg-[#111a2b] border border-emerald-500/40 rounded-xl p-4 space-y-2.5">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-white">Exp D: Full 5-Layer</span>
-                <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono">BEST</span>
+                <span class="text-xs font-semibold text-white">Best ML Ablation</span>
+                <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono">BEST F1</span>
               </div>
-              <p class="text-[11px] text-slate-300">ML + Anomaly + DTW Replay + Context</p>
+              <p class="text-[11px] text-slate-300" id="exp-d-description">Highest macro-F1 feature-set experiment; not the full 5-layer engine.</p>
               <div class="space-y-1 text-xs font-mono pt-2 border-t border-slate-800">
-                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-emerald-400" id="exp-d-acc">98.2%</span></div>
-                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-emerald-400" id="exp-d-f1">0.98</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Accuracy:</span><span class="font-bold text-emerald-400" id="exp-d-acc">—</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Macro F1:</span><span class="font-bold text-emerald-400" id="exp-d-f1">—</span></div>
               </div>
             </div>
           </div>
 
+          <p id="bench-honesty-note" class="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">Accuracy and matrix come from the same outer held-out test split. Human rows are synthetic/demo-labelled until real-human traces are collected; this is not validated real-world accuracy.</p>
           <!-- Confusion Matrix & Feature Importance -->
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-5">
-              <h4 class="text-xs font-semibold text-white mb-4 uppercase tracking-wider">Confusion Matrix (3-Class)</h4>
+              <h4 class="text-xs font-semibold text-white mb-4 uppercase tracking-wider" id="confusion-matrix-title">Confusion Matrix (3-Class) — no run loaded</h4>
               <div class="overflow-x-auto rounded-lg border border-slate-700/50 bg-[#101827]">
                 <table class="w-full text-center text-xs font-mono">
                   <thead>
@@ -916,22 +923,22 @@
                   </thead>
                   <tbody class="divide-y divide-slate-800 text-slate-200" id="confusion-matrix-tbody">
                     <tr>
-                      <td class="p-3 font-bold text-slate-400 text-left bg-[#1A2536]/50">True Human</td>
-                      <td class="p-3 bg-emerald-500/15 text-emerald-300 font-bold" id="cm-hh">30</td>
-                      <td class="p-3" id="cm-hb">0</td>
-                      <td class="p-3" id="cm-ha">0</td>
+                      <td class="p-3 font-bold text-slate-400 text-left bg-[#1A2536]/50">Labelled Human (synthetic/demo)</td>
+                      <td class="p-3 bg-emerald-500/15 text-emerald-300 font-bold" id="cm-hh">—</td>
+                      <td class="p-3" id="cm-hb">—</td>
+                      <td class="p-3" id="cm-ha">—</td>
                     </tr>
                     <tr>
-                      <td class="p-3 font-bold text-slate-400 text-left bg-[#1A2536]/50">True Bot</td>
-                      <td class="p-3" id="cm-bh">0</td>
-                      <td class="p-3 bg-red-500/15 text-red-300 font-bold" id="cm-bb">30</td>
-                      <td class="p-3" id="cm-ba">0</td>
+                      <td class="p-3 font-bold text-slate-400 text-left bg-[#1A2536]/50">Labelled Bot</td>
+                      <td class="p-3" id="cm-bh">—</td>
+                      <td class="p-3 bg-red-500/15 text-red-300 font-bold" id="cm-bb">—</td>
+                      <td class="p-3" id="cm-ba">—</td>
                     </tr>
                     <tr>
-                      <td class="p-3 font-bold text-slate-400 text-left bg-[#1A2536]/50">True AI Agent</td>
-                      <td class="p-3" id="cm-ah">0</td>
-                      <td class="p-3" id="cm-ab">0</td>
-                      <td class="p-3 bg-amber-500/15 text-amber-300 font-bold" id="cm-aa">30</td>
+                      <td class="p-3 font-bold text-slate-400 text-left bg-[#1A2536]/50">Labelled AI Agent</td>
+                      <td class="p-3" id="cm-ah">—</td>
+                      <td class="p-3" id="cm-ab">—</td>
+                      <td class="p-3 bg-amber-500/15 text-amber-300 font-bold" id="cm-aa">—</td>
                     </tr>
                   </tbody>
                 </table>
@@ -939,8 +946,8 @@
             </div>
 
             <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-5">
-              <h4 class="text-xs font-semibold text-white mb-4 uppercase tracking-wider">Feature Importance Weights (Gini Impurity)</h4>
-              <div class="space-y-3 text-xs font-mono" id="feature-importance-bars"></div>
+              <h4 class="text-xs font-semibold text-white mb-4 uppercase tracking-wider" id="feature-importance-title">Top 8 Feature Importances — no run loaded</h4>
+              <div class="space-y-3 text-xs font-mono" id="feature-importance-bars"><p class="text-slate-400">Run Full Benchmark to compute feature importance.</p></div>
             </div>
           </div>
         </div>
@@ -967,7 +974,7 @@
               <div>
                 <div class="text-[10px] font-mono text-red-400 mb-1">01 · LEVEL 1</div>
                 <div class="text-xs font-bold text-white">Simple Bot</div>
-                <div class="text-[10px] text-emerald-400 font-mono mt-0.5">Detection expected: High</div>
+                <div class="text-[10px] text-emerald-400 font-mono mt-0.5">Target detection: High</div>
                 <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Headless script, webdriver=true, zero mouse motion.</p>
               </div>
               <button data-action="runAdversarialSimulation" data-args="[&quot;simple_bot&quot;]" class="w-full py-2 bg-red-600/90 hover:bg-red-500 text-white font-semibold text-xs rounded-lg transition">Simulate 01</button>
@@ -977,7 +984,7 @@
               <div>
                 <div class="text-[10px] font-mono text-amber-400 mb-1">02 · LEVEL 2</div>
                 <div class="text-xs font-bold text-white">Synthetic Jitter</div>
-                <div class="text-[10px] text-amber-400 font-mono mt-0.5">Detection expected: Medium</div>
+                <div class="text-[10px] text-amber-400 font-mono mt-0.5">Target detection: Medium</div>
                 <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Gaussian noise and Bézier curves on straight lines.</p>
               </div>
               <button data-action="runAdversarialSimulation" data-args="[&quot;synthetic_jitter&quot;]" class="w-full py-2 bg-amber-600/90 hover:bg-amber-500 text-white font-semibold text-xs rounded-lg transition">Simulate 02</button>
@@ -987,8 +994,8 @@
               <div>
                 <div class="text-[10px] font-mono text-blue-400 mb-1">03 · LEVEL 3</div>
                 <div class="text-xs font-bold text-white">Session Replay</div>
-                <div class="text-[10px] text-emerald-400 font-mono mt-0.5">Detection expected: High</div>
-                <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Replays an exact recorded human mouse trajectory.</p>
+                <div class="text-[10px] text-emerald-400 font-mono mt-0.5">Target detection: High</div>
+                <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Replays a synthetic human-like mouse trajectory.</p>
               </div>
               <button data-action="runAdversarialSimulation" data-args="[&quot;trajectory_replay&quot;]" class="w-full py-2 bg-blue-600/90 hover:bg-blue-500 text-white font-semibold text-xs rounded-lg transition">Simulate 03</button>
             </div>
@@ -996,18 +1003,18 @@
             <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 flex flex-col justify-between space-y-4">
               <div>
                 <div class="text-[10px] font-mono text-indigo-400 mb-1">04 · LEVEL 4</div>
-                <div class="text-xs font-bold text-white">Cross-Context</div>
-                <div class="text-[10px] text-emerald-400 font-mono mt-0.5">Detection expected: High</div>
-                <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Human movement replayed in a mismatched workflow.</p>
+                <div class="text-xs font-bold text-white">Fully Evasive Bot</div>
+                <div class="text-[10px] text-emerald-400 font-mono mt-0.5">Target detection: High</div>
+                <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Spoofed webdriver=false, large jitter, slower interaction, varied typing.</p>
               </div>
-              <button data-action="runAdversarialSimulation" data-args="[&quot;cross_context&quot;]" class="w-full py-2 bg-indigo-600/90 hover:bg-indigo-500 text-white font-semibold text-xs rounded-lg transition">Simulate 04</button>
+              <button data-action="runAdversarialSimulation" data-args="[&quot;evasive_bot&quot;]" class="w-full py-2 bg-indigo-600/90 hover:bg-indigo-500 text-white font-semibold text-xs rounded-lg transition">Simulate 04</button>
             </div>
 
             <div class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-4 flex flex-col justify-between space-y-4">
               <div>
                 <div class="text-[10px] font-mono text-purple-400 mb-1">05 · LEVEL 5</div>
                 <div class="text-xs font-bold text-white">AI Agent</div>
-                <div class="text-[10px] text-amber-400 font-mono mt-0.5">Detection expected: High</div>
+                <div class="text-[10px] text-amber-400 font-mono mt-0.5">Target detection: High</div>
                 <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">Autonomous LLM agent with token deliberation pauses.</p>
               </div>
               <button data-action="runAdversarialSimulation" data-args="[&quot;simulated_agent&quot;]" class="w-full py-2 bg-purple-600/90 hover:bg-purple-500 text-white font-semibold text-xs rounded-lg transition">Simulate 05</button>
@@ -1015,45 +1022,45 @@
           </div>
 
           <!-- Single Simulation Report -->
-          <div id="adversarial-results-box" class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-5 hidden animate-fade-in space-y-4">
+          <div id="adversarial-results-box" class="bg-[#111a2b] border border-slate-700/50 rounded-xl p-5 animate-fade-in space-y-4" aria-live="polite">
             <div class="flex items-center justify-between border-b border-slate-700/50 pb-3 flex-wrap gap-2">
               <div>
                 <span class="text-xs font-mono text-slate-400">Simulation Report:</span>
-                <span id="adv-attack-name" class="font-bold text-white text-sm ml-2">Attack 1: Simple Bot</span>
+                <span id="adv-attack-name" class="font-bold text-white text-sm ml-2">No simulation run yet</span>
               </div>
-              <span id="adv-final-badge" class="px-3 py-1 rounded-full text-xs font-bold badge-bot">MITIGATED: BOT</span>
+              <span id="adv-final-badge" class="px-3 py-1 rounded-full text-xs font-bold badge-uncertain">Awaiting run</span>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs font-mono text-center">
               <div class="p-3 bg-[#1A2536] border border-slate-700/50 rounded-lg">
                 <div class="text-slate-400 text-[10px]">Layer 1 (Rules)</div>
-                <div id="adv-l1" class="font-bold text-red-400 mt-1">TRIGGERED</div>
+                <div id="adv-l1" class="font-bold text-slate-400 mt-1">—</div>
               </div>
               <div class="p-3 bg-[#1A2536] border border-slate-700/50 rounded-lg">
                 <div class="text-slate-400 text-[10px]">Layer 2 (ML)</div>
-                <div id="adv-l2" class="font-bold text-red-400 mt-1">FLAGGED</div>
+                <div id="adv-l2" class="font-bold text-slate-400 mt-1">—</div>
               </div>
               <div class="p-3 bg-[#1A2536] border border-slate-700/50 rounded-lg">
                 <div class="text-slate-400 text-[10px]">Layer 3 (Anomaly)</div>
-                <div id="adv-l3" class="font-bold text-red-400 mt-1">OUTLIER</div>
+                <div id="adv-l3" class="font-bold text-slate-400 mt-1">—</div>
               </div>
               <div class="p-3 bg-[#1A2536] border border-slate-700/50 rounded-lg">
                 <div class="text-slate-400 text-[10px]">Layer 4 (DTW)</div>
-                <div id="adv-l4" class="font-bold text-slate-400 mt-1">PASS</div>
+                <div id="adv-l4" class="font-bold text-slate-400 mt-1">—</div>
               </div>
               <div class="p-3 bg-[#1A2536] border border-slate-700/50 rounded-lg">
                 <div class="text-slate-400 text-[10px]">Layer 5 (Context)</div>
-                <div id="adv-l5" class="font-bold text-slate-400 mt-1">PASS</div>
+                <div id="adv-l5" class="font-bold text-slate-400 mt-1">—</div>
               </div>
             </div>
 
             <div class="p-4 bg-[#1A2536] border border-slate-700/50 rounded-lg text-xs text-slate-300 leading-relaxed" id="adv-explanation">
-              Mitigation details will appear here.
+              Run a scenario to see the actual verdict, layers triggered, and explanation here.
             </div>
           </div>
 
           <!-- Run All Summary Matrix -->
-          <div id="adv-summary-matrix" class="hidden overflow-x-auto rounded-lg border border-slate-700/50">
+          <div id="adv-summary-matrix" class="overflow-x-auto rounded-lg border border-slate-700/50">
             <table class="w-full text-left text-xs saas-table">
               <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
                 <tr>
@@ -1063,7 +1070,7 @@
                   <th class="py-2.5 px-4">Outcome</th>
                 </tr>
               </thead>
-              <tbody id="adv-summary-tbody" class="divide-y divide-slate-800 text-slate-300"></tbody>
+              <tbody id="adv-summary-tbody" class="divide-y divide-slate-800 text-slate-300"><tr><td colspan="4" class="py-4 text-center text-slate-400">No Run All results yet. Run All Scenarios to populate this table.</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -1080,7 +1087,7 @@
             <p class="text-xs text-slate-400 mt-0.5">Live cluster service telemetry, Redis/DB condition, multi-worker availability, and queue status.</p>
           </div>
           <div class="flex items-center gap-2">
-            <span id="health-overall-badge" class="px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Checking…</span>
+            <span id="health-overall-badge" class="px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40">Checking…</span>
             <button type="button" data-action="fetchSystemHealth" data-args="[]" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-xs text-slate-200 font-medium transition">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-slate-400"></i>
               <span>Refresh</span>
@@ -1088,14 +1095,16 @@
           </div>
         </div>
 
+        <p id="health-scope-notice" class="hidden text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2" role="status"></p>
+        <p id="health-stale-notice" class="hidden text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2" role="alert"></p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 kpi-grid">
           <div class="soc-card p-5 space-y-2">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs text-slate-400">API Cluster</span>
               <span id="health-badge-api" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40">Unknown</span>
             </div>
-            <div class="text-base font-bold text-white" id="health-workers-title">0 Active Workers</div>
-            <div class="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5" id="health-api-status"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Healthy</div>
+            <div class="text-base font-bold text-white" id="health-workers-title">Checking workers…</div>
+            <div class="text-[11px] font-mono text-slate-400 flex items-center gap-1.5" id="health-api-status"><span class="w-2 h-2 rounded-full bg-slate-400"></span>Unknown</div>
           </div>
           <div class="soc-card p-5 space-y-2">
             <div class="flex items-center justify-between gap-2">
@@ -1115,7 +1124,7 @@
           </div>
           <div class="soc-card p-5 space-y-2">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-xs text-slate-400">Workers &amp; WAL Spool</span>
+              <span class="text-xs text-slate-400">ML Engine</span>
               <span id="health-badge-workers" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40">Unknown</span>
             </div>
             <div class="text-base font-bold text-white" id="health-ml-status">Loading…</div>
@@ -1181,7 +1190,7 @@
               <h2 class="text-sm font-semibold text-white">Recent Operational Alerts</h2>
               <p class="text-[11px] text-slate-400 mt-0.5">Deduplicated infrastructure, queue lag, spool, worker, and authentication alerts.</p>
             </div>
-            <span id="health-alerts-badge" class="px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">0 Active</span>
+            <span id="health-alerts-badge" class="px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-slate-700/40 text-slate-300 border border-slate-600/40">Unknown</span>
           </div>
           <div id="health-alerts-list" class="space-y-2 text-xs">
             <div class="text-slate-400 font-mono py-3">Loading operational alerts…</div>
@@ -1212,7 +1221,7 @@
             <div class="flex items-center justify-between text-xs">
               <div>
                 <div class="font-semibold text-white">Straightness Ratio Threshold</div>
-                <div class="text-slate-400 text-[11px]">Flags unnaturally linear cursor paths typical of scripted automation. Default: 0.95</div>
+                <div class="text-slate-400 text-[11px]">Ratio 0.80–0.99. Higher = only very straight paths flag. Flags unnaturally linear cursor paths. Default: 0.95</div>
               </div>
               <input id="setting-straightness-num" type="number" min="0.80" max="0.99" step="0.01" value="0.95" class="w-20 bg-[#111a2b] border border-slate-700/60 rounded px-2 py-1 text-xs font-mono text-blue-400 text-right">
             </div>
@@ -1223,7 +1232,7 @@
             <div class="flex items-center justify-between text-xs">
               <div>
                 <div class="font-semibold text-white">DTW Replay Similarity Sensitivity</div>
-                <div class="text-slate-400 text-[11px]">Detects cloned or replayed human mouse trajectories. Default: 0.94</div>
+                <div class="text-slate-400 text-[11px]">Similarity 0.85–0.99. Higher = stricter replay match required. Detects cloned/replayed trajectories. Default: 0.94</div>
               </div>
               <input id="setting-dtw-num" type="number" min="0.85" max="0.99" step="0.01" value="0.94" class="w-20 bg-[#111a2b] border border-slate-700/60 rounded px-2 py-1 text-xs font-mono text-blue-400 text-right">
             </div>
@@ -1234,17 +1243,20 @@
             <div class="flex items-center justify-between text-xs">
               <div>
                 <div class="font-semibold text-white">Keystroke CV Uniformity Threshold</div>
-                <div class="text-slate-400 text-[11px]">Flags robotic fixed-interval typing cadence. Default: 0.05</div>
+                <div class="text-slate-400 text-[11px]">CV threshold 0.02–0.15 in this UI. Lower = only very uniform typing flags. Default: 0.05</div>
               </div>
               <input id="setting-keycv-num" type="number" min="0.02" max="0.15" step="0.01" value="0.05" class="w-20 bg-[#111a2b] border border-slate-700/60 rounded px-2 py-1 text-xs font-mono text-blue-400 text-right">
             </div>
             <input id="setting-keycv-range" type="range" min="0.02" max="0.15" step="0.01" value="0.05" class="w-full accent-blue-500">
           </div>
 
-          <div class="pt-2 space-y-2">
-            <button id="btn-retrain-model" type="button" data-perm="model.retrain" data-action="confirmAndRetrain" data-args="[]" class="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
-              Save &amp; Retrain Classifiers
-            </button>
+          <div class="pt-2 space-y-3">
+            <div class="flex flex-wrap gap-2">
+              <button id="btn-save-thresholds" type="button" data-perm="model.configure" data-action="saveDetectionThresholds" data-args="[]" class="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">Save Thresholds</button>
+              <button id="btn-retrain-model" type="button" data-perm="model.retrain" data-action="confirmAndRetrain" data-args="[]" class="px-5 py-2.5 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition">Retrain Classifiers</button>
+            </div>
+            <p class="text-[11px] text-slate-500">Saving thresholds updates live detection only. Retraining is separate and does not save unsaved threshold edits.</p>
+            <div id="settings-status" class="text-[11px] font-mono text-slate-400 hidden" role="status"></div>
             <div id="retrain-status" class="text-[11px] font-mono text-slate-400 hidden"></div>
           </div>
         </div>
@@ -1351,6 +1363,17 @@
                 <strong>Localhost preview:</strong> This snippet currently points to <code class="font-mono" id="install-origin-preview">http://localhost:8000</code>. Set <code class="font-mono">PUBLIC_BASE_URL</code> before deploying to production.
               </div>
 
+              <div id="install-ownership-panel" class="hidden p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-100 text-xs leading-relaxed space-y-2">
+                <p class="font-semibold" id="install-ownership-title">Website ownership verification required</p>
+                <p id="install-ownership-message">Telemetry is blocked until DNS ownership proof succeeds.</p>
+                <p id="install-ownership-dns" class="hidden">Add DNS TXT record <code id="install-ownership-dns-name" class="font-mono break-all"></code> with value <code id="install-ownership-dns-value" class="font-mono break-all"></code></p>
+                <p id="install-ownership-error" class="hidden text-rose-200" role="alert"></p>
+                <div class="flex flex-wrap gap-2">
+                  <button id="ownership-token-btn" type="button" data-action="issueOwnershipToken" data-args="[]" class="px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold transition">Get DNS Record</button>
+                  <button id="ownership-verify-btn" type="button" data-action="verifyOwnership" data-args="[]" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition">Verify Ownership</button>
+                </div>
+              </div>
+
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="text-slate-400 font-medium">Site ID:</span>
@@ -1393,7 +1416,7 @@
                 <div class="flex items-center justify-between gap-2 flex-wrap">
                   <span class="text-[11px] font-bold text-slate-200">Server-to-Server API Key</span>
                   <div class="flex items-center gap-2.5">
-                    <code id="install-api-key-value" class="text-[11px] font-mono text-slate-300">ws_live_••••••••••••</code>
+                    <code id="install-api-key-value" class="text-[11px] font-mono text-slate-300">st_live_••••••••••••</code>
                     <button id="rotate-api-key-btn" data-perm="sites.keys.rotate" type="button" class="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[11px] font-semibold transition">Rotate Key</button>
                   </div>
                 </div>
@@ -1601,7 +1624,7 @@
                 </tr>
               </thead>
               <tbody id="team-invitations-tbody" class="divide-y divide-slate-800 text-slate-300">
-                <tr><td colspan="6" class="py-6 text-center text-slate-500">No invitations sent yet.</td></tr>
+                <tr><td colspan="6" class="py-6 text-center text-slate-500">No invitations sent yet. Use Invite Member when you are ready to add a teammate.</td></tr>
               </tbody>
             </table>
           </div>
@@ -1635,6 +1658,10 @@
                 <span id="profile-mfa-badge" class="font-mono text-slate-300">—</span>
               </div>
               <div class="flex items-center justify-between">
+                <span class="text-slate-400">Email Verification</span>
+                <span id="profile-email-verified" class="font-mono text-slate-300">—</span>
+              </div>
+              <div class="flex items-center justify-between">
                 <span class="text-slate-400">User ID</span>
                 <code id="profile-user-id" class="font-mono text-[11px] text-slate-300">—</code>
               </div>
@@ -1660,6 +1687,7 @@
               <div>
                 <label for="profile-username" class="block text-xs font-medium text-slate-300 mb-1.5">Username</label>
                 <input id="profile-username" type="text" maxlength="128" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-blue-500">
+                <p class="text-[11px] text-slate-500 mt-1">Changing your username changes your login name. Reserved names are blocked.</p>
               </div>
               <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
                 Save Profile
@@ -1679,7 +1707,7 @@
           <div class="lg:col-span-5 soc-card p-6 space-y-4">
             <div>
               <h2 class="text-base font-bold text-white">Change Password</h2>
-              <p class="text-xs text-slate-400 mt-0.5">Uses Argon2id hashing and requires at least 10 characters with mixed case and a digit.</p>
+              <p class="text-xs text-slate-400 mt-0.5">Uses Argon2id hashing and requires at least 10 characters combining letters with a number or symbol.</p>
             </div>
             <div id="password-form-alert" class="hidden p-3 rounded-lg text-xs font-medium border"></div>
             <form id="change-password-form" class="space-y-3.5">

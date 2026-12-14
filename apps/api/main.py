@@ -47,7 +47,7 @@ from apps.api.observability import (
     prune_old_realtime_events,
 )
 from apps.api.routes import sessions, stats, experiments, adversarial, seed, sites, ws, model, webhooks
-from apps.api.routes.auth import auth_router, audit_router
+from apps.api.routes.auth import audit_router, auth_router, signup_protection_state
 from apps.api.routes.users import roles_router, users_router
 from apps.api.routes.sessions import _origin_matches_allowed_origins
 from apps.api.security import (
@@ -56,6 +56,7 @@ from apps.api.security import (
     resolve_bool_setting,
     resolve_default_site_allowed_origins,
     sanitize_extension_origin_policy,
+    strip_wildcard_origin_tokens,
 )
 from apps.api.webhooks import run_webhook_dispatcher_loop, summarize_webhook_counts
 
@@ -132,7 +133,7 @@ def _ensure_default_sites(db):
         },
         {
             "site_id": settings.EXTENSION_SITE_ID,
-            "name": "WebSense Chrome Extension",
+            "name": "SentinelTrace Chrome Extension",
             "allowed_origins": extension_origin_policy,
             # Inactive until an explicit extension origin is configured.
             "is_active": bool(extension_origin_policy),
@@ -196,7 +197,9 @@ def _ensure_default_sites(db):
                 )
             # No configured policy and no wildcard: an exact-ID row set by
             # the operator is preserved untouched.
-        if existing and site_data["site_id"] != settings.EXTENSION_SITE_ID and enforce_existing_tightening and (existing.allowed_origins or "").strip() in ("", "*") and site_data["allowed_origins"]:
+        if existing and existing.name == "WebSense Chrome Extension":
+            existing.name = "SentinelTrace Chrome Extension"
+        if existing and site_data["site_id"] != settings.EXTENSION_SITE_ID and (existing.allowed_origins or "").strip() in ("", "*") and site_data["allowed_origins"]:
             existing.allowed_origins = site_data["allowed_origins"]
             record_audit_log(
                 db,
@@ -210,8 +213,31 @@ def _ensure_default_sites(db):
 
     db.flush()
 
-    # Harden any legacy plaintext or predictable default keys across all sites
+    # Retire legacy wildcard origin tokens on every site. Explicit origins
+    # in the same policy survive; a wildcard-only customer site is
+    # deactivated until an operator configures explicit origins.
     all_sites = db.query(SiteRecord).all()
+    for site in all_sites:
+        if site.site_id in (settings.DEFAULT_SITE_ID, settings.EXTENSION_SITE_ID):
+            continue
+        if not has_wildcard_origin_token(site.allowed_origins):
+            continue
+        cleaned = strip_wildcard_origin_tokens(site.allowed_origins)
+        site.allowed_origins = cleaned
+        if not cleaned:
+            site.is_active = False
+        record_audit_log(
+            db, actor="system", auth_method="system",
+            action="site.origins.hardened", target_type="site",
+            target_id=site.site_id,
+            details={
+                "allowed_origins": cleaned,
+                "is_active": bool(site.is_active),
+                "reason": "legacy wildcard origin token retired",
+            },
+        )
+
+    # Harden any legacy plaintext or predictable default keys across all sites
     rotated_count = 0
     for site in all_sites:
         is_legacy_default = (
@@ -241,7 +267,7 @@ def _ensure_default_sites(db):
             site.api_key = None
 
     if rotated_count > 0:
-        print(f"[WebSense Security] Rotated {rotated_count} legacy default site API key(s) to cryptographic keys.")
+        print(f"[SentinelTrace Security] Rotated {rotated_count} legacy default site API key(s) to cryptographic keys.")
     db.commit()
 
 
@@ -346,7 +372,7 @@ async def lifespan(app: FastAPI):
         # Phase 1: Migrate any legacy labels
         migrated = _migrate_legacy_labels(db)
         if migrated > 0:
-            print(f"[WebSense] Label migration complete — {migrated} rows updated.")
+            print(f"[SentinelTrace] Label migration complete — {migrated} rows updated.")
 
         # Phase 2: Ensure default sites exist and legacy keys are rotated/hashed
         _ensure_default_sites(db)
@@ -361,9 +387,9 @@ async def lifespan(app: FastAPI):
             if resolve_bool_setting("ENABLE_DEMO_SEED", settings.ENABLE_DEMO_SEED):
                 from apps.api.dependencies import detection_engine
                 seed._seed_demo_sessions(count_per_class=10, seed=42, db=db, engine=detection_engine)
-                print("[WebSense] Demo dataset seeded (ENABLE_DEMO_SEED=true).")
+                print("[SentinelTrace] Demo dataset seeded (ENABLE_DEMO_SEED=true).")
             else:
-                print("[WebSense] Database initialized empty; startup demo seeding disabled (ENABLE_DEMO_SEED=false).")
+                print("[SentinelTrace] Database initialized empty; startup demo seeding disabled (ENABLE_DEMO_SEED=false).")
     finally:
         db.close()
 
@@ -482,7 +508,7 @@ def _is_admin_origin_allowed(origin: str) -> bool:
     if not origin:
         return False
     allowed = _current_admin_cors_origins()
-    if "*" in allowed:
+    if "*" in allowed and settings.APP_ENV not in ("production", "prod"):
         return True
     return origin.rstrip("/") in allowed
 
@@ -598,7 +624,7 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if not is_sdk_script:
-        no_frame_paths = ("/login", "/signup", "/invite", "/forgot-password", "/reset-password")
+        no_frame_paths = ("/login", "/signup", "/verify-email", "/invite", "/forgot-password", "/reset-password")
         response.headers.setdefault(
             "X-Frame-Options",
             "DENY" if (path.startswith("/api/") or path in no_frame_paths) else "SAMEORIGIN",
@@ -609,14 +635,15 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
             # /dashboard ships no inline scripts/handlers, so it gets a
             # strict script-src; other templates still use inline scripts.
             script_src = ("script-src 'self'; " if path == "/dashboard"
-                          else "script-src 'self' 'unsafe-inline'; ")
+                          else "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; ")
             csp = (
                 "default-src 'self'; "
                 + script_src +
                 "style-src 'self' 'unsafe-inline'; "
                 "font-src 'self' data:; "
                 "img-src 'self' data: blob:; "
-                "connect-src 'self' ws: wss:; "
+                "connect-src 'self' ws: wss: https://challenges.cloudflare.com; "
+                "frame-src https://challenges.cloudflare.com; "
                 f"frame-ancestors {frame_ancestors}; "
                 "base-uri 'self'; "
                 "form-action 'self'; "
@@ -880,7 +907,7 @@ def health_check():
     """Liveness health check with runtime framework metadata."""
     return {
         "status": "healthy",
-        "service": "WebSense API",
+        "service": "SentinelTrace API",
         "version": settings.APP_VERSION,
         "framework": f"FastAPI v{fastapi_version}",
         "fastapi_version": fastapi_version,
@@ -1171,6 +1198,12 @@ def observability_summary(
             comps["webhooks"] = wh_scrubbed
 
     return {
+        "scope": "all_sites" if all_sites else "site_scoped",
+        "global_metrics_available": all_sites,
+        "scope_notice": (
+            None if all_sites else
+            "Site-scoped health view: platform-global quantities are withheld and shown as unavailable, not measured zeroes."
+        ),
         "condition": snap["condition"],
         "health_indicators": snap.get("health_indicators", {}),
         "worker_id": snap["worker_id"] if all_sites else "scoped",
@@ -1354,7 +1387,7 @@ def render_login(request: Request, next: str = "/dashboard"):
             "request": request,
             "next_path": safe_next,
             "password_configured": password_login_configured(),
-            "signup_enabled": settings.PUBLIC_SIGNUP_ENABLED,
+            "signup_enabled": signup_protection_state()["available"],
             "mfa_pending": bool(pending and pending.is_mfa_pending),
         },
         headers={
@@ -1373,17 +1406,52 @@ def render_signup(request: Request):
             status_code=302,
             headers={"Cache-Control": "no-store, max-age=0"},
         )
+    protections = signup_protection_state()
     return templates.TemplateResponse(
         request=request,
         name="signup.html",
         context={
             "request": request,
             "signup_enabled": settings.PUBLIC_SIGNUP_ENABLED,
+            "signup_available": protections["available"],
+            "signup_unavailable_reason": protections["unavailable_reason"],
+            "captcha_site_key": protections["captcha_site_key"],
+            "require_email_verification": protections["require_email_verification"],
+            "require_site_ownership": protections["require_site_ownership"],
         },
         headers={
             "Cache-Control": "no-store, max-age=0",
             "X-Frame-Options": "DENY",
         },
+    )
+
+
+@app.get("/verify-email", response_class=HTMLResponse, tags=["Web"])
+def render_verify_email(request: Request):
+    """Email-verification landing page; the token is consumed only on click."""
+    return templates.TemplateResponse(
+        request=request,
+        name="verify_email.html",
+        context={"request": request},
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+
+@app.get("/privacy", response_class=HTMLResponse, tags=["Web"])
+def render_privacy(request: Request):
+    return templates.TemplateResponse(
+        request=request, name="privacy.html", context={"request": request}
+    )
+
+
+@app.get("/terms", response_class=HTMLResponse, tags=["Web"])
+def render_terms(request: Request):
+    return templates.TemplateResponse(
+        request=request, name="terms.html", context={"request": request}
     )
 
 

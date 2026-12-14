@@ -296,6 +296,15 @@ document.querySelectorAll('#replay-event-toggles .filter-pill').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#replay-event-toggles .filter-pill').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
+    if (typeof replayEventFilter !== 'undefined') replayEventFilter = btn.dataset.ev || 'all';
+    const label = document.getElementById('replay-timeline-label');
+    if (label) label.textContent = {
+      all: '00:00 ── Mouse ── Click ── Typing',
+      mouse: 'Mouse path + clicks only',
+      typing: 'Keyboard timing only (raw keys not collected)',
+      scroll: 'Scroll events only',
+    }[btn.dataset.ev] || 'All Events';
+    if (typeof drawStaticTrajectory === 'function') drawStaticTrajectory();
   });
 });
 
@@ -325,67 +334,99 @@ function resetDetectionSettings() {
     if (n) n.value = val;
   });
   const badge = document.getElementById('settings-unsaved-badge');
-  if (badge) badge.classList.add('hidden');
+  if (badge) badge.classList.remove('hidden');
+  const status = document.getElementById('settings-status');
+  if (status) { status.textContent = 'Defaults shown but not saved. Click Save Thresholds to apply.'; status.classList.remove('hidden'); }
 }
 
 function confirmAndRetrain() {
-  if (!confirm('Save threshold configuration and retrain classifiers on current labeled dataset?')) return;
-  const badge = document.getElementById('settings-unsaved-badge');
-  if (badge) badge.classList.add('hidden');
+  const unsaved = !document.getElementById('settings-unsaved-badge')?.classList.contains('hidden');
+  const warning = unsaved ? ' Unsaved threshold edits will NOT be saved by retraining.' : '';
+  if (!confirm(`Retrain classifiers on the current labelled dataset?${warning}`)) return;
   if (typeof triggerModelRetrain === 'function') triggerModelRetrain();
 }
 
 function exportBenchmarkReport(fmt) {
+  const data = (typeof lastBenchmarkData !== 'undefined' && lastBenchmarkData) ? lastBenchmarkData : null;
+  const experiments = data?.experiments || [];
+  const bySet = Object.fromEntries(experiments.map(e => [e.feature_set, e]));
+  const best = experiments.find(e => e.id === data?.best_experiment) || null;
   const rows = [
-    ['Experiment', 'Accuracy', 'Macro_F1'],
-    ['Exp_A_Browser_Only', document.getElementById('exp-a-acc')?.textContent || '', document.getElementById('exp-a-f1')?.textContent || ''],
-    ['Exp_B_Behavioral_Only', document.getElementById('exp-b-acc')?.textContent || '', document.getElementById('exp-b-f1')?.textContent || ''],
-    ['Exp_C_Combined_ML', document.getElementById('exp-c-acc')?.textContent || '', document.getElementById('exp-c-f1')?.textContent || ''],
-    ['Exp_D_Full_5_Layer', document.getElementById('exp-d-acc')?.textContent || '', document.getElementById('exp-d-f1')?.textContent || '']
+    ['Experiment', 'Feature_Set', 'Accuracy', 'Macro_F1'],
+    ['Exp_A_Browser_Only', 'browser_only', bySet.browser_only?.accuracy ?? '', bySet.browser_only?.f1_macro ?? ''],
+    ['Exp_B_Mouse_Only', 'mouse_only', bySet.mouse_only?.accuracy ?? '', bySet.mouse_only?.f1_macro ?? ''],
+    ['Exp_C_Combined_Features', 'combined', bySet.combined?.accuracy ?? '', bySet.combined?.f1_macro ?? ''],
+    ['Best_ML_Ablation_Highest_Macro_F1', best?.feature_set || '', best?.accuracy ?? '', best?.f1_macro ?? ''],
   ];
+  const metadata = {
+    exported_at: new Date().toISOString(),
+    warning: 'Synthetic/demo-labelled benchmark unless dataset_provenance proves otherwise; not validated real-human or live-agent accuracy.',
+    dataset_provenance: data?.dataset_provenance || null,
+    total_sessions: data?.total_sessions ?? null,
+    train_size: data?.train_size ?? null,
+    test_size: data?.test_size ?? null,
+    split_strategy: data?.split_strategy || null,
+    split_detail: data?.split_detail || null,
+    best_experiment: data?.best_experiment || null,
+    best_experiment_name: data?.best_experiment_name || best?.name || null,
+    confusion_matrix_experiment: data?.confusion_matrix_experiment || null,
+    confusion_matrix: data?.confusion_matrix || [],
+    feature_importance_experiment: data?.feature_importance_experiment || null,
+    feature_importance_method: data?.feature_importance_method || null,
+    feature_importance: data?.feature_importance || [],
+  };
+  const csvEscape = v => `"${String(v ?? '').replaceAll('"', '""')}"`;
   const content = fmt === 'json'
-    ? JSON.stringify({ exported_at: new Date().toISOString(), experiments: rows.slice(1).map(r => ({ name: r[0], accuracy: r[1], macro_f1: r[2] })) }, null, 2)
-    : rows.map(r => r.join(',')).join('\n');
+    ? JSON.stringify({ ...metadata, experiments: rows.slice(1).map(r => ({ name: r[0], feature_set: r[1], accuracy: r[2], macro_f1: r[3] })) }, null, 2)
+    : [
+        ['# SentinelTrace benchmark export'],
+        ['# Warning', metadata.warning],
+        ['# Dataset provenance', JSON.stringify(metadata.dataset_provenance)],
+        ['# Total/train/test', metadata.total_sessions, metadata.train_size, metadata.test_size],
+        ['# Split', metadata.split_detail || metadata.split_strategy || ''],
+        ['# Confusion matrix experiment', metadata.confusion_matrix_experiment || ''],
+        ['# Confusion matrix', JSON.stringify(metadata.confusion_matrix)],
+        [],
+        ...rows,
+      ].map(r => r.map(csvEscape).join(',')).join('\n');
   const blob = new Blob([content], { type: fmt === 'json' ? 'application/json' : 'text/csv' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `sentineltrace-benchmark.${fmt}`;
   a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 async function runAllAdversarialScenarios() {
-  const types = ['simple_bot', 'synthetic_jitter', 'trajectory_replay', 'cross_context', 'simulated_agent'];
+  const types = ['simple_bot', 'synthetic_jitter', 'trajectory_replay', 'evasive_bot', 'simulated_agent'];
   const wrap = document.getElementById('adv-summary-matrix');
   const tbody = document.getElementById('adv-summary-tbody');
-  if (!wrap || !tbody) return;
+  const runBtn = document.getElementById('run-all-attacks-btn');
+  if (!wrap || !tbody || runBtn?.disabled) return;
+  const buttons = [...document.querySelectorAll('[data-action="runAdversarialSimulation"], #run-all-attacks-btn')];
+  buttons.forEach(b => { b.disabled = true; });
   wrap.classList.remove('hidden');
   tbody.innerHTML = '<tr><td colspan="4" class="py-4 text-center text-slate-400">Running all 5 adversarial scenarios...</td></tr>';
   const rows = [];
-  for (const t of types) {
-    try {
-      const res = await fetch('/api/v1/adversarial/simulate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ attack_type: t })
-      });
-      const d = await res.json();
-      const layers = [
-        d.l1_result?.includes('TRIGGER') ? 'L1' : null,
-        (d.l2_result?.includes('BOT') || d.l2_result?.includes('AUTOMATION') || d.l2_result?.includes('AGENT')) ? 'L2' : null,
-        d.l3_result?.includes('OUTLIER') ? 'L3' : null,
-        d.l4_result?.includes('REPLAY') ? 'L4' : null,
-        d.l5_result?.includes('VIOLATION') ? 'L5' : null
-      ].filter(Boolean).join(', ') || 'None';
-      const detected = d.final_verdict !== 'HUMAN';
-      rows.push(`<tr>
-        <td class="py-2.5 px-4 font-mono text-white">${t}</td>
-        <td class="py-2.5 px-4 font-semibold">${d.final_verdict}</td>
-        <td class="py-2.5 px-4 font-mono text-slate-300">${layers}</td>
-        <td class="py-2.5 px-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${detected ? 'badge-human' : 'badge-bot'}">${detected ? 'DETECTED' : 'MISSED'}</span></td>
-      </tr>`);
-    } catch (e) {
-      rows.push(`<tr><td class="py-2.5 px-4 font-mono">${t}</td><td colspan="3" class="py-2.5 px-4 text-red-400">Error running scenario</td></tr>`);
+  try {
+    for (const t of types) {
+      try {
+        const res = await apiFetch('/api/v1/adversarial/simulate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ attack_type: t })
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || d.error || !d.final_verdict) throw new Error(d.detail || d.error || `HTTP ${res.status}`);
+        const layers = adversarialLayers(d).join(', ') || 'None';
+        const outcome = adversarialOutcome(t, d);
+        const badgeClass = outcome.detected ? 'badge-human' : (outcome.uncertain ? 'badge-uncertain' : 'badge-bot');
+        rows.push(`<tr><td class="py-2.5 px-4 font-mono text-white">${escapeHTML(d.attack_name || t)}</td><td class="py-2.5 px-4 font-semibold">${escapeHTML(d.final_verdict)}</td><td class="py-2.5 px-4 font-mono text-slate-300">${escapeHTML(layers)}</td><td class="py-2.5 px-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${badgeClass}">${escapeHTML(outcome.label)}</span></td></tr>`);
+      } catch (e) {
+        rows.push(`<tr><td class="py-2.5 px-4 font-mono">${escapeHTML(t)}</td><td colspan="3" class="py-2.5 px-4 text-red-400">ERROR — ${escapeHTML(e.message || String(e))}</td></tr>`);
+      }
+      tbody.innerHTML = rows.join('');
     }
+  } finally {
+    buttons.forEach(b => { b.disabled = false; });
   }
-  tbody.innerHTML = rows.join('');
 }

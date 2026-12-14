@@ -277,7 +277,7 @@
         <div><div class="footer-col__title">Shop</div><div class="footer-col__links"><a href="/visitor/shop" class="footer-col__link">All Products</a><a href="/visitor/shop" class="footer-col__link">Homeware</a><a href="/visitor/shop" class="footer-col__link">Books</a><a href="/visitor/shop" class="footer-col__link">Apparel</a><a href="/visitor/shop" class="footer-col__link">Technology</a></div></div>
         <div><div class="footer-col__title">Explore</div><div class="footer-col__links"><a href="/visitor/travel" class="footer-col__link">Search Flights</a><a href="/visitor/travel" class="footer-col__link">Top Destinations</a><a href="/visitor/forum" class="footer-col__link">Community</a></div></div>
         <div><div class="footer-col__title">Company</div><div class="footer-col__links"><a href="/visitor" class="footer-col__link">About</a><a href="/visitor" class="footer-col__link">Careers</a><a href="/visitor" class="footer-col__link">Blog</a><a href="/visitor" class="footer-col__link">Contact</a></div></div>
-        <div><div class="footer-col__title">Legal</div><div class="footer-col__links"><a href="/visitor" class="footer-col__link">Privacy Policy</a><a href="/visitor" class="footer-col__link">Terms of Service</a><a href="/visitor" class="footer-col__link">Cookie Policy</a></div></div>
+        <div><div class="footer-col__title">Legal</div><div class="footer-col__links"><a href="/privacy" class="footer-col__link">Privacy Policy</a><a href="/terms" class="footer-col__link">Terms of Service</a><a href="/privacy" class="footer-col__link">Cookie & Telemetry Notice</a></div></div>
       </div>
       <div class="meridian-footer__bottom">
         <p class="footer-copy">© 2026 Meridian — Curated goods, travel & community.</p>
@@ -319,7 +319,7 @@
 
   <!-- Consent Banner -->
   <div id="consent-banner" role="dialog" aria-live="polite" aria-label="Cookie and analytics consent">
-    <p><strong>Cookie & Analytics Notice</strong>&ensp;Meridian uses anonymous interaction analytics to improve your experience. No personal data is collected.</p>
+    <p><strong>Behavioural Telemetry Notice</strong>&ensp;Meridian collects mouse, scroll, click and typing-timing behaviour, page path, browser/device signals, identifiers and IP address to detect automation. Raw typed text and passwords are not collected. Decline stops new telemetry. <a href="/privacy">Privacy Policy</a></p>
     <div class="consent-actions">
       <button class="consent-btn consent-btn--decline" id="consent-decline">Decline</button>
       <button class="consent-btn consent-btn--accept" id="consent-accept">Accept & Continue</button>
@@ -499,7 +499,7 @@
     if (!consent) {
       setTimeout(function() { if (banner) banner.classList.add('visible'); }, 800);
       document.getElementById('consent-accept').addEventListener('click', function() {
-        localStorage.setItem(CONSENT_KEY, 'granted');
+        localStorage.setItem(CONSENT_KEY, 'granted'); localStorage.setItem('ws_sentinel_consent_site_meridian_prod', 'granted');
         localStorage.setItem(LEGACY_KEY, 'granted');
         if (window.Sentinel && window.Sentinel.grantConsent) {
           window.Sentinel.grantConsent();
@@ -507,7 +507,7 @@
         hideBanner();
       });
       document.getElementById('consent-decline').addEventListener('click', function() {
-        localStorage.setItem(CONSENT_KEY, 'declined');
+        localStorage.setItem(CONSENT_KEY, 'declined'); localStorage.setItem('ws_sentinel_consent_site_meridian_prod', 'declined');
         localStorage.setItem(LEGACY_KEY, 'declined');
         if (window.Sentinel && window.Sentinel.declineConsent) {
           window.Sentinel.declineConsent();
