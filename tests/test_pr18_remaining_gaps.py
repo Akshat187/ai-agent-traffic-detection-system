@@ -26,7 +26,9 @@ def test_docker_build_and_smoke():
     run = subprocess.run(
         ["docker", "run", "-d", "--rm", "-p", "127.0.0.1::8000",
          "-e", "ENVIRONMENT=development",
-         "-e", "SENTINELTRACE_ALLOW_NONPRODUCTION_STARTUP=true", tag],
+         "-e", "SENTINELTRACE_ALLOW_NONPRODUCTION_STARTUP=true",
+         "-e", "DATABASE_URL=sqlite:////app/data/smoke.db",
+         "-e", "WS_DB_SPOOL_DIR=/app/.sentineltrace_spool", tag],
         capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
     container = run.stdout.strip()

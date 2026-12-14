@@ -33,8 +33,13 @@ def _guard(url: str, label: str) -> None:
 
 def _alembic(url: str, *args: str) -> None:
     env = {**os.environ, "DATABASE_URL": url}
-    subprocess.run([sys.executable, "-m", "alembic", *args], cwd=BASE_DIR,
-                   env=env, check=True, capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-m", "alembic", *args],
+                            cwd=BASE_DIR, env=env, capture_output=True,
+                            text=True)
+    if result.returncode != 0:
+        print(result.stdout[-2000:], file=sys.stderr)
+        print(result.stderr[-2000:], file=sys.stderr)
+        raise SystemExit(f"alembic {' '.join(args)} failed")
 
 
 def main() -> int:
