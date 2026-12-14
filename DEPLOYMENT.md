@@ -152,6 +152,13 @@ the manifest. For PostgreSQL it takes a safety `pg_dump` beside the backup
 then runs `pg_restore --clean --if-exists --single-transaction
 --exit-on-error`, checks counts/schema, and rolls back from the safety
 snapshot on failure or mismatch. Cross-format restores are refused.
+Client/server major mismatch: a `pg_restore` >= 17 restoring into a
+PostgreSQL <= 16 server fails on `SET transaction_timeout = 0;` (a PG17+
+setting); that single-transaction failure applies nothing, and restore
+then retries by streaming `pg_restore --file=-` SQL through a filter that
+drops only that first line into `psql --single-transaction
+ON_ERROR_STOP=1` (so `psql` must be on PATH for that fallback). Matching
+client/server majors remains the preferred setup.
 Never restore over a running
 app's database; stop writers first. After a real restore: run
 `alembic upgrade head`, start the app, check `/readyz`, and confirm the

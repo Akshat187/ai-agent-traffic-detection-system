@@ -400,12 +400,36 @@ elif name == "pg_restore":
         print("101; 1259 16384 TABLE public t owner")
         print("102; 0 16384 TABLE DATA public t owner")
         print("103; 1259 16385 TABLE public alembic_version owner")
+    elif mode == "txn_timeout_mismatch" and "--file=-" in sys.argv:
+        # SQL stream a >=17 client emits; the identical line later is data.
+        sys.stdout.write("SET statement_timeout = 0;\n")
+        sys.stdout.write("SET transaction_timeout = 0;\n")
+        sys.stdout.write("CREATE TABLE public.t (v text);\n")
+        sys.stdout.write("COPY public.t (v) FROM stdin;\n")
+        sys.stdout.write("SET transaction_timeout = 0;\n")
+        sys.stdout.write("\\\\.\n")
+    elif mode == "txn_timeout_mismatch":
+        # Native strict restore into a <=16 server dies on the PG17 GUC.
+        print('pg_restore: error: could not execute query: ERROR:  '
+              'unrecognized configuration parameter "transaction_timeout"',
+              file=sys.stderr)
+        print("Command was: SET transaction_timeout = 0;", file=sys.stderr)
+        sys.exit(1)
     elif mode == "restore_fail_once" and not os.environ.get("FAKE_PG_RESTORED"):
         # First real restore fails; safety rollback (different file) succeeds.
         if any(a.endswith(".pre_restore.pgdump") for a in sys.argv):
             sys.exit(0)
         print("pg_restore: error: boom " + os.environ.get("PGPASSWORD", ""), file=sys.stderr)
         sys.exit(1)
+elif name == "psql":
+    data = sys.stdin.buffer.read()
+    sink = os.environ.get("FAKE_PSQL_STDIN")
+    if sink:
+        with open(sink, "wb") as fh:
+            fh.write(data)
+    if mode == "psql_fail":
+        print("psql: error: boom " + os.environ.get("PGPASSWORD", ""), file=sys.stderr)
+        sys.exit(3)
 sys.exit(0)
 '''
 
@@ -414,7 +438,7 @@ class FakePg:
     def __init__(self, tmp_path, monkeypatch):
         self.bin_dir = tmp_path / "fakebin"
         self.bin_dir.mkdir()
-        for name in ("pg_dump", "pg_restore"):
+        for name in ("pg_dump", "pg_restore", "psql"):
             script = self.bin_dir / name
             script.write_text(f"#!{sys.executable}\n" + FAKE_PG_SCRIPT, encoding="utf-8")
             script.chmod(0o755)
@@ -580,6 +604,38 @@ def test_pg_restore_failure_rolls_back_and_redacts(tmp_path, fake_pg, monkeypatc
                 if e["bin"] == "pg_restore" and "--list" not in e["argv"]]
     assert len(restores) == 2
     assert any(a.endswith(".pre_restore.pgdump") for a in restores[1]["argv"])
+
+
+def test_pg_restore_txn_timeout_mismatch_retries_filtered(tmp_path, fake_pg,
+                                                          monkeypatch):
+    """Client >=17 into server <=16: strict native restore fails atomically
+    on SET transaction_timeout; retry streams SQL via psql with only the
+    first exact SET line dropped (identical data line preserved)."""
+    bak = _make_pg_backup(tmp_path, counts={"t": 3})
+    _mock_pg_restore_inventory(monkeypatch, [{"t": 3}])
+    monkeypatch.setenv("FAKE_PG_MODE", "txn_timeout_mismatch")
+    psql_stdin = tmp_path / "psql.stdin"
+    monkeypatch.setenv("FAKE_PSQL_STDIN", str(psql_stdin))
+    result = restore_database(bak, _pg_url())
+    assert result["restored"] is True
+    log = fake_pg.read_log()
+    restores = [e for e in log
+                if e["bin"] == "pg_restore" and "--list" not in e["argv"]]
+    assert len(restores) == 2
+    assert "--single-transaction" in restores[0]["argv"]
+    assert "--file=-" in restores[1]["argv"]
+    (psql_entry,) = [e for e in log if e["bin"] == "psql"]
+    for flag in ("--single-transaction", "--set=ON_ERROR_STOP=1",
+                 "--no-psqlrc"):
+        assert flag in psql_entry["argv"]
+    sql = psql_stdin.read_text(encoding="utf-8")
+    # Header SET dropped, identical COPY data line kept exactly once.
+    assert sql.count("SET transaction_timeout = 0;") == 1
+    assert sql.index("SET transaction_timeout = 0;") > sql.index("COPY")
+    assert "SET statement_timeout = 0;" in sql
+    for entry in log:
+        assert SENTINEL_PASS not in " ".join(entry["argv"])
+    assert psql_entry["env"]["PGPASSWORD"] == SENTINEL_PASS
 
 
 # ---------------------------------------------------------------- P2-10 prune
