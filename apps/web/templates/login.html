@@ -63,6 +63,12 @@
           >
         </div>
 
+        {% if signup_enabled %}
+        <p class="text-center text-xs text-slate-400">New to SentinelTrace?
+          <a href="/signup" class="font-semibold text-blue-400 hover:text-blue-300 transition">Create an account</a>
+        </p>
+        {% endif %}
+
         <button
           id="login-submit-btn"
           type="submit"

@@ -598,7 +598,7 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if not is_sdk_script:
-        no_frame_paths = ("/login", "/invite", "/forgot-password", "/reset-password")
+        no_frame_paths = ("/login", "/signup", "/invite", "/forgot-password", "/reset-password")
         response.headers.setdefault(
             "X-Frame-Options",
             "DENY" if (path.startswith("/api/") or path in no_frame_paths) else "SAMEORIGIN",
@@ -1354,7 +1354,31 @@ def render_login(request: Request, next: str = "/dashboard"):
             "request": request,
             "next_path": safe_next,
             "password_configured": password_login_configured(),
+            "signup_enabled": settings.PUBLIC_SIGNUP_ENABLED,
             "mfa_pending": bool(pending and pending.is_mfa_pending),
+        },
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "X-Frame-Options": "DENY",
+        },
+    )
+
+
+@app.get("/signup", response_class=HTMLResponse, tags=["Web"])
+def render_signup(request: Request):
+    """Renders public self-service sign-up (viewer + own site), or redirects if signed in."""
+    if authenticate_connection(request):
+        return RedirectResponse(
+            url="/dashboard",
+            status_code=302,
+            headers={"Cache-Control": "no-store, max-age=0"},
+        )
+    return templates.TemplateResponse(
+        request=request,
+        name="signup.html",
+        context={
+            "request": request,
+            "signup_enabled": settings.PUBLIC_SIGNUP_ENABLED,
         },
         headers={
             "Cache-Control": "no-store, max-age=0",

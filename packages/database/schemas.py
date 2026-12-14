@@ -3,7 +3,7 @@ Pydantic v2 Schemas — WebSense Web Interaction Intelligence Platform.
 """
 
 from typing import List, Dict, Any, Optional, Literal
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 # Identifiers are opaque random strings created by collectors. Restricting the
@@ -508,6 +508,20 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str = Field(..., min_length=16, max_length=256)
     new_password: str = Field(..., min_length=10, max_length=256)
+
+
+class PublicSignupRequest(BaseModel):
+    """Public self-service sign-up. Role/site scope are server-assigned;
+    extra fields (e.g. role, all_sites_access) are rejected, never honoured."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str = Field(..., min_length=1, max_length=128)
+    username: Optional[str] = Field(default=None, min_length=3, max_length=64)
+    email: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=10, max_length=256)
+    website_name: str = Field(..., min_length=1, max_length=128)
+    website_origin: str = Field(..., min_length=8, max_length=512)
 
 
 class InviteUserRequest(BaseModel):

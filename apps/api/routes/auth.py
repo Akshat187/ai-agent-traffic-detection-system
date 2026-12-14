@@ -5,6 +5,7 @@ Device Sessions, and Scoped Audit Log Endpoints.
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -12,7 +13,8 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from apps.api.auth import (
@@ -25,6 +27,7 @@ from apps.api.auth import (
     _login_failure_limiter,
     _mfa_verify_limiter,
     _password_reset_limiter,
+    _signup_limiter,
     _strict_super_admin_mfa,
     admin_auth_configured,
     authenticate_connection,
@@ -38,15 +41,19 @@ from apps.api.auth import (
     generate_mfa_secret,
     generate_opaque_token,
     generate_recovery_codes,
+    generate_site_api_key,
     hash_opaque_token,
+    hash_site_api_key,
     hash_password,
     is_cookie_secure,
+    mask_site_api_key,
     normalize_email,
     password_login_configured,
     record_audit_log,
     require_admin,
     require_mfa_session_or_full,
     require_permission,
+    session_signing_configured,
     revoke_all_user_sessions,
     revoke_session_token,
     revoke_user_session,
@@ -57,7 +64,7 @@ from apps.api.auth import (
 )
 from apps.api.config import settings
 from apps.api.mailer import send_auth_email
-from apps.api.security import resolve_public_origin
+from apps.api.security import resolve_public_origin, validate_allowed_origins
 from packages.database.db import get_db
 from packages.database.models import (
     AdminAuditLog,
@@ -69,7 +76,12 @@ from packages.database.models import (
     UserSession,
     UserSiteAccess,
 )
-from packages.database.rbac_seed import ROLE_SUPER_ADMIN
+from packages.database.rbac_seed import (
+    ROLE_IDS,
+    ROLE_SUPER_ADMIN,
+    ROLE_VIEWER,
+    ensure_default_rbac_seeded,
+)
 from packages.database.schemas import (
     AcceptInviteRequest,
     AuditLogEntryResponse,
@@ -79,6 +91,7 @@ from packages.database.schemas import (
     MfaDisableRequest,
     MfaVerifyRequest,
     PasswordChangeRequest,
+    PublicSignupRequest,
     ProfileUpdateRequest,
     ResetPasswordRequest,
     UserSessionSummaryResponse,
@@ -128,6 +141,229 @@ def _set_session_cookie(
 class AdminLoginRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=255)
     password: str = Field(..., min_length=1, max_length=256)
+
+
+_RESERVED_USERNAMES = frozenset(
+    {"admin", "administrator", "super_admin", "superadmin", "root", "system",
+     "sentineltrace", "support", "security"}
+)
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,63}$")
+
+
+@auth_router.post("/signup", status_code=status.HTTP_201_CREATED)
+def public_signup(
+    payload: PublicSignupRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Creates a public self-service account.
+
+    Security contract: the role is always ``viewer`` (read-only), the
+    account gets access to exactly one newly created site (its own), it
+    cannot invite users and never has all-sites access. Role/scope fields
+    in the request are rejected by the schema. Duplicate email/username
+    and pending-invitation conflicts return one generic message.
+    """
+    if not settings.PUBLIC_SIGNUP_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public sign-up is disabled on this server.",
+        )
+    if not session_signing_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication is not configured on this server.",
+        )
+
+    client_ip = extract_client_ip(request)
+    try:
+        email = normalize_email(payload.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    # Rate-limit before any expensive hashing / existence checks, per IP
+    # and per target email, so sign-up cannot be used for mass account
+    # creation or fast account enumeration.
+    ip_key = f"ip:{client_ip}"
+    email_key = f"email:{email}"
+    if _signup_limiter.is_limited(
+        ip_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS
+    ) or _signup_limiter.is_limited(email_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many sign-up attempts. Please wait and try again.",
+        )
+    _signup_limiter.hit(ip_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS)
+    _signup_limiter.hit(email_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS)
+
+    full_name = " ".join(payload.full_name.split())
+    website_name = " ".join(payload.website_name.split())
+    if not full_name or not website_name:
+        raise HTTPException(status_code=422, detail="Name and website name are required.")
+
+    username = (payload.username or "").strip() or None
+    if username is not None:
+        if not _USERNAME_RE.match(username):
+            raise HTTPException(
+                status_code=422,
+                detail="Username must be 3-64 characters using letters, numbers, '.', '_' or '-'.",
+            )
+        if username.lower() in _RESERVED_USERNAMES:
+            raise HTTPException(status_code=422, detail="That username is reserved.")
+
+    try:
+        validate_password_strength(payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if payload.password.lower() in (email, (username or "").lower()):
+        raise HTTPException(
+            status_code=422, detail="Password must not match your email or username."
+        )
+
+    try:
+        allowed_origins = validate_allowed_origins(payload.website_origin)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if any(
+        not origin.startswith(("https://", "http://"))
+        for origin in allowed_origins.split(",")
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Website origin must be an explicit http:// or https:// origin.",
+        )
+
+    ensure_default_rbac_seeded(db)
+    conflict = (
+        db.query(UserRecord.id)
+        .filter(
+            or_(
+                func.lower(UserRecord.email) == email,
+                func.lower(UserRecord.username) == (username or "").lower()
+                if username
+                else func.lower(UserRecord.email) == email,
+            )
+        )
+        .first()
+    )
+    pending_invite = (
+        db.query(UserInvitation.id)
+        .filter(
+            func.lower(UserInvitation.email) == email,
+            UserInvitation.status == "pending",
+            UserInvitation.expires_at > _utcnow(),
+        )
+        .first()
+    )
+    if conflict or pending_invite:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email or username already exists. Try signing in.",
+        )
+
+    now = _utcnow()
+    user = UserRecord(
+        id=f"usr_{uuid.uuid4().hex[:16]}",
+        email=email,
+        username=username,
+        full_name=full_name,
+        password_hash=hash_password(payload.password),
+        role_id=ROLE_IDS[ROLE_VIEWER],
+        status="active",
+        all_sites_access=False,
+        can_invite_users=False,
+        is_system_owner=False,
+        is_env_bootstrapped=False,
+        mfa_enabled=False,
+        mfa_required=False,
+        token_version=1,
+        password_changed_at=now,
+        invited_by_user_id=None,
+        created_at=now,
+        updated_at=now,
+        last_login_at=now,
+        last_login_ip=client_ip[:64] if client_ip else None,
+    )
+    site_id = f"site_{uuid.uuid4().hex[:12]}"
+    raw_site_key = generate_site_api_key()
+    site = SiteRecord(
+        site_id=site_id,
+        name=website_name,
+        allowed_origins=allowed_origins,
+        api_key=None,
+        api_key_hash=hash_site_api_key(raw_site_key),
+        api_key_prefix=mask_site_api_key(raw_site_key),
+        webhook_url=None,
+        risk_threshold=80,
+        enforcement_mode="monitor",
+        is_active=True,
+        created_by_user_id=user.id,
+        created_at=now,
+    )
+    try:
+        db.add(user)
+        db.add(site)
+        db.flush()
+        db.add(
+            UserSiteAccess(
+                user_id=user.id,
+                site_id=site_id,
+                granted_by_user_id=user.id,
+                created_at=now,
+            )
+        )
+        ttl = _env_session_ttl()
+        sess_row, session_token, exp_ts = create_user_session(
+            db, user, request, ttl_seconds=ttl,
+            mfa_verified=False, is_mfa_pending=False,
+        )
+        record_audit_log(
+            db,
+            actor=user.username or user.email,
+            actor_user_id=user.id,
+            auth_method="public_signup",
+            action="user.signup.created",
+            target_type="user",
+            target_id=user.id,
+            target_user_id=user.id,
+            details={"role": ROLE_VIEWER, "site_id": site_id},
+            client_ip=client_ip,
+            user_agent=request.headers.get("user-agent"),
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email or username already exists. Try signing in.",
+        )
+
+    origin = resolve_public_origin(
+        request,
+        public_base_url=settings.PUBLIC_BASE_URL,
+        trust_proxy_headers=settings.TRUST_PROXY_HEADERS,
+    ) or "https://your-sentineltrace-origin"
+    resp = JSONResponse(
+        status_code=status.HTTP_201_CREATED,
+        content={
+            "created": True,
+            "authenticated": True,
+            "user_id": user.id,
+            "email": user.email,
+            "username": user.username,
+            "full_name": user.full_name,
+            "role": ROLE_VIEWER,
+            "site_id": site_id,
+            "site_name": website_name,
+            "embed_snippet": (
+                f'<script src="{origin.rstrip("/")}/sentinel.js" '
+                f'data-site-id="{site_id}" data-task="general" async></script>'
+            ),
+            "expires_at": exp_ts,
+        },
+    )
+    _set_session_cookie(resp, request, session_token, ttl)
+    return resp
 
 
 @auth_router.post("/login")

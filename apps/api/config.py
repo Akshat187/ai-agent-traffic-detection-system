@@ -118,6 +118,11 @@ class Settings(BaseModel):
     )
     AUTH_RESET_MAX_ATTEMPTS: int = _env_int("AUTH_RESET_MAX_ATTEMPTS", 5)
     AUTH_INVITE_MAX_ATTEMPTS: int = _env_int("AUTH_INVITE_MAX_ATTEMPTS", 20)
+    # Public self-service sign-up (viewer role + own site only). Operators
+    # can disable it without a code change; attempts are rate-limited per
+    # IP and per email address.
+    PUBLIC_SIGNUP_ENABLED: bool = resolve_bool_setting("PUBLIC_SIGNUP_ENABLED", True)
+    AUTH_SIGNUP_MAX_ATTEMPTS: int = _env_int("AUTH_SIGNUP_MAX_ATTEMPTS", 5)
     MFA_VERIFY_MAX_ATTEMPTS: int = _env_int("MFA_VERIFY_MAX_ATTEMPTS", 5)
 
     SMTP_HOST: str = os.getenv("SMTP_HOST", "").strip()
@@ -369,6 +374,7 @@ _NUMERIC_ENV = {
     "INGEST_MAX_CHUNKS_PER_SESSION": (int, 1, 1000000),
     "AUTH_RESET_MAX_ATTEMPTS": (int, 1, 100),
     "AUTH_INVITE_MAX_ATTEMPTS": (int, 1, 1000),
+    "AUTH_SIGNUP_MAX_ATTEMPTS": (int, 1, 1000),
     "MFA_VERIFY_MAX_ATTEMPTS": (int, 1, 100),
     "PORT": (int, 1, 65535),
     "TELEMETRY_RETENTION_DAYS": (int, 1, 3650),
@@ -403,6 +409,7 @@ _RESOLVE_BOOL_FLAGS = (
     "ENABLE_DEMO_SEED", "DEMO_MODE", "ALLOW_PRIVATE_WEBHOOKS",
     "ALLOW_INSECURE_WEBHOOKS", "ALLOW_ANONYMOUS_INGEST",
     "ENFORCE_SUPER_ADMIN_MFA", "SMTP_USE_TLS", "SMTP_USE_SSL", "ENABLE_API_DOCS",
+    "PUBLIC_SIGNUP_ENABLED",
     "METRICS_ALLOW_ADMIN_AUTH", "PROTECT_READYZ", "REQUIRE_ACTIVE_WORKER",
     "REQUIRE_PERSISTENT_SPOOL",
 )

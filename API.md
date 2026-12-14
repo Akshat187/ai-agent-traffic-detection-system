@@ -7,6 +7,30 @@ Interactive Swagger documentation is available at:
 
 ---
 
+## 0. Public Sign-Up API
+
+### Create Account
+`POST /api/v1/auth/signup` — also available as the `/signup` page (linked from `/login`).
+
+```json
+{
+  "full_name": "Alex Rivera",
+  "username": "arivera",
+  "email": "alex@example.com",
+  "password": "a-strong-password-1",
+  "website_name": "My Website",
+  "website_origin": "https://example.com"
+}
+```
+
+Creates a read-only **viewer** account plus one new site for the given
+website origin, grants the account access to only that site, sets the
+session cookie, and returns `201` with the `site_id` and embed snippet.
+Role/scope fields (`role`, `all_sites_access`, `site_ids`, …) are rejected.
+Duplicate email/username returns a generic `409`; attempts are rate-limited
+per IP and email (`AUTH_SIGNUP_MAX_ATTEMPTS`, default 5/hour). Disable with
+`PUBLIC_SIGNUP_ENABLED=false`.
+
 ## 1. Sessions API
 
 ### Ingest Session Telemetry

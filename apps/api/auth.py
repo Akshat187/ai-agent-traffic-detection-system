@@ -169,6 +169,11 @@ _invite_limiter = SharedSlidingWindowLimiter(
     window_sec=3600.0,
     mirror_to_db=True,
 )
+_signup_limiter = SharedSlidingWindowLimiter(
+    namespace="auth_signup",
+    window_sec=3600.0,
+    mirror_to_db=True,
+)
 _mfa_verify_limiter = SharedSlidingWindowLimiter(
     namespace="auth_mfa_verify",
     window_sec=300.0,
@@ -435,6 +440,11 @@ def _has_active_db_password_users() -> bool:
         return False
     finally:
         db.close()
+
+
+def session_signing_configured() -> bool:
+    """True when session cookies can be signed (fail-closed otherwise)."""
+    return _session_signing_secret() is not None
 
 
 def password_login_configured() -> bool:
