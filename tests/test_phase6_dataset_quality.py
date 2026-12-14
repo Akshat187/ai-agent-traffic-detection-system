@@ -1,5 +1,6 @@
 """Phase 6: dataset-quality tooling and honest evaluation intervals."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -61,8 +62,12 @@ def test_validator_clean_splits_pass(tmp_path):
 
 
 def _run_check_script(script, database_url, *extra):
-    env = {"PATH": "/usr/bin:/bin", "DATABASE_URL": database_url,
-           "PYTHONPATH": str(BASE)}
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+           "DATABASE_URL": database_url, "PYTHONPATH": str(BASE)}
+    # Windows Python needs SYSTEMROOT to initialise sockets (WinError 10106).
+    for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
     return subprocess.run([sys.executable, f"scripts/{script}", *extra],
                           cwd=BASE, env=env, capture_output=True, text=True,
                           timeout=300)

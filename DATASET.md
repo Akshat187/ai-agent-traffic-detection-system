@@ -69,3 +69,16 @@ label simulator output as human.
    a cohort result is not quoted below n=30.
 6. **Agentic AI**: capture live agents (browser-use, Stagehand, etc.)
    under the same split/freeze rules, labelled by runner + model.
+
+## Provenance repair tool (PR18)
+
+`scripts/repair_dataset_provenance.py` (dry-run by default) repairs the
+legacy benchmarks labels: `is_synthetic=True` and `subtype` derived from
+the recorded `data_source` (`benchmark_<subtype>`), never guessed.
+Frozen `data/test` is excluded unless `--include-frozen-test` is passed
+(owner decision; regenerate `FROZEN_MANIFEST.json` afterwards). The
+600 benchmark files were not rewritten in PR18 to keep the PR
+reviewable; run `--apply` in a dedicated data PR. UA/duration anomalies
+remain validator errors: they require regenerated synthetic data, not
+label edits. Real HUMAN/AGENTIC_AI traces still do not exist; the
+collection protocol above remains unexecuted.

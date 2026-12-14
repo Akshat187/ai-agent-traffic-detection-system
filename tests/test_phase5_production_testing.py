@@ -103,6 +103,10 @@ def test_frozen_test_dataset_matches_manifest():
     for rel, meta in files.items():
         path = REPO_ROOT / "data" / "test" / rel
         data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != meta["sha256"]:
+            # Windows checkout may convert LF->CRLF; frozen content is the
+            # LF form. Normalise line endings, never accept other changes.
+            data = data.replace(b"\r\n", b"\n")
         assert len(data) == meta["bytes"], rel
         assert hashlib.sha256(data).hexdigest() == meta["sha256"], rel
 

@@ -472,6 +472,118 @@ def _which_or_raise(binary: str, purpose: str) -> str:
     return found
 
 
+# pg_dump/pg_restore >= 17 emit ``SET transaction_timeout = 0;`` (a PG17+
+# GUC) even when dumping a PG16-or-older server, so a strict restore into
+# such a server dies on that first statement. The native restore runs with
+# --single-transaction --exit-on-error, so that failure is atomic (nothing
+# applied) and a filtered retry is safe: stream the archive back out as SQL,
+# drop only the first exact occurrence of that line (table data containing
+# the same text later is untouched), and feed psql in one transaction.
+_TXN_TIMEOUT_SET_LINE = b"SET transaction_timeout = 0;"
+
+
+def _is_txn_timeout_mismatch(exc: BaseException) -> bool:
+    msg = str(exc)
+    return ("transaction_timeout" in msg
+            and "unrecognized configuration parameter" in msg)
+
+
+def _pg_restore_filtered(pg_restore_bin: str, dump: Path, env: Dict[str, str],
+                         dbname: str,
+                         secrets: Tuple[Optional[str], ...]) -> None:
+    import threading
+
+    psql_bin = _which_or_raise(
+        "psql", "PostgreSQL restore (client/server version mismatch fallback)")
+    restore_argv = [pg_restore_bin, "--clean", "--if-exists", "--no-owner",
+                    "--file=-", str(dump)]
+    psql_argv = [psql_bin, "--no-psqlrc", "--single-transaction",
+                 "--set=ON_ERROR_STOP=1", "--quiet", f"--dbname={dbname}"]
+    try:
+        restore_proc = subprocess.Popen(
+            restore_argv, env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE)
+        try:
+            psql_proc = subprocess.Popen(
+                psql_argv, env=env, stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        except OSError:
+            restore_proc.kill()
+            restore_proc.wait()
+            raise
+    except OSError as exc:
+        raise RuntimeError(_redact(
+            f"Could not run filtered pg_restore/psql restore: {exc}",
+            *secrets)) from None
+
+    stderr_chunks: Dict[str, list] = {"pg_restore": [], "psql": []}
+
+    def _drain(name: str, stream: Any) -> None:
+        try:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                chunks = stderr_chunks[name]
+                chunks.append(chunk)
+                # Keep only a bounded tail for the error message.
+                while sum(len(c) for c in chunks) > 65536 and len(chunks) > 1:
+                    chunks.pop(0)
+        except (OSError, ValueError):
+            pass
+
+    def _pump() -> None:
+        dropped = False
+        try:
+            assert restore_proc.stdout is not None
+            assert psql_proc.stdin is not None
+            for line in restore_proc.stdout:
+                if not dropped and line.rstrip(b"\r\n") == _TXN_TIMEOUT_SET_LINE:
+                    dropped = True
+                    continue
+                psql_proc.stdin.write(line)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+        finally:
+            try:
+                if psql_proc.stdin is not None:
+                    psql_proc.stdin.close()
+            except (BrokenPipeError, OSError, ValueError):
+                pass
+
+    threads = [
+        threading.Thread(target=_drain, args=("pg_restore", restore_proc.stderr),
+                         daemon=True),
+        threading.Thread(target=_drain, args=("psql", psql_proc.stderr),
+                         daemon=True),
+        threading.Thread(target=_pump, daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + _PG_COMMAND_TIMEOUT_SECONDS
+    try:
+        restore_rc = restore_proc.wait(
+            timeout=max(0.0, deadline - time.monotonic()))
+        psql_rc = psql_proc.wait(
+            timeout=max(0.0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        restore_proc.kill()
+        psql_proc.kill()
+        restore_proc.wait()
+        psql_proc.wait()
+        raise RuntimeError(
+            f"filtered pg_restore/psql restore timed out after "
+            f"{_PG_COMMAND_TIMEOUT_SECONDS:.0f}s") from None
+    for thread in threads:
+        thread.join(timeout=10)
+    if restore_rc != 0 or psql_rc != 0:
+        details = []
+        for name, rc in (("pg_restore", restore_rc), ("psql", psql_rc)):
+            if rc != 0:
+                tail = b"".join(stderr_chunks[name]).decode(
+                    "utf-8", "replace").strip().splitlines()[-5:]
+                details.append(f"{name} failed (exit {rc}): "
+                               + " | ".join(tail))
+        raise RuntimeError(_redact("; ".join(details), *secrets))
+
+
 # --------------------------------------------------------------------------
 # SQLite copy with deadline
 # --------------------------------------------------------------------------
@@ -985,10 +1097,18 @@ def _restore_pg(bpath: Path, mpath: Path, manifest: Dict[str, Any],
         tmp_safety.unlink(missing_ok=True)
 
     def _pg_restore(dump: Path) -> None:
-        _run_pg([pg_restore_bin, "--clean", "--if-exists", "--no-owner",
-                 "--single-transaction", "--exit-on-error",
-                 f"--dbname={dbname}", str(dump)],
-                env=env, secrets=secrets)
+        try:
+            _run_pg([pg_restore_bin, "--clean", "--if-exists", "--no-owner",
+                     "--single-transaction", "--exit-on-error",
+                     f"--dbname={dbname}", str(dump)],
+                    env=env, secrets=secrets)
+        except RuntimeError as exc:
+            if not _is_txn_timeout_mismatch(exc):
+                raise
+            # Client >= 17 restoring into a <= 16 server: the failed
+            # single-transaction restore applied nothing, so retry with
+            # the incompatible SET line filtered out of the SQL stream.
+            _pg_restore_filtered(pg_restore_bin, dump, env, dbname, secrets)
 
     try:
         _pg_restore(bpath)
