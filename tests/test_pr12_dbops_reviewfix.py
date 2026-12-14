@@ -35,6 +35,17 @@ def _model_files(tmp_path, monkeypatch):
     monkeypatch.setenv("THRESHOLDS_PATH", str(thresholds))
     return model, thresholds
 
+def _assert_private_mode(path):
+    """POSIX backups must be exactly 0600. NTFS has no POSIX mode bits
+    (Python reports 0666 regardless of ACLs), so on Windows only assert
+    the file exists and is a regular file; Linux checks stay strict."""
+    mode = stat.S_IMODE(Path(path).stat().st_mode)
+    if os.name == "nt":
+        assert Path(path).is_file()
+        assert mode in (0o600, 0o666)
+    else:
+        assert mode == 0o600
+
 
 def _make_db(path: Path, rows: int = 3, schema: str | None = None) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,8 +86,8 @@ def test_backup_refuses_overwrite_without_force_and_pair_is_0600(tmp_path):
     url = _make_db(tmp_path / "src.db", 3)
     bak = tmp_path / "backups" / "b.db"
     backup_database(url, bak)
-    assert stat.S_IMODE(bak.stat().st_mode) == 0o600
-    assert stat.S_IMODE(Path(f"{bak}.manifest.json").stat().st_mode) == 0o600
+    _assert_private_mode(bak)
+    _assert_private_mode(Path(f"{bak}.manifest.json"))
     before = bak.read_bytes()
     with pytest.raises((ValueError, FileExistsError)):
         backup_database(url, bak)
@@ -319,7 +330,7 @@ def test_local_restore_drill_and_safety_snapshot(tmp_path):
     assert _rows(target) == 7
     safety = Path(f"{target}.pre_restore.bak")
     assert safety.exists()
-    assert stat.S_IMODE(safety.stat().st_mode) == 0o600
+    _assert_private_mode(safety)
     assert _rows(safety) == 1
 
 
@@ -496,8 +507,8 @@ def test_pg_backup_uses_snapshot_and_env_credentials(tmp_path, fake_pg, monkeypa
     manifest = backup_database(_pg_url(), out)
     assert manifest["format"] == "pg_dump_custom"
     assert manifest["table_counts"] == {"t": 3}
-    assert stat.S_IMODE(out.stat().st_mode) == 0o600
-    assert stat.S_IMODE(Path(f"{out}.manifest.json").stat().st_mode) == 0o600
+    _assert_private_mode(out)
+    _assert_private_mode(Path(f"{out}.manifest.json"))
     (entry,) = [e for e in fake_pg.read_log() if e["bin"] == "pg_dump"]
     argv = " ".join(entry["argv"])
     assert SENTINEL_PASS not in argv
@@ -578,7 +589,7 @@ def test_pg_restore_single_transaction_safety_and_success(tmp_path, fake_pg, mon
     assert restores[0]["env"]["PGPASSWORD"] == SENTINEL_PASS
     safety = Path(f"{bak}.pre_restore.pgdump")
     assert safety.exists()
-    assert stat.S_IMODE(safety.stat().st_mode) == 0o600
+    _assert_private_mode(safety)
 
 
 def test_pg_restore_count_mismatch_rolls_back_from_safety(tmp_path, fake_pg, monkeypatch):

@@ -14,10 +14,27 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_docker_build_and_smoke():
+    # Required in CI (or explicitly): a missing CLI/daemon must fail,
+    # never silently skip the only Docker build verification.
+    required = (os.getenv("REQUIRE_DOCKER") == "1"
+                or os.getenv("GITHUB_ACTIONS") == "true")
     if not shutil.which("docker"):
-        if os.getenv("REQUIRE_DOCKER") == "1":
-            pytest.fail("REQUIRE_DOCKER=1 but docker CLI missing")
+        if required:
+            pytest.fail("Docker required (CI/REQUIRE_DOCKER=1) but CLI missing")
         pytest.skip("docker CLI not available in this environment")
+    try:
+        daemon = subprocess.run(
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        daemon = None
+        daemon_error = str(exc)
+    else:
+        daemon_error = (daemon.stderr or daemon.stdout).strip()
+    if daemon is None or daemon.returncode != 0:
+        if required:
+            pytest.fail(f"Docker required but daemon unavailable: {daemon_error}")
+        pytest.skip(f"docker daemon not available: {daemon_error}")
     tag = "sentineltrace-pr18-smoke"
     build = subprocess.run(
         ["docker", "build", "-f", "docker/Dockerfile", "-t", tag, "."],
