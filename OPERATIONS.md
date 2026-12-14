@@ -84,7 +84,7 @@ All thresholds can be tuned via environment variables (see `.env.example`):
    - `sentineltrace_workers_active`, `sentineltrace_workers_warning`, `sentineltrace_workers_stale`
    - `sentineltrace_worker_loop_errors_total`, `sentineltrace_worker_processing_failures_total`
 4. Check worker JSON logs (`observability_loop_error`, `observability_loop_unhealthy`, `worker_heartbeat_db_failed`) for root cause (DB locks, OOM restart, blocked asyncio thread).
-5. Verify database schema is at expected head (`alembic current` == `0007_signup_verification_ownership`).
+5. Verify database schema is at expected head (`alembic current` == `0007_signup_ownership`).
 
 ### Investigating WebSocket Queue & Delivery Lag
 
@@ -136,7 +136,7 @@ PR #5 stores events in a bounded disk WAL (`WS_DB_SPOOL_DIR`, max entries `WS_DB
    - Optionally set `OPERATIONAL_ALERT_WEBHOOK_URL` (HTTPS endpoint) together with a strong `OPERATIONAL_ALERT_WEBHOOK_SECRET` (required whenever webhook URL is set).
 5. **Healthcheck Path**: Configure Railway HTTP healthcheck to `GET /healthz` for liveness or `GET /readyz` for readiness gating (`PROTECT_READYZ=false` allows Railway edge probes while keeping DB/Redis internals hidden from unauthenticated callers).
 6. **Rollback Procedure (Application vs. Schema Rollback)**:
-   - **Normal Production Rollback (Application Rollback — Safe & Non-Destructive)**: Revert the Railway service deployment to the previous working container image/revision while leaving PostgreSQL tables at `head` (`0007_signup_verification_ownership`) and preserving the `/data/spool` persistent volume. Do **not** run `alembic downgrade` during routine production rollbacks; forward schema additions from PR #2–#6 remain backward-compatible with normal operational preservation.
+   - **Normal Production Rollback (Application Rollback — Safe & Non-Destructive)**: Revert the Railway service deployment to the previous working container image/revision while leaving PostgreSQL tables at `head` (`0007_signup_ownership`) and preserving the `/data/spool` persistent volume. Do **not** run `alembic downgrade` during routine production rollbacks; forward schema additions from PR #2–#6 remain backward-compatible with normal operational preservation.
    - **Database Schema Rollback (Destructive — Non-Production / Disaster Recovery Only)**: `alembic downgrade 0004_multi_user_rbac` and especially `alembic downgrade 0001_initial_schema` **drop tables and columns** added in PR #2–#6 (`operational_alerts`, `worker_heartbeats`, `realtime_events`, `realtime_event_acks`, `webhooks`, multi-user RBAC tables/columns) and **permanently destroy application data** stored in those structures. Never run destructive `alembic downgrade` against live production data unless performing offline recovery after taking and verifying a full database backup (`pg_dump` / `scripts/db_ops.py backup`).
    - After any rollback, re-verify `GET /healthz`, `GET /readyz`, and authenticated `GET /metrics` (`sentineltrace_ws_spool_write_healthy 1`, `sentineltrace_ws_spool_persistent_configured 1`, `sentineltrace_ws_spool_durable 1`).
 

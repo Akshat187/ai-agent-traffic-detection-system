@@ -414,7 +414,7 @@ def _add_missing_columns_and_indexes() -> None:
                 )
 
 
-EXPECTED_SCHEMA_REVISION = "0007_signup_verification_ownership"
+EXPECTED_SCHEMA_REVISION = "0007_signup_ownership"
 
 
 def get_schema_revision(bind=None) -> str:

@@ -69,7 +69,7 @@ Still dashboard/owner steps config as code cannot do:
   the new version. Startup also runs additive, lock-guarded
   `create_all` + column/index backfill and stamps the Alembic revision —
   idempotent, but it is not a substitute for reviewing migrations.
-  Head on `main` is `0007_signup_verification_ownership`.
+  Head on `main` is `0007_signup_ownership`.
 - Rollback: redeploy the previous image tag. If the release ran a
   migration, check its downgrade first (`alembic downgrade <rev>` can be
   destructive — the backup from step 5 is the real rollback). Model
@@ -224,7 +224,7 @@ REDIS_URL=redis://... python scripts/verify_deployment_drill.py
 ### Public sign-up launch gate
 
 Before enabling public registration in production, run Alembic migration
-`0007_signup_verification_ownership`, configure SMTP with a public-domain
+`0007_signup_ownership`, configure SMTP with a public-domain
 `SMTP_FROM_EMAIL`, and configure Cloudflare Turnstile
 (`SIGNUP_CAPTCHA_PROVIDER=turnstile`, site key, and secret key). Production
 startup validation fails if public sign-up is enabled without email
