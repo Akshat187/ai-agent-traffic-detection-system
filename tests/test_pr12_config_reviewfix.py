@@ -135,7 +135,7 @@ def test_dockerignore_excludes_nested_secrets_and_state(path):
 
 @pytest.mark.parametrize("path", [
     ".env.example", "apps/api/config.py", "scripts/check_deployment.py",
-    "models/behavioral_v1.2.joblib", "data/benchmarks/agentic_ai/x.json",
+    "models/behavioral_v1.2.joblib", "data/dev/human/x.json",
     "docker/Dockerfile", "requirements.txt",
 ])
 def test_dockerignore_keeps_runtime_files(path):

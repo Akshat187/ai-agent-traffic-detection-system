@@ -35,3 +35,8 @@ This extension injects the Sentinel behavioral telemetry collector onto **any we
 4. **View Multi-Site Data on Dashboard**:
    - Open `http://localhost:8000/dashboard`
    - In the **Global Site Selector** dropdown, select the site ID for the visited website (e.g., `Extension: wikipedia_org`) to inspect the kinematic feature radar and full session traces!
+
+
+## Endpoint configuration
+
+The extension defaults to the project's Railway deployment (`DEFAULT_HOST` in `background.js`/`content.js`/`popup.js`). For any other deployment, set the endpoint in the popup (stored as `websenseHost` in `chrome.storage.local`) — no code change needed. `<all_urls>` host/content-script access is intentional for the analyst inspector, which must observe behaviour on arbitrary third-party sites; it is not needed by, and must not be shipped to, customer sites (they use the hosted `sentinel.js` SDK).

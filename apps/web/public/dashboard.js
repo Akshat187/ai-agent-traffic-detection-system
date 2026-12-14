@@ -609,7 +609,7 @@ async function fetchWebhookDeliveries() {
           <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 max-w-[240px] truncate" title="${escapeHTML(String(detailStr))}">${escapeHTML(String(detailStr))}</td>
           <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(String(tsStr))}</td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap">
-            <button type="button" onclick="retryWebhookDelivery(${Number(d.id)})"
+            <button type="button" data-action="retryWebhookDelivery" data-args="${escapeHTML(JSON.stringify([Number(d.id)]))}"
                     class="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 border border-white/10 text-[11px] font-semibold transition">
               Retry
             </button>
@@ -772,15 +772,15 @@ function renderSitesTable(sites) {
         <td class="py-3 px-3.5 font-mono font-semibold text-slate-200">${escapeHTML(String(site.total_sessions ?? 0))}</td>
         <td class="py-3 px-3.5 text-right whitespace-nowrap space-x-1.5">
           ${site.webhook_url && hasPerm("webhooks.manage") ? `
-          <button type="button" onclick="testSiteWebhook('${escapeHTML(String(site.site_id))}')"
+          <button type="button" data-action="testSiteWebhook" data-args="${escapeHTML(JSON.stringify([String(site.site_id)]))}"
                   class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold transition">
             Test Webhook
           </button>` : ""}
-          <button type="button" onclick="selectSiteForInstall('${escapeHTML(String(site.site_id))}')"
+          <button type="button" data-action="selectSiteForInstall" data-args="${escapeHTML(JSON.stringify([String(site.site_id)]))}"
                   class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-semibold transition">
             Install Snippet
           </button>
-          <button type="button" onclick="filterDashboardBySite('${escapeHTML(String(site.site_id))}')"
+          <button type="button" data-action="filterDashboardBySite" data-args="${escapeHTML(JSON.stringify([String(site.site_id)]))}"
                   class="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 border border-white/10 text-[11px] font-semibold transition">
             Filter
           </button>
@@ -1144,7 +1144,7 @@ function renderVerifyCell(s) {
     return `
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
         ${trustPill}
-        ${canFeedback ? `<button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-blue-400 underline">Resolve</button>` : ""}
+        ${canFeedback ? `<button data-action="openCorrectionPicker" data-pass-element="1" data-args="${escapeHTML(JSON.stringify([sid, pred, true]))}" class="text-[10px] text-slate-400 hover:text-blue-400 underline">Resolve</button>` : ""}
       </div>
     `;
   }
@@ -1154,7 +1154,7 @@ function renderVerifyCell(s) {
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-300 border border-emerald-200">✓ Correct</span>
         ${trustPill}
-        ${canFeedback ? `<button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>` : ""}
+        ${canFeedback ? `<button data-action="openCorrectionPicker" data-pass-element="1" data-args="${escapeHTML(JSON.stringify([sid, pred, true]))}" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>` : ""}
       </div>
     `;
   }
@@ -1164,7 +1164,7 @@ function renderVerifyCell(s) {
       <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-400 border border-rose-200">✗ Actually: ${shortActorLabel(s.feedback_label)}</span>
         ${trustPill}
-        ${canFeedback ? `<button onclick="openCorrectionPicker(this, '${sid}', '${pred}', true)" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>` : ""}
+        ${canFeedback ? `<button data-action="openCorrectionPicker" data-pass-element="1" data-args="${escapeHTML(JSON.stringify([sid, pred, true]))}" class="text-[10px] text-slate-400 hover:text-indigo-600 underline">Edit</button>` : ""}
       </div>
     `;
   }
@@ -1175,12 +1175,12 @@ function renderVerifyCell(s) {
 
   return `
     <div class="inline-flex items-center gap-1 whitespace-nowrap">
-      <button onclick="submitVerification('${sid}', '${pred}', true)"
+      <button data-action="submitVerification" data-args="${escapeHTML(JSON.stringify([sid, pred, true]))}"
               title="Mark prediction as correct"
               class="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-300 border border-emerald-200 text-[11px] font-bold transition">
         ✓
       </button>
-      <button onclick="openCorrectionPicker(this, '${sid}', '${pred}', false)"
+      <button data-action="openCorrectionPicker" data-pass-element="1" data-args="${escapeHTML(JSON.stringify([sid, pred, false]))}"
               title="Mark prediction as wrong and pick correct class"
               class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-400 border border-rose-200 text-[11px] font-bold transition">
         ✗
@@ -1203,12 +1203,12 @@ function openCorrectionPicker(btn, sessionId, predictedLabel, includeAll) {
   cell.innerHTML = `
     <div class="flex flex-wrap items-center gap-1">
       ${options.map(o => `
-        <button onclick="submitVerification('${sessionId}', '${o.value}', ${o.value === predictedLabel})"
+        <button data-action="submitVerification" data-args="${escapeHTML(JSON.stringify([sessionId, o.value, o.value === predictedLabel]))}"
                 class="px-2 py-0.5 rounded-md border text-[10px] font-bold transition ${o.cls}">
           ${o.label}
         </button>
       `).join("")}
-      <button onclick="fetchOverviewStats(); fetchSessions();"
+      <button data-action="refreshAll" data-args="${escapeHTML(JSON.stringify([]))}"
               class="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-slate-300">✕</button>
     </div>
   `;
@@ -1254,7 +1254,7 @@ function renderRecentOverviewTable(sessions) {
     const labelShort = s.predicted_label === 'TRADITIONAL_AUTOMATION' ? 'Automation' : s.predicted_label === 'AGENTIC_AI' ? 'AI Agent' : s.predicted_label === 'HUMAN' ? 'Human' : s.predicted_label;
 
     return `
-      <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" onclick="inspectSession('${s.session_id}')">
+      <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([s.session_id]))}">
         <td class="py-3 px-4 font-mono font-semibold text-blue-400">${escapeHTML(String(s.session_id).substring(0, 14))}</td>
         <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHTML(labelShort)}</span></td>
         <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
@@ -1262,7 +1262,7 @@ function renderRecentOverviewTable(sessions) {
         <td class="py-3 px-4 text-slate-300 font-medium">${escapeHTML(siteDisplay)}</td>
         <td class="py-3 px-4 font-mono text-[11px] text-slate-400 whitespace-nowrap">${s.created_at ? formatActivityTimestamp(s.created_at) : '—'}</td>
         <td class="py-3 px-4 text-right">
-          <button type="button" onclick="event.stopPropagation(); inspectSession('${s.session_id}')" class="text-xs text-blue-400 hover:text-blue-300 font-semibold transition">View investigation →</button>
+          <button type="button" data-action="inspectSession" data-stop="1" data-args="${escapeHTML(JSON.stringify([s.session_id]))}" class="text-xs text-blue-400 hover:text-blue-300 font-semibold transition">View investigation →</button>
         </td>
       </tr>
     `;
@@ -1362,16 +1362,16 @@ function applySessionFilters() {
     const labelShort = s.predicted_label === 'TRADITIONAL_AUTOMATION' ? 'Automation' : s.predicted_label === 'AGENTIC_AI' ? 'AI Agent' : s.predicted_label === 'HUMAN' ? 'Human' : s.predicted_label;
 
     return `
-      <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" onclick="inspectSession('${s.session_id}')">
+      <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([s.session_id]))}">
         <td class="py-3 px-4 font-mono font-semibold text-blue-400">${escapeHTML(String(s.session_id).substring(0, 16))}</td>
         <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHTML(labelShort)}</span></td>
         <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
         <td class="py-3 px-4 font-mono text-slate-300">${s.confidence.toFixed(0)}%</td>
         <td class="py-3 px-4 text-slate-300 font-medium">${escapeHTML(siteDisplay)}</td>
         <td class="py-3 px-4 font-mono text-[11px] text-slate-400 whitespace-nowrap">${s.created_at ? formatActivityTimestamp(s.created_at) : '—'}</td>
-        <td class="py-3 px-4" onclick="event.stopPropagation()">${renderVerifyCell(s)}</td>
+        <td class="py-3 px-4" data-stop="1">${renderVerifyCell(s)}</td>
         <td class="py-3 px-4 text-right">
-          <button type="button" onclick="event.stopPropagation(); inspectSession('${s.session_id}')" class="text-xs text-blue-400 hover:text-blue-300 font-semibold transition">View investigation →</button>
+          <button type="button" data-action="inspectSession" data-stop="1" data-args="${escapeHTML(JSON.stringify([s.session_id]))}" class="text-xs text-blue-400 hover:text-blue-300 font-semibold transition">View investigation →</button>
         </td>
       </tr>
     `;
@@ -2670,7 +2670,7 @@ async function fetchSystemHealth() {
             ? "bg-rose-500/15 text-rose-400 border-rose-500/30"
             : (sev === "warning" ? "bg-amber-500/15 text-amber-400 border-amber-500/30" : "bg-sky-500/15 text-sky-400 border-sky-500/30");
           const ackBtn = st === "active"
-            ? `<button type="button" onclick="acknowledgeOperationalAlert('${escapeHTML(String(al.id || ""))}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[10px] font-mono text-slate-200">Acknowledge</button>`
+            ? `<button type="button" data-action="acknowledgeOperationalAlert" data-args="${escapeHTML(JSON.stringify([String(al.id || "")]))}" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[10px] font-mono text-slate-200">Acknowledge</button>`
             : `<span class="text-[10px] font-mono text-slate-500">${escapeHTML(st)}</span>`;
           return `
             <div class="flex items-start justify-between gap-3 p-3 rounded-lg bg-[#111a2b] border border-slate-700/50">
@@ -3081,10 +3081,10 @@ function renderTeamUsersTable() {
           <td class="py-3 px-3.5">${userStatusPill(u.status)}</td>
           <td class="py-3 px-3.5 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(formatShortTimestamp(u.last_login_at))}</td>
           <td class="py-3 px-3.5 text-right whitespace-nowrap space-x-1">
-            ${canInspect ? `<button type="button" onclick="openUserDrawer('${escapeHTML(u.id)}')" class="px-2 py-1 rounded bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-[11px] text-slate-200 transition">Timeline</button>` : ""}
-            ${canModifyTarget ? `<button type="button" onclick="openEditMemberModal('${escapeHTML(u.id)}')" class="px-2 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-[11px] text-indigo-300 font-semibold transition">Edit</button>` : ""}
-            ${canModifyTarget && u.status === "active" ? `<button type="button" onclick="toggleUserStatus('${escapeHTML(u.id)}', 'deactivated')" class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] text-rose-300 font-semibold transition">Deactivate</button>` : ""}
-            ${canModifyTarget && u.status !== "active" ? `<button type="button" onclick="toggleUserStatus('${escapeHTML(u.id)}', 'active')" class="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] text-emerald-300 font-semibold transition">Activate</button>` : ""}
+            ${canInspect ? `<button type="button" data-action="openUserDrawer" data-args="${escapeHTML(JSON.stringify([u.id]))}" class="px-2 py-1 rounded bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-[11px] text-slate-200 transition">Timeline</button>` : ""}
+            ${canModifyTarget ? `<button type="button" data-action="openEditMemberModal" data-args="${escapeHTML(JSON.stringify([u.id]))}" class="px-2 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-[11px] text-indigo-300 font-semibold transition">Edit</button>` : ""}
+            ${canModifyTarget && u.status === "active" ? `<button type="button" data-action="toggleUserStatus" data-args="${escapeHTML(JSON.stringify([u.id, 'deactivated']))}" class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] text-rose-300 font-semibold transition">Deactivate</button>` : ""}
+            ${canModifyTarget && u.status !== "active" ? `<button type="button" data-action="toggleUserStatus" data-args="${escapeHTML(JSON.stringify([u.id, 'active']))}" class="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] text-emerald-300 font-semibold transition">Activate</button>` : ""}
           </td>
         </tr>
       `;
@@ -3122,7 +3122,7 @@ function renderTeamInvitationsTable() {
           <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${stCls}">${escapeHTML(st.toUpperCase())}</span></td>
           <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(formatShortTimestamp(inv.expires_at))}</td>
           <td class="py-2.5 px-3 text-right">
-            ${st === "pending" && canRevoke ? `<button type="button" onclick="revokeInvitationById('${escapeHTML(inv.id)}')" class="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] text-rose-300 font-semibold transition">Revoke</button>` : '<span class="text-slate-500">—</span>'}
+            ${st === "pending" && canRevoke ? `<button type="button" data-action="revokeInvitationById" data-args="${escapeHTML(JSON.stringify([inv.id]))}" class="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] text-rose-300 font-semibold transition">Revoke</button>` : '<span class="text-slate-500">—</span>'}
           </td>
         </tr>
       `;
@@ -3861,7 +3861,7 @@ async function loadMySessions() {
             <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(formatShortTimestamp(s.last_seen_at))}</td>
             <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHTML(formatShortTimestamp(s.expires_at))}</td>
             <td class="py-2.5 px-3 text-right">
-              <button type="button" onclick="revokeMySessionById('${escapeHTML(s.session_id)}')" class="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] text-rose-300 font-semibold transition">
+              <button type="button" data-action="revokeMySessionById" data-args="${escapeHTML(JSON.stringify([s.session_id]))}" class="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] text-rose-300 font-semibold transition">
                 ${s.is_current ? "Sign Out" : "Revoke"}
               </button>
             </td>
@@ -3986,3 +3986,44 @@ document.addEventListener("DOMContentLoaded", () => {
     sync();
   }
 });
+
+// Delegated dashboard actions (CSP: no inline event handlers on /dashboard).
+(function () {
+  const specials = {
+    clickTarget: (selector) => document.querySelector(selector)?.click(),
+    securityTab: () => {
+      if (typeof activateTab === "function") activateTab("tab-security");
+      if (typeof syncDashboardHistory === "function") {
+        syncDashboardHistory({ tab: "tab-security", session: null });
+      }
+    },
+    copyFromElement: (el, id, prop, label) => {
+      const node = document.getElementById(id);
+      if (typeof copyTextToClipboard === "function") {
+        copyTextToClipboard(node?.[prop] || "", el, label);
+      }
+    },
+  };
+  function run(el, action) {
+    let args = [];
+    try { args = JSON.parse(el.getAttribute("data-args") || "[]"); } catch (_) { args = []; }
+    if (!Array.isArray(args)) args = [args];
+    if (el.getAttribute("data-pass-element") === "1") args = [el, ...args];
+    const fn = specials[action] || window[action];
+    if (typeof fn === "function") fn(...args);
+  }
+  document.addEventListener("click", (event) => {
+    const stopEl = event.target.closest?.("[data-stop]");
+    const el = event.target.closest?.("[data-action]");
+    if (stopEl) event.stopPropagation();
+    // A data-stop cell inside an actionable row suppresses the row action;
+    // the actionable element itself (data-stop + data-action) still runs.
+    if (el && !(stopEl && stopEl !== el && el.contains(stopEl))) {
+      run(el, el.getAttribute("data-action"));
+    }
+  });
+  document.addEventListener("change", (event) => {
+    const el = event.target.closest?.("[data-change-action]");
+    if (el) run(el, el.getAttribute("data-change-action"));
+  });
+})();

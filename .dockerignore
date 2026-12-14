@@ -97,3 +97,17 @@ data/real/raw
 data/real/raw/**
 tests
 extension
+
+# Evaluation/external corpora and local paper sources are not needed at
+# runtime (retrain uses data/dev + data/real/dev; external data is opt-in
+# via RETRAIN_INCLUDE_EXTERNAL and unavailable inside the image).
+data/external
+data/external/**
+data/benchmarks
+data/benchmarks/**
+data/test
+data/test/**
+data/real/test
+data/real/test/**
+paper_overleaf
+paper_overleaf/**

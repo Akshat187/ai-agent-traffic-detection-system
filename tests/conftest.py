@@ -46,6 +46,14 @@ from apps.api.auth import (
 from apps.api.main import app
 from apps.api.config import settings
 from apps.api.routes.sessions import _session_limiter, _ip_limiter
+from apps.api.security import clear_ingest_origin_cache
+
+
+@pytest.fixture(autouse=True)
+def _clear_ingest_origin_cache():
+    clear_ingest_origin_cache()
+    yield
+    clear_ingest_origin_cache()
 
 
 @pytest.fixture(scope="session")

@@ -15,7 +15,7 @@ SentinelTrace keeps process liveness separate from readiness and metrics telemet
 | `GET /metrics` | Prometheus metrics scrape | Required (`METRICS_AUTH_TOKEN`, `METRICS_ALLOWED_CIDRS`, or RBAC `system.health.read`) | Aggregated HTTP, detection, WebSocket, spool, worker, auth, and alert metrics (zero high-cardinality tenant/user/session labels) |
 | `GET /api/v1/observability/summary` | Dashboard System Health feed | Required RBAC (`system.health.read`) | Normalized component health, WS lag/queue/ACKs, spool utilization, worker summary, recent alerts |
 | `GET /api/v1/observability/alerts` | Operational alerts API | Required RBAC (`system.health.read`) | Deduplicated structured alert records scoped to caller site permissions |
-| `POST /api/v1/observability/alerts/{id}/acknowledge` | Alert acknowledgement | Required RBAC (`system.health.read`) | Marks alert `acknowledged` and appends an immutable `admin_audit_logs` entry |
+| `POST /api/v1/observability/alerts/{id}/acknowledge` | Alert acknowledgement | Required RBAC (`system.health.write`) | Marks alert `acknowledged` and appends an immutable `admin_audit_logs` entry |
 
 ### Configuring Monitoring Credentials
 

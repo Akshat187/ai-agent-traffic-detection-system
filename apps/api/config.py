@@ -297,6 +297,12 @@ class Settings(BaseModel):
         "INGEST_MAX_REQUESTS_PER_IP_PER_MIN", 1200)
     # Hard cap on stored chunks per page visit (protects the merge step).
     INGEST_MAX_CHUNKS_PER_SESSION: int = _env_int("INGEST_MAX_CHUNKS_PER_SESSION", 2000)
+    STUDY_MAX_REQUESTS_PER_IP_PER_MIN: int = _env_int(
+        "STUDY_MAX_REQUESTS_PER_IP_PER_MIN", 60)
+    # Interactive API docs (/docs, /redoc, /openapi.json) are disabled in
+    # production unless explicitly enabled; they also need CDN assets the
+    # HTML CSP blocks, so they never rendered correctly there anyway.
+    ENABLE_API_DOCS: bool = resolve_bool_setting("ENABLE_API_DOCS", False)
     # Only trust X-Forwarded-* when running behind a known reverse proxy
     # that OVERWRITES or APPENDS to those headers (the rightmost entry is
     # trusted, as with X-Forwarded-For) and the app port is not directly
@@ -385,13 +391,18 @@ _NUMERIC_ENV = {
     "AUTH_FAILURE_ALERT_WINDOW_SECONDS": (int, 1, 86400),
     "ALERT_DEDUP_WINDOW_SECONDS": (int, 1, 30 * 86400),
     "MAX_REQUEST_BODY_BYTES": (int, 1024, 1024 * 1024 * 1024),
+    "STUDY_MAX_REQUESTS_PER_IP_PER_MIN": (int, 1, 1000000),
+    "DB_POOL_SIZE": (int, 1, 100),
+    "DB_POOL_MAX_OVERFLOW": (int, 0, 200),
+    "DB_POOL_RECYCLE_SECONDS": (int, 60, 86400),
+    "DB_POOL_TIMEOUT_SECONDS": (int, 1, 600),
 }
 # Flags the app reads through resolve_bool_setting / mailer / auth helpers,
 # which honour true/1/yes/on.
 _RESOLVE_BOOL_FLAGS = (
     "ENABLE_DEMO_SEED", "DEMO_MODE", "ALLOW_PRIVATE_WEBHOOKS",
     "ALLOW_INSECURE_WEBHOOKS", "ALLOW_ANONYMOUS_INGEST",
-    "ENFORCE_SUPER_ADMIN_MFA", "SMTP_USE_TLS", "SMTP_USE_SSL",
+    "ENFORCE_SUPER_ADMIN_MFA", "SMTP_USE_TLS", "SMTP_USE_SSL", "ENABLE_API_DOCS",
     "METRICS_ALLOW_ADMIN_AUTH", "PROTECT_READYZ", "REQUIRE_ACTIVE_WORKER",
     "REQUIRE_PERSISTENT_SPOOL",
 )
@@ -725,6 +736,16 @@ def validate_deployment_config(env=None, *, production=None) -> dict:
         value = env.get(name, "").strip()
         if value and _is_placeholder(value):
             fail(f"{name} looks like a placeholder value")
+
+    alert_url = env.get("OPERATIONAL_ALERT_WEBHOOK_URL", "").strip()
+    alert_secret = env.get("OPERATIONAL_ALERT_WEBHOOK_SECRET", "").strip()
+    if alert_url and not alert_secret:
+        fail("OPERATIONAL_ALERT_WEBHOOK_SECRET must be set when "
+             "OPERATIONAL_ALERT_WEBHOOK_URL is configured (alerts are "
+             "HMAC-signed; unsigned delivery is refused at runtime)")
+    if alert_secret and not alert_url:
+        fail("OPERATIONAL_ALERT_WEBHOOK_URL must be set when "
+             "OPERATIONAL_ALERT_WEBHOOK_SECRET is configured")
 
     username = env.get("ADMIN_USERNAME", "").strip()
     if production and username.lower() in ("", "admin", "administrator", "root"):

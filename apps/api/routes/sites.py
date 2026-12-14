@@ -25,6 +25,7 @@ from apps.api.auth import (
 from apps.api.config import settings
 from apps.api.security import (
     WebhookValidationError,
+    clear_ingest_origin_cache,
     resolve_bool_setting,
     resolve_public_origin,
     validate_allowed_origins,
@@ -186,6 +187,7 @@ def register_site(
         user_agent=request.headers.get("user-agent"),
     )
     db.commit()
+    clear_ingest_origin_cache()
     db.refresh(site)
 
     origin = _resolve_public_origin(request)
@@ -313,6 +315,7 @@ def update_site(
         user_agent=request.headers.get("user-agent"),
     )
     db.commit()
+    clear_ingest_origin_cache()
     db.refresh(site)
 
     count = db.query(func.count(SessionRecord.session_id)).filter(SessionRecord.site_id == site.site_id).scalar() or 0
@@ -355,6 +358,7 @@ def rotate_site_key(
         user_agent=request.headers.get("user-agent"),
     )
     db.commit()
+    clear_ingest_origin_cache()
     db.refresh(site)
 
     count = db.query(func.count(SessionRecord.session_id)).filter(SessionRecord.site_id == site.site_id).scalar() or 0
@@ -392,6 +396,7 @@ def delete_site(
         user_agent=request.headers.get("user-agent"),
     )
     db.commit()
+    clear_ingest_origin_cache()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -437,6 +442,7 @@ def test_site_webhook(
         user_agent=request.headers.get("user-agent"),
     )
     db.commit()
+    clear_ingest_origin_cache()
 
     updated = dispatch_specific_delivery(delivery.id if delivery else None) or delivery
     return serialize_webhook_delivery(updated, site_name=site.name)
