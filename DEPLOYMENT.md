@@ -182,3 +182,34 @@ The Docker image has not been build-verified in the development
 environment (Docker absent); build and smoke-test it in CI/staging before
 production use. PostgreSQL backup/restore paths are fake-binary tested
 locally and need live-PostgreSQL confirmation in CI/staging.
+
+## Off-host backup sync (operator setup, required before production)
+
+Same-volume backups do not survive volume/host loss. The operator must
+provision versioned, encrypted object storage (any S3-compatible bucket)
+outside the hosting platform and sync `BACKUP_DIR` after each scheduled
+backup, e.g. `rclone copy "$BACKUP_DIR" remote:sentineltrace-backups
+--immutable` or `aws s3 sync "$BACKUP_DIR" s3://<bucket>/backups
+--sse aws:kms`. Enable bucket versioning + a lifecycle rule implementing
+14 daily + 8 weekly retention, restrict the sync credential to
+put/list on that prefix only, and alert on sync failure. Quarterly:
+download the newest off-host pair to a throwaway host, run
+`python scripts/db_ops.py verify --backup <file>`, restore into a
+throwaway database, and record date/result. No off-host store is
+configured by this repository; until the operator completes this,
+disaster recovery is **not** verified.
+
+## Automated deployment drill (CI / staging)
+
+`scripts/verify_deployment_drill.py` runs Alembic upgrade -> downgrade
+base -> upgrade, a real PostgreSQL backup + verify + restore into a
+second database with a row-count check, and a Redis ping. It refuses
+database names without `test`/`drill`. CI runs it against PostgreSQL 16
++ Redis 7 services (`test_live_pg_redis_deployment_drill`); run it
+manually against staging throwaway databases before production cutover:
+
+```bash
+DRILL_DATABASE_URL=postgresql://.../sentineltrace_drill \
+DRILL_RESTORE_URL=postgresql://.../sentineltrace_drill_restore \
+REDIS_URL=redis://... python scripts/verify_deployment_drill.py
+```

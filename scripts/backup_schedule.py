@@ -26,7 +26,6 @@ Environment:
 from __future__ import annotations
 
 import argparse
-import fcntl
 import json
 import os
 import sys
@@ -38,6 +37,21 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from scripts.db_ops import backup_database, prune_backups, verify_backup  # noqa: E402
+
+
+def _acquire_lock(lock_fh) -> None:
+    """Exclusive non-blocking lock: fcntl on POSIX, msvcrt on Windows."""
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        import msvcrt
+        lock_fh.seek(0)
+        try:
+            msvcrt.locking(lock_fh.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            raise BlockingIOError(str(exc)) from exc
+    else:
+        fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def run_backup_schedule(backup_dir: Path, keep: int, *, dry_run: bool = False,
@@ -53,7 +67,7 @@ def run_backup_schedule(backup_dir: Path, keep: int, *, dry_run: bool = False,
     _lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(_lock_fd, "r+") as lock_fh:
         try:
-            fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _acquire_lock(lock_fh)
         except BlockingIOError:
             raise RuntimeError(
                 "another backup_schedule run holds the lock; skipping") from None

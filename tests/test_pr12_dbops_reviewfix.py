@@ -109,7 +109,10 @@ def test_backup_output_symlink_refused(tmp_path):
     elsewhere = tmp_path / "elsewhere.db"
     elsewhere.write_bytes(b"keep me")
     out = tmp_path / "out.db"
-    out.symlink_to(elsewhere)
+    try:
+        out.symlink_to(elsewhere)
+    except OSError:
+        pytest.skip("symlink creation requires privilege on this Windows host")
     with pytest.raises(ValueError):
         backup_database(url, out, force=True)
     assert elsewhere.read_bytes() == b"keep me"
@@ -428,6 +431,8 @@ class FakePg:
 
 @pytest.fixture
 def fake_pg(tmp_path, monkeypatch):
+    if os.name == "nt":
+        pytest.skip("fake pg_dump/pg_restore shebang scripts require POSIX exec")
     return FakePg(tmp_path, monkeypatch)
 
 
@@ -633,7 +638,10 @@ def test_prune_skips_symlink_and_hardlink_candidates(tmp_path):
     backups = tmp_path / "backups"
     # Symlinked copy of the newest backup + copied manifest.
     link = backups / "link.db"
-    link.symlink_to(paths[1])
+    try:
+        link.symlink_to(paths[1])
+    except OSError:
+        pytest.skip("symlink creation requires privilege on this Windows host")
     Path(f"{link}.manifest.json").write_text(
         Path(f"{paths[1]}.manifest.json").read_text().replace("b1.db", "link.db"))
     # Hardlinked copy of the oldest backup + copied manifest.

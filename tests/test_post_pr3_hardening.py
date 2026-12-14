@@ -643,3 +643,38 @@ def test_live_postgres_and_redis_post_pr3_hardening():
         db_module.SessionLocal = orig_sessionlocal
         pg_engine.dispose()
         shutil.rmtree(spool_dir, ignore_errors=True)
+
+
+def test_live_pg_redis_deployment_drill():
+    """Alembic up/down/up + PG backup/verify/restore + Redis ping (CI services)."""
+    import subprocess
+    import sys
+    from urllib.parse import urlsplit, urlunsplit
+
+    pg_url = os.getenv("TEST_POSTGRES_URL", "")
+    if not pg_url:
+        if os.getenv("REQUIRE_LIVE_INTEGRATION") == "1":
+            pytest.fail("REQUIRE_LIVE_INTEGRATION=1 but TEST_POSTGRES_URL unset")
+        pytest.skip("TEST_POSTGRES_URL not configured")
+    parts = urlsplit(pg_url)
+    restore_db = parts.path.lstrip("/") + "_drill_restore"
+    restore_url = urlunsplit(parts._replace(path="/" + restore_db))
+    # Create the restore database if needed (CI service user can).
+    from sqlalchemy import create_engine, text
+    admin = create_engine(pg_url, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        exists = conn.execute(
+            text("SELECT 1 FROM pg_database WHERE datname=:n"),
+            {"n": restore_db}).scalar()
+        if not exists:
+            conn.execute(text(f'CREATE DATABASE "{restore_db}"'))
+    admin.dispose()
+    env = {**os.environ, "DRILL_DATABASE_URL": pg_url,
+           "DRILL_RESTORE_URL": restore_url,
+           "REDIS_URL": os.getenv("TEST_REDIS_URL", "")}
+    result = subprocess.run(
+        [sys.executable, "scripts/verify_deployment_drill.py"],
+        cwd=Path(__file__).resolve().parent.parent, env=env,
+        capture_output=True, text=True, timeout=600)
+    assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
+    assert "DRILL PASSED" in result.stdout

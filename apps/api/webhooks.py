@@ -17,9 +17,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import time
 import os
 import secrets
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -411,6 +411,21 @@ def dispatch_specific_delivery(
         db.close()
 
     if not claimed:
+        # Another worker (dispatcher loop) may have claimed this row first.
+        # Wait boundedly for its attempt to finish so callers (BackgroundTasks)
+        # observe a completed attempt, not a race. Exactly-once is preserved
+        # by the atomic claim; this only waits, never re-dispatches.
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            db_wait = db_module.SessionLocal()
+            try:
+                row = db_wait.query(WebhookDelivery).filter(
+                    WebhookDelivery.id == delivery_id).first()
+                if row is None or row.status != "delivering":
+                    return row
+            finally:
+                db_wait.close()
+            time.sleep(0.05)
         return None
     try:
         return _execute_claimed_delivery(
