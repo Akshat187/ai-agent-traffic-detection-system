@@ -214,13 +214,13 @@ def _is_persistent_spool_path(path: str) -> bool:
     norm = os.path.realpath(path)
     # Known temp roots are non-persistent on every OS (e.g. /tmp on a
     # Windows checkout, where tempfile.gettempdir() is elsewhere).
-    temp_roots = {os.path.realpath(_default_temp_spool_dir()),
-                  os.path.realpath(_system_temp_dir()),
-                  "/tmp", "/var/tmp", "/dev/shm"}
+    temp_roots = {os.path.normcase(os.path.realpath(root)) for root in
+                  (_default_temp_spool_dir(), _system_temp_dir(),
+                   "/tmp", "/var/tmp", "/dev/shm")}
     # Exact temp roots only: an explicitly configured subdirectory is
     # operator-chosen (tests use tmp_path subdirs); the production
     # validator separately rejects temp-root spool configuration.
-    return norm not in temp_roots
+    return os.path.normcase(norm) not in temp_roots
 
 
 def _resolve_raw_spool_dir_config(override: Optional[str] = None) -> str:
