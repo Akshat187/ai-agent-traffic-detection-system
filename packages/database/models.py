@@ -40,7 +40,7 @@ class SiteRecord(Base):
 
     site_id = Column(String(64), primary_key=True, index=True)
     name = Column(String(128), nullable=False)
-    allowed_origins = Column(String(512), default="*")  # Comma-separated domains e.g. "https://example.com,http://localhost:3000"
+    allowed_origins = Column(String(512), default="")  # Explicit origins only; empty/wildcard fails closed at ingest
     api_key = Column(String(64), nullable=True)  # Legacy plaintext slot cleared once migrated to api_key_hash
     api_key_hash = Column(String(128), nullable=True, index=True)
     api_key_prefix = Column(String(32), nullable=True)
@@ -49,6 +49,10 @@ class SiteRecord(Base):
     enforcement_mode = Column(String(16), default="monitor")  # monitor | challenge | block
     is_active = Column(Boolean, default=True)
     created_by_user_id = Column(String(64), nullable=True, index=True)
+    ownership_status = Column(String(32), nullable=False, default="legacy_unverified", index=True)
+    ownership_verified_at = Column(DateTime, nullable=True)
+    ownership_token_hash = Column(String(128), nullable=True)
+    ownership_token_created_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
 
     sessions = relationship("SessionRecord", back_populates="site", cascade="all, delete-orphan")
@@ -846,6 +850,9 @@ class UserRecord(Base):
     last_login_ip = Column(String(64), nullable=True)
     password_changed_at = Column(DateTime, nullable=True)
     invited_by_user_id = Column(String(64), nullable=True)
+    email_verified_at = Column(DateTime, nullable=True)
+    terms_accepted_at = Column(DateTime, nullable=True)
+    terms_version = Column(String(32), nullable=True)
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, nullable=False)
 
@@ -908,6 +915,22 @@ class PasswordResetToken(Base):
     """Single-use hashed password reset token with strict TTL."""
 
     __tablename__ = "password_reset_tokens"
+
+    id = Column(String(64), primary_key=True)
+    user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(128), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    used_at = Column(DateTime, nullable=True)
+    requested_ip = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+    user = relationship("UserRecord")
+
+
+class EmailVerificationToken(Base):
+    """Single-use hashed email-verification token for public sign-up."""
+
+    __tablename__ = "email_verification_tokens"
 
     id = Column(String(64), primary_key=True)
     user_id = Column(String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)

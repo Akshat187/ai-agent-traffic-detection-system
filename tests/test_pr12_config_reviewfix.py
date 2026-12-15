@@ -47,6 +47,18 @@ GOOD_PROD = {
     "PORT": "8000",
     "TELEMETRY_RETENTION_DAYS": "14",
     "WS_DB_SPOOL_DIR": "/data/spool",
+    "PUBLIC_SIGNUP_ENABLED": "true",
+    "SIGNUP_REQUIRE_EMAIL_VERIFICATION": "true",
+    "SIGNUP_REQUIRE_SITE_OWNERSHIP": "true",
+    "SMTP_HOST": "smtp.sentineltrace.app",
+    "SMTP_USERNAME": "mailer",
+    "SMTP_PASSWORD": "smtp-secret-7Qm2xK9pR4vL8nT3",
+    "SMTP_FROM_EMAIL": "noreply@sentineltrace.app",
+    "SMTP_USE_TLS": "true",
+    "SMTP_USE_SSL": "false",
+    "SIGNUP_CAPTCHA_PROVIDER": "turnstile",
+    "SIGNUP_CAPTCHA_SITE_KEY": "turnstile-site-key-123",
+    "SIGNUP_CAPTCHA_SECRET_KEY": "turnstile-secret-7Qm2xK9pR4vL8nT3bY6",
 }
 
 

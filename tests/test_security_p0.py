@@ -250,7 +250,7 @@ def test_site_api_key_masking_rotation_update_and_delete(client, db_session):
     created = create_res.json()
     site_id = created["site_id"]
     first_key = created["api_key"]
-    assert first_key and first_key.startswith("ws_live_")
+    assert first_key and first_key.startswith("st_live_")
     assert created["api_key_preview"] and "••••" in created["api_key_preview"]
 
     # Database must store SHA-256 hash only, never plaintext api_key
@@ -285,7 +285,7 @@ def test_site_api_key_masking_rotation_update_and_delete(client, db_session):
     assert rot_res.status_code == 200
     rotated = rot_res.json()
     second_key = rotated["api_key"]
-    assert second_key and second_key.startswith("ws_live_")
+    assert second_key and second_key.startswith("st_live_")
     assert second_key != first_key
     assert client.get(f"/api/v1/sites/{site_id}", headers=TEST_ADMIN_HEADERS).json()["api_key"] is None
 

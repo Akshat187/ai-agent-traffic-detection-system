@@ -4,11 +4,11 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-emerald.svg)](https://fastapi.tiangolo.com)
 [![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0%2B-red.svg)](https://www.sqlalchemy.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-338%20Passed-brightgreen.svg)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-pytest%20suite-brightgreen.svg)](tests/)
 
 **SentinelTrace** is an end-to-end behavioral security intelligence and active mitigation platform designed to classify modern web traffic into **Human**, **Traditional Automation**, and **Agentic AI** (plus an internal **Uncertain** state) using high-resolution browser, kinematic, and agency-cadence fingerprinting.
 
-Inspired by contemporary research (*FP-Agent: Fingerprinting AI Browsing Agents, 2026*) and modern mouse dynamics threat modeling, SentinelTrace implements a **5-Layer Defense-in-Depth Engine** with sub-10ms mean inference latency, real-time WebSocket threat streaming, and active policy enforcement (`ALLOW | CHALLENGE | BLOCK`).
+Inspired by contemporary research (*FP-Agent: Fingerprinting AI Browsing Agents, 2026*) and modern mouse dynamics threat modeling, SentinelTrace implements a **5-Layer Defense-in-Depth Engine** with measured inference latency reported in BENCHMARK.md (machine-dependent), real-time WebSocket threat streaming, and active policy enforcement (`ALLOW | CHALLENGE | BLOCK`).
 
 ---
 
@@ -16,7 +16,7 @@ Inspired by contemporary research (*FP-Agent: Fingerprinting AI Browsing Agents,
 
 1. **5-Layer Multi-Defense Engine (`v1.2.1-actor-inference`)**:
    - **Layer 1: Rule-Based Heuristics** — Detects `navigator.webdriver`, linear trajectories, synthetic typing cadence, and impossible sub-second completions, with built-in **Mobile/Touch & Accessibility (a11y)** exemptions so touchscreen and keyboard-only users are never penalized.
-   - **Layer 2: Temperature-Calibrated Behavioral ML** — Random Forest / Native Ensemble over **26 kinematic, agency, and environmental features** (Fitts's law target deceleration, jerk-to-velocity ratio, LLM inference pause burstiness, cursor teleportation, keystroke CV), persisted via `make train` (`models/behavioral_v1.2.joblib`).
+   - **Layer 2: Temperature-Calibrated Behavioral ML** — ExtraTrees / Native Ensemble fallback over **50 kinematic, agency, and environmental features** (Fitts's law target deceleration, jerk-to-velocity ratio, LLM inference pause burstiness, cursor teleportation, keystroke CV), persisted via `make train` (`models/behavioral_v1.2.joblib`).
    - **Layer 3: Behavioral Anomaly Detection** — Multi-variate Mahalanobis baseline distance and kinematic outlier scoring.
    - **Layer 4: Fast Historical Replay Defense** — Bounding-box aspect-ratio & length pre-filtering with windowed Dynamic Time Warping (DTW) similarity matching.
    - **Layer 5: Contextual Task Validation** — Finite-state workflow validation catching out-of-order interactions.
@@ -25,6 +25,7 @@ Inspired by contemporary research (*FP-Agent: Fingerprinting AI Browsing Agents,
    - **WebSocket Live Feed (`WS /ws/sessions`)** — Streams incoming session verdicts instantaneously to `/dashboard` without full-page refreshes.
    - **Policy Engine & Signed Webhooks** — Per-site `risk_threshold` and `enforcement_mode` (`monitor | challenge | block`, defaulting strictly to `monitor`). `POST /api/v1/sessions` returns advisory policy actions (`ALLOW | CHALLENGE | BLOCK`, never hard-blocking `UNCERTAIN` verdicts) that customer edge/backend integrations must explicitly enforce; alerts are delivered via **SSRF-protected HTTPS webhooks** signed with **HMAC-SHA256**.
    - **Safe Production Defaults** — `ENABLE_DEMO_SEED=false` and `DEMO_MODE=false` keep synthetic demo data out of empty production databases and production analytics by default; customer sites must declare explicit non-wildcard `allowed_origins`.
+   - **Public Sign-Up** — New users can register at `/signup` (linked from `/login`). Production registration requires Terms/Privacy acceptance, Cloudflare Turnstile, email verification, and DNS TXT website-ownership proof before telemetry is accepted. It always creates a read-only **viewer** with access to exactly one new site; it never grants admin, invite, or all-sites access. Production fails closed if SMTP/Turnstile are not configured. Operators can disable it with `PUBLIC_SIGNUP_ENABLED=false`; attempts are rate-limited per IP/email (`AUTH_SIGNUP_MAX_ATTEMPTS`, default 5/hour).
    - **Multi-Site Auth & Tenant-Isolated Rate Limiting** — Enforces `site_id` + `Origin` (browser SDK) or `Authorization: Bearer ws_live_...` (server-to-server) with per-`(site_id, client_ip)` sliding-window rate limits.
 
 3. **Hosted SDK, Honey Sites & Analyst Tools**:
@@ -61,8 +62,8 @@ and [DATASET.md](DATASET.md):
 | Real automation dev (46) | 97.83% (45/46) | 88.7-99.6% |
 | Real automation test (15) | 93.33% (14/15) | 70.2-98.8% |
 
-Mean inference latency on the synthetic benchmark was ~10 ms in the
-Phase 6 reproduction (machine-dependent). Real traces are
+Mean inference latency is machine-dependent; see BENCHMARK.md for the
+measurement context rather than treating it as a production guarantee. Real traces are
 `TRADITIONAL_AUTOMATION` only (0 real `HUMAN` sessions in `data/real/`);
 the optional ghost-cursor heuristic
 (`ENABLE_GHOST_CURSOR_HEURISTIC=false` by default until validated
@@ -116,7 +117,7 @@ Open in your browser:
 ## 🧪 Testing, Benchmarking & Maintenance
 
 ```bash
-make test          # Run full pytest suite (346 tests: 338 passed, 8 skipped)
+make test          # Run full pytest suite (exact count depends on optional integrations)
 make evaluate      # Run detection unit tests
 make retrain       # Merge analyst feedback & promote model if Macro-F1 & ECE improve
 make prune         # Strip raw coordinate/keystroke telemetry older than 14 days

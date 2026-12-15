@@ -102,7 +102,7 @@ def _create_site_in_db(db, site_id: str, name: str) -> str:
                 site_id=site_id,
                 name=name,
                 api_key_hash=hash_site_api_key(raw_key),
-                allowed_origins="*",
+                allowed_origins="https://tenant-a.example,https://tenant-b.example",
                 risk_threshold=80,
                 enforcement_mode="monitor",
                 is_active=True,

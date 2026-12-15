@@ -294,7 +294,7 @@ def test_alembic_migrations_rollback_and_backup_restore_end_to_end():
 
         command.upgrade(cfg, "head")
         inv_head = collect_db_inventory(db_url)
-        assert inv_head["schema_revision"] == "0006_observability_alerts"
+        assert inv_head["schema_revision"] == "0007_signup_ownership"
         assert "operational_alerts" in inv_head["table_counts"]
         assert "webhook_delivery_attempts" in inv_head["table_counts"]
         assert "rate_limit_buckets" in inv_head["table_counts"]
@@ -346,7 +346,7 @@ def test_alembic_migrations_rollback_and_backup_restore_end_to_end():
 
         # 5. Re-upgrade back to head cleanly
         command.upgrade(cfg, "head")
-        assert collect_db_inventory(db_url)["schema_revision"] == "0006_observability_alerts"
+        assert collect_db_inventory(db_url)["schema_revision"] == "0007_signup_ownership"
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 

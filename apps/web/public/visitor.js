@@ -35,6 +35,7 @@ document.addEventListener('DOMContentLoaded', function () {
         notice.classList.remove('visible');
         try {
           localStorage.setItem(CONSENT_KEY, 'granted');
+          localStorage.setItem('ws_sentinel_consent_site_meridian_prod', 'granted');
           localStorage.setItem(LEGACY_KEY, 'granted');
         } catch (_) {}
         if (window.Sentinel && window.Sentinel.grantConsent) window.Sentinel.grantConsent();
@@ -47,6 +48,7 @@ document.addEventListener('DOMContentLoaded', function () {
         notice.classList.remove('visible');
         try {
           localStorage.setItem(CONSENT_KEY, 'declined');
+          localStorage.setItem('ws_sentinel_consent_site_meridian_prod', 'declined');
           localStorage.setItem(LEGACY_KEY, 'declined');
         } catch (_) {}
         if (window.Sentinel && window.Sentinel.declineConsent) window.Sentinel.declineConsent();

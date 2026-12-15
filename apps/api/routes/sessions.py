@@ -55,7 +55,7 @@ from apps.api.config import settings
 from apps.api.distributed import WORKER_ID, SharedSlidingWindowLimiter
 from apps.api.observability import correlation_session_id, correlation_site_id, metrics_registry
 from apps.api.routes.ws import persist_realtime_event_in_session, ws_manager
-from apps.api.security import origin_matches_policy, resolve_bool_setting
+from apps.api.security import has_wildcard_origin_token, origin_matches_policy, resolve_bool_setting, strip_wildcard_origin_tokens
 from apps.api.webhooks import (
     dispatch_specific_delivery,
     enqueue_webhook_delivery,
@@ -113,11 +113,18 @@ def _origin_matches_allowed_origins(origin: Optional[str], allowed_origins: Opti
 
 def _validate_site_origin(site: SiteRecord, request: Request, require_origin_when_restricted: bool = True):
     """
-    Validates that the incoming request origin is authorized for the given site.
-    If allowed_origins is '*', all origins are permitted.
+    Validates that the incoming request origin is authorized for the site.
+
+    Empty and legacy wildcard-only policies fail closed. A missing Origin
+    is accepted only when the operator explicitly enabled anonymous ingest
+    (local/test collectors); production requires an allowed Origin or a
+    site API key.
     """
-    if site.allowed_origins and site.allowed_origins.strip() == "*":
-        return True
+    if has_wildcard_origin_token(site.allowed_origins) and not strip_wildcard_origin_tokens(site.allowed_origins):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Site '{site.site_id}' has a legacy wildcard origin policy; configure explicit allowed origins.",
+        )
     if not site.allowed_origins or not site.allowed_origins.strip():
         # Empty policy is NOT a wildcard: fail closed.
         raise HTTPException(
@@ -127,6 +134,8 @@ def _validate_site_origin(site: SiteRecord, request: Request, require_origin_whe
 
     origin = request.headers.get("origin") or request.headers.get("referer") or ""
     if not origin:
+        if resolve_bool_setting("ALLOW_ANONYMOUS_INGEST", settings.ALLOW_ANONYMOUS_INGEST):
+            return True
         if require_origin_when_restricted:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -167,6 +176,8 @@ def verify_site_access(
         if not site:
             raise HTTPException(status_code=404, detail=f"Site ID '{site_id}' is not registered.")
         if not site.is_active:
+            if getattr(site, "ownership_status", None) == "pending":
+                raise HTTPException(status_code=403, detail=f"Site '{site_id}' is awaiting DNS ownership verification.")
             raise HTTPException(status_code=403, detail=f"Site '{site_id}' is currently deactivated.")
 
         if bearer_token:
@@ -189,6 +200,8 @@ def verify_site_access(
                 detail="Invalid API key.",
             )
         if not site.is_active:
+            if getattr(site, "ownership_status", None) == "pending":
+                raise HTTPException(status_code=403, detail=f"Site '{site.site_id}' is awaiting DNS ownership verification.")
             raise HTTPException(status_code=403, detail=f"Site '{site.site_id}' is currently deactivated.")
     elif not resolve_bool_setting("ALLOW_ANONYMOUS_INGEST", settings.ALLOW_ANONYMOUS_INGEST):
         raise HTTPException(
@@ -294,6 +307,11 @@ def ingest_session(
         if not result.get("duplicate") and not result.get("stale"):
             seq_val = int(result.get("last_seq") or payload.seq or 1)
             raw_key = f"session.classified|{site_id}|{result['session_id']}|{seq_val}"
+            event_session = (
+                db.query(SessionRecord)
+                .filter(SessionRecord.session_id == result["session_id"])
+                .first()
+            )
             base_event = {
                 "session_id": result["session_id"],
                 "site_id": site_id,
@@ -302,6 +320,13 @@ def ingest_session(
                 "confidence": result["confidence"],
                 "action": action,
                 "timestamp": time.time(),
+                "is_synthetic": bool(event_session.is_synthetic) if event_session else False,
+                "data_source": event_session.data_source if event_session else None,
+                "label_trust": (
+                    event_session.label_trust or LABEL_TRUST_UNVERIFIED
+                ) if event_session else LABEL_TRUST_UNVERIFIED,
+                "label_provenance": event_session.label_provenance if event_session else None,
+                "ground_truth_label": event_session.ground_truth_label if event_session else None,
             }
             ws_event = {
                 **base_event,
@@ -1007,7 +1032,9 @@ def submit_session_feedback(
     else:
         raise HTTPException(status_code=422, detail="analyst_label is required when is_correct is not True")
 
-    is_correct = payload.is_correct if payload.is_correct is not None else (analyst_label == predicted)
+    # Never trust a client-supplied correctness flag: table display and
+    # feedback statistics must agree, so correctness is derived here.
+    is_correct = analyst_label == predicted
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     notes_str = payload.notes or ""
 
@@ -1021,14 +1048,15 @@ def submit_session_feedback(
         session.label_confidence = 0.0
         session.label_verified_at = now
     elif session.is_synthetic or (session.data_source or "").lower().startswith("synthetic"):
+        # Analyst feedback is recorded below for audit, but it must not
+        # overwrite generator ground truth or turn a synthetic row into a
+        # differently labelled experiment-eligible example.
         trust_status = LABEL_TRUST_SYNTHETIC
         provenance = "synthetic_generator"
         label_conf = 1.0
-        session.ground_truth_label = analyst_label
         session.label_trust = LABEL_TRUST_SYNTHETIC
         session.label_provenance = "synthetic_generator"
         session.label_confidence = 1.0
-        session.label_verified_at = now
     elif (
         notes_str.startswith("certain_runner_label|")
         and admin.is_super_admin

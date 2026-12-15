@@ -169,6 +169,11 @@ _invite_limiter = SharedSlidingWindowLimiter(
     window_sec=3600.0,
     mirror_to_db=True,
 )
+_signup_limiter = SharedSlidingWindowLimiter(
+    namespace="auth_signup",
+    window_sec=3600.0,
+    mirror_to_db=True,
+)
 _mfa_verify_limiter = SharedSlidingWindowLimiter(
     namespace="auth_mfa_verify",
     window_sec=300.0,
@@ -181,7 +186,7 @@ _mfa_verify_limiter = SharedSlidingWindowLimiter(
 
 def generate_site_api_key() -> str:
     """Generates a high-entropy per-site API key."""
-    return f"ws_live_{secrets.token_urlsafe(24)}"
+    return f"st_live_{secrets.token_urlsafe(24)}"
 
 
 def hash_site_api_key(raw_key: str) -> str:
@@ -192,7 +197,7 @@ def hash_site_api_key(raw_key: str) -> str:
 def mask_site_api_key(raw_key: Optional[str]) -> str:
     """Formats a non-reversible masked preview of a site API key."""
     if not raw_key:
-        return "ws_live_••••••••••••"
+        return "st_live_••••••••••••"
     if len(raw_key) <= 14:
         return f"{raw_key[:4]}••••"
     return f"{raw_key[:10]}••••{raw_key[-4:]}"
@@ -435,6 +440,11 @@ def _has_active_db_password_users() -> bool:
         return False
     finally:
         db.close()
+
+
+def session_signing_configured() -> bool:
+    """True when session cookies can be signed (fail-closed otherwise)."""
+    return _session_signing_secret() is not None
 
 
 def password_login_configured() -> bool:

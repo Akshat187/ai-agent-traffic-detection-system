@@ -5,14 +5,19 @@ Device Sessions, and Scoped Audit Log Endpoints.
 
 from __future__ import annotations
 
+import ipaddress
+import re
 import uuid
+from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+import httpx
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from apps.api.auth import (
@@ -25,6 +30,7 @@ from apps.api.auth import (
     _login_failure_limiter,
     _mfa_verify_limiter,
     _password_reset_limiter,
+    _signup_limiter,
     _strict_super_admin_mfa,
     admin_auth_configured,
     authenticate_connection,
@@ -38,15 +44,19 @@ from apps.api.auth import (
     generate_mfa_secret,
     generate_opaque_token,
     generate_recovery_codes,
+    generate_site_api_key,
     hash_opaque_token,
+    hash_site_api_key,
     hash_password,
     is_cookie_secure,
+    mask_site_api_key,
     normalize_email,
     password_login_configured,
     record_audit_log,
     require_admin,
     require_mfa_session_or_full,
     require_permission,
+    session_signing_configured,
     revoke_all_user_sessions,
     revoke_session_token,
     revoke_user_session,
@@ -56,11 +66,17 @@ from apps.api.auth import (
     verify_totp_code,
 )
 from apps.api.config import settings
-from apps.api.mailer import send_auth_email
-from apps.api.security import resolve_public_origin
+from apps.api.mailer import email_delivery_configured, send_auth_email
+from apps.api.security import (
+    ownership_dns_name,
+    ownership_txt_value,
+    resolve_public_origin,
+    validate_allowed_origins,
+)
 from packages.database.db import get_db
 from packages.database.models import (
     AdminAuditLog,
+    EmailVerificationToken,
     PasswordResetToken,
     RoleRecord,
     SiteRecord,
@@ -69,7 +85,12 @@ from packages.database.models import (
     UserSession,
     UserSiteAccess,
 )
-from packages.database.rbac_seed import ROLE_SUPER_ADMIN
+from packages.database.rbac_seed import (
+    ROLE_IDS,
+    ROLE_SUPER_ADMIN,
+    ROLE_VIEWER,
+    ensure_default_rbac_seeded,
+)
 from packages.database.schemas import (
     AcceptInviteRequest,
     AuditLogEntryResponse,
@@ -79,6 +100,7 @@ from packages.database.schemas import (
     MfaDisableRequest,
     MfaVerifyRequest,
     PasswordChangeRequest,
+    PublicSignupRequest,
     ProfileUpdateRequest,
     ResetPasswordRequest,
     UserSessionSummaryResponse,
@@ -128,6 +150,737 @@ def _set_session_cookie(
 class AdminLoginRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=255)
     password: str = Field(..., min_length=1, max_length=256)
+
+
+_RESERVED_USERNAMES = frozenset(
+    {"admin", "administrator", "super_admin", "superadmin", "root", "system",
+     "sentineltrace", "support", "security"}
+)
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,63}$")
+SIGNUP_TERMS_VERSION = "2026-12-15"
+_PENDING_EMAIL_STATUS = "pending_email_verification"
+
+
+def signup_protection_state() -> Dict[str, Any]:
+    """Effective public sign-up protections.
+
+    Production is fail-closed: email verification, CAPTCHA and DNS site
+    ownership are required even if an operator sets a relax flag. Outside
+    production, email verification/ownership may be explicitly relaxed for
+    local demos, and CAPTCHA is enforced whenever it is configured.
+    """
+    production = settings.APP_ENV in ("production", "prod")
+    captcha_configured = bool(
+        settings.SIGNUP_CAPTCHA_PROVIDER == "turnstile"
+        and settings.SIGNUP_CAPTCHA_SITE_KEY
+        and settings.SIGNUP_CAPTCHA_SECRET_KEY
+    )
+    require_email = True if production else bool(
+        settings.SIGNUP_REQUIRE_EMAIL_VERIFICATION
+    )
+    require_ownership = True if production else bool(
+        settings.SIGNUP_REQUIRE_SITE_OWNERSHIP
+    )
+    captcha_required = production or captcha_configured
+    unavailable_reason = None
+    if settings.PUBLIC_SIGNUP_ENABLED:
+        if require_email and not email_delivery_configured():
+            unavailable_reason = (
+                "Public sign-up is temporarily unavailable because email "
+                "verification delivery is not configured."
+            )
+        elif captcha_required and not captcha_configured:
+            unavailable_reason = (
+                "Public sign-up is temporarily unavailable because CAPTCHA "
+                "is not configured."
+            )
+    return {
+        "production": production,
+        "require_email_verification": require_email,
+        "require_site_ownership": require_ownership,
+        "captcha_required": captcha_required,
+        "captcha_configured": captcha_configured,
+        "captcha_provider": settings.SIGNUP_CAPTCHA_PROVIDER if captcha_configured else "",
+        "captcha_site_key": settings.SIGNUP_CAPTCHA_SITE_KEY if captcha_configured else "",
+        "available": bool(settings.PUBLIC_SIGNUP_ENABLED and not unavailable_reason),
+        "unavailable_reason": unavailable_reason,
+    }
+
+
+def _verify_signup_captcha(token: Optional[str], client_ip: str) -> bool:
+    """Verify a Turnstile token server-side; every failure is closed."""
+    if not token:
+        return False
+    try:
+        with httpx.Client(follow_redirects=False, timeout=5.0, trust_env=False) as client:
+            resp = client.post(
+                "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+                data={
+                    "secret": settings.SIGNUP_CAPTCHA_SECRET_KEY,
+                    "response": token,
+                    "remoteip": client_ip,
+                },
+            )
+        if resp.status_code != 200:
+            return False
+        return resp.json().get("success") is True
+    except Exception:
+        return False
+
+
+def _validate_signup_website_origin(raw_origin: str, *, production: bool) -> tuple[str, bool]:
+    """One explicit website origin; returns (origin, is_local)."""
+    if "," in (raw_origin or ""):
+        raise HTTPException(
+            status_code=422,
+            detail="Enter one website address only, for example https://example.com.",
+        )
+    try:
+        origin = validate_allowed_origins(raw_origin)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    parsed = urlparse(origin)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    is_local = host in ("localhost", "127.0.0.1", "::1")
+    if parsed.scheme not in ("https", "http"):
+        raise HTTPException(
+            status_code=422,
+            detail="Website origin must be an explicit https:// origin.",
+        )
+    if parsed.scheme == "http" and not is_local:
+        raise HTTPException(
+            status_code=422,
+            detail="Website origin must use https:// (http:// is allowed only for localhost development).",
+        )
+    if production and is_local:
+        raise HTTPException(
+            status_code=422,
+            detail="Localhost websites cannot be registered in production.",
+        )
+    if not is_local:
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+        if ip is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="Register a domain name, not an IP address, so ownership can be verified by DNS.",
+            )
+        if "." not in host or host.endswith(
+            (".local", ".internal", ".invalid", ".test", ".example", ".home", ".lan")
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Website origin must be a public domain name.",
+            )
+        if production and (
+            host in ("example.com", "example.org", "example.net")
+            or host.endswith((".example.com", ".example.org", ".example.net"))
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Example domains cannot be registered in production.",
+            )
+    platform_origins = {
+        (settings.PUBLIC_BASE_URL or "").strip().rstrip("/").lower(),
+        *(
+            item.strip().rstrip("/").lower()
+            for item in (settings.DEFAULT_SITE_ALLOWED_ORIGINS or "").split(",")
+            if item.strip()
+        ),
+    }
+    if origin.lower() in platform_origins:
+        raise HTTPException(
+            status_code=422,
+            detail="That website is the SentinelTrace platform itself and cannot be claimed as a customer site.",
+        )
+    return origin, is_local
+
+
+def _ownership_instructions(site: SiteRecord, raw_token: Optional[str]) -> Dict[str, Any]:
+    dns_name = ownership_dns_name(site.allowed_origins)
+    return {
+        "ownership_status": site.ownership_status,
+        "ownership_dns_name": dns_name,
+        "ownership_dns_type": "TXT" if dns_name else None,
+        "ownership_dns_value": ownership_txt_value(raw_token) if raw_token and dns_name else None,
+        "ownership_note": (
+            "Add this DNS TXT record, then use Verify ownership in the "
+            "dashboard. Telemetry stays blocked until ownership is verified."
+            if site.ownership_status == "pending"
+            else None
+        ),
+    }
+
+
+def _issue_email_verification(
+    db: Session, user: UserRecord, request: Request
+) -> tuple[str, int]:
+    now = _utcnow()
+    db.query(EmailVerificationToken).filter(
+        EmailVerificationToken.user_id == user.id,
+        EmailVerificationToken.used_at.is_(None),
+    ).update({EmailVerificationToken.used_at: now}, synchronize_session=False)
+    raw_token = generate_opaque_token()
+    ttl_hours = max(1, int(settings.SIGNUP_EMAIL_VERIFICATION_TTL_HOURS))
+    db.add(
+        EmailVerificationToken(
+            id=f"evt_{uuid.uuid4().hex[:16]}",
+            user_id=user.id,
+            token_hash=hash_opaque_token(raw_token),
+            expires_at=now + timedelta(hours=ttl_hours),
+            requested_ip=extract_client_ip(request)[:64],
+            created_at=now,
+        )
+    )
+    return raw_token, ttl_hours
+
+
+def _send_email_verification(
+    email: str, public_origin: str, raw_token: str, ttl_hours: int
+) -> Dict[str, Any]:
+    verify_url = f"{public_origin}/verify-email?token={raw_token}"
+    return send_auth_email(
+        to_email=email,
+        subject="Verify your SentinelTrace account",
+        text_body=(
+            "Welcome to SentinelTrace.\n\n"
+            f"Verify your email address within {ttl_hours} hours:\n{verify_url}\n\n"
+            "After verification, sign in and complete DNS ownership "
+            "verification for your website before telemetry is accepted.\n\n"
+            "If you did not create this account, ignore this message."
+        ),
+        metadata={
+            "kind": "email_verification",
+            "verify_url": verify_url,
+            "token": raw_token,
+        },
+    )
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(..., min_length=10, max_length=512)
+
+
+class ResendVerificationRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+
+
+@auth_router.post("/signup", status_code=status.HTTP_201_CREATED)
+def public_signup(
+    payload: PublicSignupRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Creates a public self-service account.
+
+    Security contract: the role is always ``viewer`` (read-only), the
+    account gets access to exactly one newly created site (its own), it
+    cannot invite users and never has all-sites access. Role/scope fields
+    are rejected by the schema. In production the account stays pending
+    until email verification, CAPTCHA must pass, and the site stays
+    inactive until DNS ownership proof succeeds.
+    """
+    if not settings.PUBLIC_SIGNUP_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public sign-up is disabled on this server.",
+        )
+    if not session_signing_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication is not configured on this server.",
+        )
+    protections = signup_protection_state()
+    if protections["unavailable_reason"]:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=protections["unavailable_reason"],
+        )
+
+    client_ip = extract_client_ip(request)
+    try:
+        email = normalize_email(payload.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    # Rate-limit before CAPTCHA, hashing or existence checks, per IP and
+    # per target email, so sign-up cannot be used for mass account
+    # creation or fast account enumeration.
+    ip_key = f"ip:{client_ip}"
+    email_key = f"email:{email}"
+    if _signup_limiter.is_limited(
+        ip_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS
+    ) or _signup_limiter.is_limited(email_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many sign-up attempts. Please wait and try again.",
+        )
+    _signup_limiter.hit(ip_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS)
+    _signup_limiter.hit(email_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS)
+
+    if (payload.company_website or "").strip():
+        # Honeypot filled: answer like a pending registration, create nothing.
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "created": False,
+                "accepted": True,
+                "authenticated": False,
+                "verification_required": True,
+                "message": "Check your email to verify your account.",
+            },
+        )
+    if not payload.accept_terms:
+        raise HTTPException(
+            status_code=422,
+            detail="You must accept the Terms and Privacy Policy to create an account.",
+        )
+    if protections["captcha_required"] and not _verify_signup_captcha(
+        payload.captcha_token, client_ip
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="CAPTCHA verification failed. Please try again.",
+        )
+
+    full_name = " ".join(payload.full_name.split())
+    website_name = " ".join(payload.website_name.split())
+    if not full_name or not website_name:
+        raise HTTPException(status_code=422, detail="Name and website name are required.")
+
+    username = (payload.username or "").strip() or None
+    if username is not None:
+        if not _USERNAME_RE.match(username):
+            raise HTTPException(
+                status_code=422,
+                detail="Username must be 3-64 characters using letters, numbers, '.', '_' or '-'.",
+            )
+        if username.lower() in _RESERVED_USERNAMES:
+            raise HTTPException(status_code=422, detail="That username is reserved.")
+
+    try:
+        validate_password_strength(payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if payload.password.lower() in (email, (username or "").lower()):
+        raise HTTPException(
+            status_code=422, detail="Password must not match your email or username."
+        )
+
+    allowed_origin, is_local_origin = _validate_signup_website_origin(
+        payload.website_origin, production=bool(protections["production"])
+    )
+    require_email = bool(protections["require_email_verification"])
+    require_ownership = bool(protections["require_site_ownership"]) and not is_local_origin
+    public_origin = _public_origin(request) if require_email else None
+
+    ensure_default_rbac_seeded(db)
+    existing_email_user = (
+        db.query(UserRecord)
+        .filter(func.lower(UserRecord.email) == email)
+        .first()
+    )
+    if (
+        existing_email_user is not None
+        and existing_email_user.status == _PENDING_EMAIL_STATUS
+        and require_email
+        and public_origin
+    ):
+        # A pending registration must not lock the real mailbox owner out:
+        # resend verification and answer generically.
+        raw_token, ttl_hours = _issue_email_verification(
+            db, existing_email_user, request
+        )
+        record_audit_log(
+            db,
+            actor=existing_email_user.username or existing_email_user.email,
+            actor_user_id=existing_email_user.id,
+            auth_method="public_signup",
+            action="user.signup.verification_resent",
+            target_type="user",
+            target_id=existing_email_user.id,
+            target_user_id=existing_email_user.id,
+            client_ip=client_ip,
+            user_agent=request.headers.get("user-agent"),
+        )
+        db.commit()
+        _send_email_verification(email, public_origin, raw_token, ttl_hours)
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "created": False,
+                "accepted": True,
+                "authenticated": False,
+                "verification_required": True,
+                "message": "Check your email to verify your account.",
+            },
+        )
+
+    conflict = (
+        db.query(UserRecord.id)
+        .filter(
+            or_(
+                func.lower(UserRecord.email) == email,
+                func.lower(UserRecord.username) == (username or "").lower()
+                if username
+                else func.lower(UserRecord.email) == email,
+            )
+        )
+        .first()
+    )
+    pending_invite = (
+        db.query(UserInvitation.id)
+        .filter(
+            func.lower(UserInvitation.email) == email,
+            UserInvitation.status == "pending",
+            UserInvitation.expires_at > _utcnow(),
+        )
+        .first()
+    )
+    if conflict or pending_invite:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email or username already exists. Try signing in.",
+        )
+
+    now = _utcnow()
+    user = UserRecord(
+        id=f"usr_{uuid.uuid4().hex[:16]}",
+        email=email,
+        username=username,
+        full_name=full_name,
+        password_hash=hash_password(payload.password),
+        role_id=ROLE_IDS[ROLE_VIEWER],
+        status=_PENDING_EMAIL_STATUS if require_email else "active",
+        all_sites_access=False,
+        can_invite_users=False,
+        is_system_owner=False,
+        is_env_bootstrapped=False,
+        mfa_enabled=False,
+        mfa_required=False,
+        token_version=1,
+        password_changed_at=now,
+        invited_by_user_id=None,
+        email_verified_at=None,
+        terms_accepted_at=now,
+        terms_version=SIGNUP_TERMS_VERSION,
+        created_at=now,
+        updated_at=now,
+        last_login_at=None if require_email else now,
+        last_login_ip=client_ip[:64] if client_ip else None,
+    )
+    site_id = f"site_{uuid.uuid4().hex[:12]}"
+    raw_site_key = generate_site_api_key()
+    raw_ownership_token = generate_opaque_token() if require_ownership else None
+    site = SiteRecord(
+        site_id=site_id,
+        name=website_name,
+        allowed_origins=allowed_origin,
+        api_key=None,
+        api_key_hash=hash_site_api_key(raw_site_key),
+        api_key_prefix=mask_site_api_key(raw_site_key),
+        webhook_url=None,
+        risk_threshold=80,
+        enforcement_mode="monitor",
+        is_active=not require_ownership,
+        created_by_user_id=user.id,
+        ownership_status=(
+            "pending" if require_ownership
+            else "not_required_local" if is_local_origin
+            else "not_required"
+        ),
+        ownership_verified_at=None,
+        ownership_token_hash=(
+            hash_opaque_token(raw_ownership_token) if raw_ownership_token else None
+        ),
+        ownership_token_created_at=now if raw_ownership_token else None,
+        created_at=now,
+    )
+    session_token = None
+    ttl = _env_session_ttl()
+    exp_ts = None
+    verification_token = None
+    verification_ttl_hours = None
+    try:
+        db.add(user)
+        db.add(site)
+        db.flush()
+        db.add(
+            UserSiteAccess(
+                user_id=user.id,
+                site_id=site_id,
+                granted_by_user_id=user.id,
+                created_at=now,
+            )
+        )
+        if require_email:
+            verification_token, verification_ttl_hours = _issue_email_verification(
+                db, user, request
+            )
+        else:
+            _sess_row, session_token, exp_ts = create_user_session(
+                db, user, request, ttl_seconds=ttl,
+                mfa_verified=False, is_mfa_pending=False,
+            )
+        record_audit_log(
+            db,
+            actor=user.username or user.email,
+            actor_user_id=user.id,
+            auth_method="public_signup",
+            action="user.signup.created",
+            target_type="user",
+            target_id=user.id,
+            target_user_id=user.id,
+            details={
+                "role": ROLE_VIEWER,
+                "site_id": site_id,
+                "email_verification_required": require_email,
+                "ownership_status": site.ownership_status,
+                "terms_version": SIGNUP_TERMS_VERSION,
+            },
+            client_ip=client_ip,
+            user_agent=request.headers.get("user-agent"),
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email or username already exists. Try signing in.",
+        )
+
+    if require_email:
+        mail_result = _send_email_verification(
+            email,
+            public_origin or "",
+            verification_token or "",
+            int(verification_ttl_hours or 24),
+        )
+        return JSONResponse(
+            status_code=status.HTTP_201_CREATED,
+            content={
+                "created": True,
+                "authenticated": False,
+                "verification_required": True,
+                "email": user.email,
+                "role": ROLE_VIEWER,
+                "site_name": website_name,
+                "ownership_status": site.ownership_status,
+                "email_delivery": mail_result.get("transport"),
+                "message": (
+                    "Check your email to verify your account. After "
+                    "verification, complete DNS ownership verification "
+                    "for your website in the dashboard."
+                ),
+            },
+        )
+
+    origin = resolve_public_origin(
+        request,
+        public_base_url=settings.PUBLIC_BASE_URL,
+        trust_proxy_headers=settings.TRUST_PROXY_HEADERS,
+    ) or "https://your-sentineltrace-origin"
+    resp = JSONResponse(
+        status_code=status.HTTP_201_CREATED,
+        content={
+            "created": True,
+            "authenticated": True,
+            "verification_required": False,
+            "user_id": user.id,
+            "email": user.email,
+            "username": user.username,
+            "full_name": user.full_name,
+            "role": ROLE_VIEWER,
+            "site_id": site_id,
+            "site_name": website_name,
+            "embed_snippet": (
+                f'<script src="{origin.rstrip("/")}/sentinel.js" '
+                f'data-site-id="{site_id}" data-task="general" '
+                'data-require-consent="true" async></script>'
+            ),
+            **_ownership_instructions(site, raw_ownership_token),
+            "expires_at": exp_ts,
+        },
+    )
+    if session_token:
+        _set_session_cookie(resp, request, session_token, ttl)
+    return resp
+
+
+@auth_router.post("/verify-email")
+def verify_email(
+    payload: VerifyEmailRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Consume a single-use email-verification token and sign the user in."""
+    client_ip = extract_client_ip(request)
+    verify_key = f"verify:{client_ip}"
+    max_attempts = max(5, settings.AUTH_SIGNUP_MAX_ATTEMPTS * 2)
+    if _signup_limiter.is_limited(verify_key, max_attempts):
+        raise HTTPException(
+            status_code=429, detail="Too many verification attempts. Please wait."
+        )
+    _signup_limiter.hit(verify_key, max_attempts)
+
+    now = _utcnow()
+    token_row = (
+        db.query(EmailVerificationToken)
+        .filter(EmailVerificationToken.token_hash == hash_opaque_token(payload.token.strip()))
+        .first()
+    )
+    if token_row is None:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification link.")
+    if token_row.used_at is not None:
+        raise HTTPException(status_code=410, detail="This verification link has already been used.")
+    if token_row.expires_at <= now:
+        raise HTTPException(status_code=410, detail="This verification link has expired. Request a new one.")
+
+    claimed = (
+        db.query(EmailVerificationToken)
+        .filter(
+            EmailVerificationToken.id == token_row.id,
+            EmailVerificationToken.used_at.is_(None),
+            EmailVerificationToken.expires_at > now,
+        )
+        .update({EmailVerificationToken.used_at: now}, synchronize_session=False)
+    )
+    if claimed != 1:
+        db.rollback()
+        raise HTTPException(status_code=410, detail="This verification link has already been used or expired.")
+
+    user = db.query(UserRecord).filter(UserRecord.id == token_row.user_id).first()
+    if user is None or user.status != _PENDING_EMAIL_STATUS:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="This account cannot be verified.")
+    user.status = "active"
+    user.email_verified_at = now
+    user.last_login_at = now
+    user.last_login_ip = client_ip[:64] if client_ip else None
+    user.updated_at = now
+    db.query(EmailVerificationToken).filter(
+        EmailVerificationToken.user_id == user.id,
+        EmailVerificationToken.used_at.is_(None),
+    ).update({EmailVerificationToken.used_at: now}, synchronize_session=False)
+
+    site = (
+        db.query(SiteRecord)
+        .filter(SiteRecord.created_by_user_id == user.id)
+        .order_by(SiteRecord.created_at.asc())
+        .first()
+    )
+    raw_ownership_token = None
+    if site is not None and site.ownership_status == "pending":
+        # Rotate so the value returned now is the only live ownership token.
+        raw_ownership_token = generate_opaque_token()
+        site.ownership_token_hash = hash_opaque_token(raw_ownership_token)
+        site.ownership_token_created_at = now
+
+    ttl = _env_session_ttl()
+    _sess_row, session_token, exp_ts = create_user_session(
+        db, user, request, ttl_seconds=ttl,
+        mfa_verified=False, is_mfa_pending=False,
+    )
+    record_audit_log(
+        db,
+        actor=user.username or user.email,
+        actor_user_id=user.id,
+        auth_method="public_signup",
+        action="user.signup.email_verified",
+        target_type="user",
+        target_id=user.id,
+        target_user_id=user.id,
+        details={"site_id": site.site_id if site else None},
+        client_ip=client_ip,
+        user_agent=request.headers.get("user-agent"),
+    )
+    db.commit()
+
+    origin = resolve_public_origin(
+        request,
+        public_base_url=settings.PUBLIC_BASE_URL,
+        trust_proxy_headers=settings.TRUST_PROXY_HEADERS,
+    ) or "https://your-sentineltrace-origin"
+    content: Dict[str, Any] = {
+        "verified": True,
+        "authenticated": True,
+        "user_id": user.id,
+        "email": user.email,
+        "role": ROLE_VIEWER,
+        "expires_at": exp_ts,
+    }
+    if site is not None:
+        content.update(
+            {
+                "site_id": site.site_id,
+                "site_name": site.name,
+                "embed_snippet": (
+                    f'<script src="{origin.rstrip("/")}/sentinel.js" '
+                    f'data-site-id="{site.site_id}" data-task="general" '
+                    'data-require-consent="true" async></script>'
+                ),
+                **_ownership_instructions(site, raw_ownership_token),
+            }
+        )
+    resp = JSONResponse(content=content)
+    _set_session_cookie(resp, request, session_token, ttl)
+    return resp
+
+
+@auth_router.post("/resend-verification")
+def resend_verification(
+    payload: ResendVerificationRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Resend email verification with a uniform, non-enumerating response."""
+    public_origin = _public_origin(request)
+    client_ip = extract_client_ip(request)
+    try:
+        email = normalize_email(payload.email)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Please enter a valid email address.")
+    if _signup_limiter.is_limited(
+        f"resend-ip:{client_ip}", settings.AUTH_SIGNUP_MAX_ATTEMPTS
+    ) or _signup_limiter.is_limited(
+        f"resend-email:{email}", settings.AUTH_SIGNUP_MAX_ATTEMPTS
+    ):
+        raise HTTPException(
+            status_code=429, detail="Too many verification requests. Please wait."
+        )
+    _signup_limiter.hit(f"resend-ip:{client_ip}", settings.AUTH_SIGNUP_MAX_ATTEMPTS)
+    _signup_limiter.hit(f"resend-email:{email}", settings.AUTH_SIGNUP_MAX_ATTEMPTS)
+
+    user = (
+        db.query(UserRecord)
+        .filter(
+            func.lower(UserRecord.email) == email,
+            UserRecord.status == _PENDING_EMAIL_STATUS,
+        )
+        .first()
+    )
+    if user is not None and email_delivery_configured():
+        raw_token, ttl_hours = _issue_email_verification(db, user, request)
+        record_audit_log(
+            db,
+            actor=user.username or user.email,
+            actor_user_id=user.id,
+            auth_method="public_signup",
+            action="user.signup.verification_resent",
+            target_type="user",
+            target_id=user.id,
+            target_user_id=user.id,
+            client_ip=client_ip,
+            user_agent=request.headers.get("user-agent"),
+        )
+        db.commit()
+        _send_email_verification(email, public_origin, raw_token, ttl_hours)
+    return {
+        "accepted": True,
+        "message": "If that email has a pending SentinelTrace account, a verification link has been sent.",
+    }
 
 
 @auth_router.post("/login")
@@ -693,8 +1446,14 @@ def admin_logout(request: Request, db: Session = Depends(get_db)):
 @auth_router.get("/me")
 def admin_me(
     principal: AdminPrincipal = Depends(require_mfa_session_or_full),
+    db: Session = Depends(get_db),
 ):
     """Returns identity, role, permissions, MFA state, and site scope for the current caller."""
+    user_row = (
+        db.query(UserRecord).filter(UserRecord.id == principal.user_id).first()
+        if principal.user_id
+        else None
+    )
     return {
         "authenticated": not principal.is_mfa_pending,
         "mfa_pending": principal.is_mfa_pending,
@@ -716,6 +1475,8 @@ def admin_me(
         "mfa_setup_required": principal.mfa_setup_required,
         "mfa_enforced": _strict_super_admin_mfa(),
         "is_system_owner": principal.is_system_owner,
+        "email_verified": bool(user_row and user_row.email_verified_at),
+        "terms_version": user_row.terms_version if user_row else None,
         "session_id": principal.session_id,
         "auth_method": principal.auth_method,
     }
@@ -749,13 +1510,19 @@ def update_profile(
 
     if payload.username is not None:
         cleaned_uname = payload.username.strip()
-        if len(cleaned_uname) < 2:
+        if not _USERNAME_RE.match(cleaned_uname):
             raise HTTPException(
-                status_code=422, detail="username must be at least 2 characters."
+                status_code=422,
+                detail="Username must be 3-64 characters using letters, numbers, '.', '_' or '-'.",
             )
+        if cleaned_uname.lower() in _RESERVED_USERNAMES:
+            raise HTTPException(status_code=422, detail="That username is reserved.")
         conflict = (
             db.query(UserRecord.id)
-            .filter(UserRecord.username == cleaned_uname, UserRecord.id != user.id)
+            .filter(
+                func.lower(UserRecord.username) == cleaned_uname.lower(),
+                UserRecord.id != user.id,
+            )
             .first()
         )
         if conflict:

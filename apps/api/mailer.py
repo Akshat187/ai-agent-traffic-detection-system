@@ -28,6 +28,15 @@ def is_smtp_configured() -> bool:
     return bool(os.getenv("SMTP_HOST", "").strip())
 
 
+def email_delivery_configured() -> bool:
+    """True when verification mail can actually leave the process.
+
+    A registered test sink counts for automated tests; production must
+    configure SMTP. The fallback logger never counts as delivery.
+    """
+    return is_smtp_configured() or _TEST_MAIL_SINK is not None
+
+
 def send_auth_email(
     *,
     to_email: str,
@@ -56,6 +65,10 @@ def send_auth_email(
 
     host = os.getenv("SMTP_HOST", "").strip()
     if not host:
+        if _TEST_MAIL_SINK is not None:
+            # Captured for tests, but not actually delivered; invite/reset
+            # fallback semantics must remain unchanged when SMTP is unset.
+            return {"delivered": False, "transport": "test_sink", "captured": True}
         logger.info("auth_email_fallback to=%s subject=%s", to_email, subject)
         return {"delivered": False, "transport": "fallback_link"}
 

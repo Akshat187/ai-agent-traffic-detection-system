@@ -92,7 +92,8 @@ Dev-split synthetic traces are marked `is_synthetic=True`; legacy `data/benchmar
 | Audit Milestone / Split | Layer-2 ML Acc | 5-Layer Engine Acc | Notes |
 | :--- | :---: | :---: | :--- |
 | Pre-fix 26-feature baseline (`RandomForest`) | 56.25% (initial real dev) / 37.50% (`ExtraTrees` 26f) | — | Zero real-data generalization due to raw kinematic/timing simulator artifacts |
-| +Vetted 50 features (`ExtraTrees`) | **93.48% (43/46)** (`data/real/dev`) | **93.48% (43/46)** | Train/eval visitor and exact feature-vector overlap audited by `scripts/check_leakage.py` (incl. `data/benchmarks/` vs training); real captures are Playwright/Selenium/UC (10 runners × 3 tasks) |
+| +Vetted 50 features (`ExtraTrees`) milestone | **93.48% (43/46)** (`data/real/dev`) | **93.48% (43/46)** | Historical milestone before later stealth-humaniser fixes. Train/eval visitor and exact feature-vector overlap audited by `scripts/check_leakage.py` (incl. `data/benchmarks/` vs training); real captures are Playwright/Selenium/UC (10 runners × 3 tasks) |
+| Later detection fixes (current README figure) | — | **97.83% (45/46)** (`data/real/dev`) | Current 5-layer result after diluted synthetic-input / ghost-cursor handling; still automation-only, not real-human accuracy. |
 | Frozen real bots (`data/real/test`) | **93.33% (14/15)** | **93.33% (14/15)** | SHA-256 frozen split across all 10 automation runners (`TRADITIONAL_AUTOMATION` only, small n) |
 | Latest 18-subtype LOSO mean (`data/loso_report.json`) | **89.14%** | **94.64%** | Evaluated strictly holding out each behavioral subtype during training |
 

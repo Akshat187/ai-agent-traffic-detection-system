@@ -19,6 +19,7 @@ from apps.api.security import (
     WebhookValidationError,
     redact_url_for_log,
     send_safe_webhook,
+    clear_ingest_origin_cache,
     validate_allowed_origins,
     validate_webhook_url,
 )
@@ -113,6 +114,7 @@ def test_ingest_preflight_blocks_evil_origin_when_no_site_is_wildcard(client, db
         ext.allowed_origins = "chrome-extension://*"
         ext.is_active = True
         db_session.commit()
+        clear_ingest_origin_cache()
 
         evil_opt = client.options(
             "/api/v1/sessions",
@@ -121,6 +123,15 @@ def test_ingest_preflight_blocks_evil_origin_when_no_site_is_wildcard(client, db
         assert evil_opt.status_code == 403
         assert "access-control-allow-origin" not in evil_opt.headers
 
+        wildcard_ext_opt = client.options(
+            "/api/v1/sessions",
+            headers={"Origin": "chrome-extension://abcdefghijklmnop", "Access-Control-Request-Method": "POST"},
+        )
+        assert wildcard_ext_opt.status_code == 403
+
+        ext.allowed_origins = "chrome-extension://abcdefghijklmnop"
+        db_session.commit()
+        clear_ingest_origin_cache()
         ext_opt = client.options(
             "/api/v1/sessions",
             headers={"Origin": "chrome-extension://abcdefghijklmnop", "Access-Control-Request-Method": "POST"},
@@ -131,6 +142,7 @@ def test_ingest_preflight_blocks_evil_origin_when_no_site_is_wildcard(client, db
         ext.allowed_origins = orig_e
         ext.is_active = orig_active
         db_session.commit()
+        clear_ingest_origin_cache()
 
 
 def test_demo_seeding_disabled_by_default_and_analytics_exclude_synthetic(client, db_session, monkeypatch, tmp_path):

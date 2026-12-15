@@ -113,12 +113,12 @@ def setup_test_database(test_db_path):
             {
                 "site_id": settings.DEFAULT_SITE_ID,
                 "name": "Meridian Honey-Suite (Official)",
-                "allowed_origins": "*",
+                "allowed_origins": "http://localhost:8000,http://127.0.0.1:8000",
                 "is_active": True,
             },
             {
                 "site_id": settings.EXTENSION_SITE_ID,
-                "name": "WebSense Chrome Extension",
+                "name": "SentinelTrace Chrome Extension",
                 "allowed_origins": "chrome-extension://testextension",
                 "is_active": True,
             },

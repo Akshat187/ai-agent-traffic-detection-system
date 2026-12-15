@@ -69,7 +69,7 @@ Still dashboard/owner steps config as code cannot do:
   the new version. Startup also runs additive, lock-guarded
   `create_all` + column/index backfill and stamps the Alembic revision —
   idempotent, but it is not a substitute for reviewing migrations.
-  Head on `main` is `0006_observability_alerts`.
+  Head on `main` is `0007_signup_ownership`.
 - Rollback: redeploy the previous image tag. If the release ran a
   migration, check its downgrade first (`alembic downgrade <rev>` can be
   destructive — the backup from step 5 is the real rollback). Model
@@ -220,3 +220,16 @@ DRILL_DATABASE_URL=postgresql://.../sentineltrace_drill \
 DRILL_RESTORE_URL=postgresql://.../sentineltrace_drill_restore \
 REDIS_URL=redis://... python scripts/verify_deployment_drill.py
 ```
+
+### Public sign-up launch gate
+
+Before enabling public registration in production, run Alembic migration
+`0007_signup_ownership`, configure SMTP with a public-domain
+`SMTP_FROM_EMAIL`, and configure Cloudflare Turnstile
+(`SIGNUP_CAPTCHA_PROVIDER=turnstile`, site key, and secret key). Production
+startup validation fails if public sign-up is enabled without email
+verification, DNS ownership proof, SMTP, or Turnstile. Set
+`PUBLIC_SIGNUP_ENABLED=false` to deploy without public registration.
+Existing wildcard-only customer sites are tightened/deactivated on startup;
+replace `*` or `chrome-extension://*` with explicit origins. New site keys use
+`st_live_`; existing `ws_live_` keys remain valid until rotated.

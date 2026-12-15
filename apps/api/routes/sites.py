@@ -6,6 +6,7 @@ Allows multi-site isolation, CORS verification, and telemetry segregation.
 import html
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
@@ -16,20 +17,26 @@ from apps.api.auth import (
     assert_site_access,
     extract_client_ip,
     filter_site_scope,
+    generate_opaque_token,
     generate_site_api_key,
+    hash_opaque_token,
     hash_site_api_key,
     mask_site_api_key,
     record_audit_log,
+    require_admin,
     require_permission,
 )
 from apps.api.config import settings
 from apps.api.security import (
     WebhookValidationError,
     clear_ingest_origin_cache,
+    ownership_dns_name,
+    ownership_txt_value,
     resolve_bool_setting,
     resolve_public_origin,
     validate_allowed_origins,
     validate_webhook_url,
+    verify_site_ownership_dns,
 )
 from apps.api.webhooks import (
     dispatch_specific_delivery,
@@ -47,6 +54,16 @@ from packages.database.schemas import (
 )
 
 router = APIRouter(prefix="/api/v1/sites", tags=["Sites"])
+
+from apps.api.distributed import SharedSlidingWindowLimiter
+
+_ownership_verify_limiter = SharedSlidingWindowLimiter(
+    namespace="site_ownership_verify", window_sec=60.0
+)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _resolve_public_origin(request: Optional[Request] = None) -> str:
@@ -73,7 +90,7 @@ def build_embed_snippet(site_id: str, origin: str, task: str = "general") -> str
     return (
         f'<script src="{safe_origin}/sentinel.js" '
         f'data-site-id="{safe_site_id}" '
-        f'data-task="{safe_task}" async></script>'
+        f'data-task="{safe_task}" data-require-consent="true" async></script>'
     )
 
 
@@ -93,7 +110,7 @@ def _site_to_response(
     preview = None
     if include_admin_secrets:
         preview = site.api_key_prefix or (
-            mask_site_api_key(site.api_key) if site.api_key else "ws_live_••••••••••••"
+            mask_site_api_key(site.api_key) if site.api_key else "st_live_••••••••••••"
         )
     return SiteResponse(
         site_id=site.site_id,
@@ -105,6 +122,15 @@ def _site_to_response(
         risk_threshold=site.risk_threshold if site.risk_threshold is not None else 80,
         enforcement_mode=site.enforcement_mode or "monitor",
         is_active=site.is_active,
+        ownership_status=getattr(site, "ownership_status", None) or "legacy_unverified",
+        ownership_verified_at=(
+            site.ownership_verified_at.isoformat()
+            if getattr(site, "ownership_verified_at", None)
+            else None
+        ),
+        ownership_dns_name=ownership_dns_name(
+            (site.allowed_origins or "").split(",")[0].strip()
+        ),
         created_at=site.created_at.isoformat() if site.created_at else "",
         total_sessions=total_sessions,
         embed_snippet=build_embed_snippet(site.site_id, origin),
@@ -158,6 +184,7 @@ def register_site(
         enforcement_mode=payload.enforcement_mode,
         is_active=True,
         created_by_user_id=admin.user_id,
+        ownership_status="admin_created",
     )
     db.add(site)
     db.flush()
@@ -271,9 +298,22 @@ def update_site(
         changed["name"] = payload.name
     if payload.allowed_origins is not None:
         try:
-            site.allowed_origins = validate_allowed_origins(payload.allowed_origins)
+            new_origins = validate_allowed_origins(payload.allowed_origins)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
+        if new_origins != site.allowed_origins and getattr(site, "ownership_status", None) in (
+            "pending",
+            "verified",
+        ):
+            # Ownership proof is bound to the old host. A new origin must
+            # be proved again before telemetry is accepted.
+            site.ownership_status = "pending"
+            site.ownership_verified_at = None
+            site.ownership_token_hash = None
+            site.ownership_token_created_at = None
+            site.is_active = False
+            changed["ownership_status"] = "pending"
+        site.allowed_origins = new_origins
         changed["allowed_origins"] = site.allowed_origins
     if payload.webhook_url is not None:
         raw_wh = payload.webhook_url.strip()
@@ -299,6 +339,11 @@ def update_site(
         site.enforcement_mode = payload.enforcement_mode
         changed["enforcement_mode"] = payload.enforcement_mode
     if payload.is_active is not None:
+        if payload.is_active and getattr(site, "ownership_status", None) == "pending":
+            raise HTTPException(
+                status_code=409,
+                detail="Site cannot be activated until DNS ownership verification succeeds.",
+            )
         site.is_active = payload.is_active
         changed["is_active"] = payload.is_active
 
@@ -321,6 +366,160 @@ def update_site(
     count = db.query(func.count(SessionRecord.session_id)).filter(SessionRecord.site_id == site.site_id).scalar() or 0
     origin = _resolve_public_origin(request)
     return _site_to_response(site, total_sessions=int(count), origin=origin)
+
+
+def _assert_ownership_manager(admin: AdminPrincipal, site: SiteRecord) -> None:
+    assert_site_access(admin, site.site_id)
+    is_creator = bool(admin.user_id and site.created_by_user_id == admin.user_id)
+    if not (is_creator or admin.has_permission("sites.update")):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the site creator or a site manager can verify ownership.",
+        )
+
+
+@router.post("/{site_id}/ownership-token")
+def issue_site_ownership_token(
+    site_id: str,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Issue/rotate the DNS TXT ownership token for a pending site."""
+    site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
+    if not site:
+        raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+    _assert_ownership_manager(admin, site)
+    if site.ownership_status == "verified":
+        return {
+            "site_id": site.site_id,
+            "ownership_status": "verified",
+            "ownership_verified_at": (
+                site.ownership_verified_at.isoformat()
+                if site.ownership_verified_at
+                else None
+            ),
+            "is_active": bool(site.is_active),
+        }
+    origin = (site.allowed_origins or "").split(",")[0].strip()
+    dns_name = ownership_dns_name(origin)
+    if not dns_name:
+        raise HTTPException(
+            status_code=422,
+            detail="DNS ownership verification needs a public domain origin.",
+        )
+    raw_token = generate_opaque_token()
+    now = _utcnow()
+    site.ownership_status = "pending"
+    site.ownership_verified_at = None
+    site.ownership_token_hash = hash_opaque_token(raw_token)
+    site.ownership_token_created_at = now
+    site.is_active = False
+    record_audit_log(
+        db,
+        actor=admin.username,
+        actor_user_id=admin.user_id,
+        auth_method=admin.auth_method,
+        action="site.ownership.token_issued",
+        target_type="site",
+        target_id=site.site_id,
+        details={"dns_name": dns_name},
+        client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+    )
+    db.commit()
+    clear_ingest_origin_cache()
+    return {
+        "site_id": site.site_id,
+        "ownership_status": "pending",
+        "ownership_dns_name": dns_name,
+        "ownership_dns_type": "TXT",
+        "ownership_dns_value": ownership_txt_value(raw_token),
+        "is_active": False,
+        "message": "Add this DNS TXT record, then verify ownership. Telemetry stays blocked until verification succeeds.",
+    }
+
+
+@router.post("/{site_id}/verify-ownership")
+def verify_site_ownership(
+    site_id: str,
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Check the DNS TXT record and activate the site only on proof."""
+    site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
+    if not site:
+        raise HTTPException(status_code=404, detail=f"Site '{site_id}' not found")
+    _assert_ownership_manager(admin, site)
+    if site.ownership_status == "verified":
+        return {
+            "site_id": site.site_id,
+            "ownership_status": "verified",
+            "is_active": bool(site.is_active),
+            "verified": True,
+        }
+    limit_key = f"{admin.user_id or admin.username}:{site.site_id}"
+    if _ownership_verify_limiter.is_limited(limit_key, 10):
+        raise HTTPException(
+            status_code=429, detail="Too many ownership checks. Please wait a minute."
+        )
+    _ownership_verify_limiter.hit(limit_key, 10)
+    if not site.ownership_token_hash:
+        raise HTTPException(
+            status_code=409,
+            detail="Request an ownership token first, add the DNS TXT record, then verify.",
+        )
+    origin = (site.allowed_origins or "").split(",")[0].strip()
+    if not verify_site_ownership_dns(origin, site.ownership_token_hash):
+        record_audit_log(
+            db,
+            actor=admin.username,
+            actor_user_id=admin.user_id,
+            auth_method=admin.auth_method,
+            action="site.ownership.verification_failed",
+            target_type="site",
+            target_id=site.site_id,
+            details={"dns_name": ownership_dns_name(origin)},
+            client_ip=extract_client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+            status_value="failure",
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "DNS TXT record not found yet. Add the exact record shown "
+                "and wait for DNS propagation, then try again."
+            ),
+        )
+    now = _utcnow()
+    site.ownership_status = "verified"
+    site.ownership_verified_at = now
+    site.ownership_token_hash = None
+    site.ownership_token_created_at = None
+    site.is_active = True
+    record_audit_log(
+        db,
+        actor=admin.username,
+        actor_user_id=admin.user_id,
+        auth_method=admin.auth_method,
+        action="site.ownership.verified",
+        target_type="site",
+        target_id=site.site_id,
+        details={"dns_name": ownership_dns_name(origin)},
+        client_ip=extract_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+    )
+    db.commit()
+    clear_ingest_origin_cache()
+    return {
+        "site_id": site.site_id,
+        "ownership_status": "verified",
+        "ownership_verified_at": now.isoformat(),
+        "is_active": True,
+        "verified": True,
+    }
 
 
 @router.post("/{site_id}/rotate-key", response_model=SiteResponse)

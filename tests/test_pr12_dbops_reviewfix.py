@@ -21,7 +21,7 @@ from scripts import db_ops
 from scripts.db_ops import backup_database, prune_backups, restore_database, verify_backup
 
 ROOT = Path(__file__).resolve().parent.parent
-HEAD = "0006_observability_alerts"
+HEAD = "0007_signup_ownership"
 SENTINEL_PASS = "SENTINELPASS-do-not-leak"
 
 
