@@ -42,8 +42,11 @@ def test_unauthenticated_dashboard_redirects_to_login():
         assert res.status_code == 302
         assert "/login" in res.headers.get("location", "")
 
+        # Signed-out visitors see the public landing page at / (no auth data);
+        # signed-in users are redirected to /dashboard (see test_landing_ui).
         root_res = anon.get("/", follow_redirects=False)
-        assert root_res.status_code in (302, 307)
+        assert root_res.status_code == 200
+        assert "See every agent" in root_res.text
 
 
 @pytest.mark.parametrize(
