@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SentinelTrace — AI-agent traffic detection</title>
+<meta name="description" content="SentinelTrace tells real visitors from automation and AI agents, with evidence for every verdict.">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;background:#f7f2e7;color:#101828}
+.tag{position:fixed;bottom:12px;right:12px;background:#101828;color:#fff;padding:6px 10px;border-radius:999px;font-size:11px;letter-spacing:.12em;z-index:9}
+nav{display:flex;justify-content:space-between;align-items:center;padding:22px 6vw;font-weight:700}
+.logo{font-size:22px}.logo span{color:#00a375}
+.links{display:flex;gap:28px;font-size:14px;font-weight:500;color:#475467}
+a{color:inherit;text-decoration:none}.links a:hover{text-decoration:underline;text-underline-offset:4px}a:focus-visible,summary:focus-visible{outline:2px solid #101828;outline-offset:3px}.btn{display:inline-block;border:0;border-radius:999px;padding:12px 22px;font-weight:600;cursor:pointer}
+.dark{background:#101828;color:#fff}.light{background:#fff;color:#101828;border:1px solid #d0d5dd}
+.hero{text-align:center;padding:70px 6vw 40px;position:relative;overflow:hidden}
+.hero:before{content:"";position:absolute;inset:auto -10% -180px;height:340px;background:radial-gradient(ellipse at 30% 100%,#bfe3d4,transparent 60%),radial-gradient(ellipse at 75% 100%,#f4d9a8,transparent 55%);opacity:.8}
+.eyebrow{letter-spacing:.22em;font-size:11px;text-transform:uppercase;color:#027a5b;font-weight:700;position:relative}
+h1{font-size:clamp(44px,7vw,92px);line-height:.98;letter-spacing:-.04em;margin:18px auto;max-width:900px;position:relative}
+h1 em{font-family:Georgia,serif;font-weight:400}
+.sub{max-width:620px;margin:0 auto 28px;color:#475467;font-size:18px;line-height:1.6;position:relative}
+.cta{display:flex;gap:12px;justify-content:center;position:relative;flex-wrap:wrap}
+.proof{margin:50px auto 0;max-width:980px;background:#fff;border:1px solid #e4e0d2;border-radius:20px;box-shadow:0 30px 60px rgba(16,24,40,.12);text-align:left;overflow:hidden;position:relative}
+.proof-head{display:flex;justify-content:space-between;padding:16px 20px;border-bottom:1px solid #eee;font-family:ui-monospace,monospace;font-size:13px}
+.pill{border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700}
+.red{background:#fef3f2;color:#b42318}.green{background:#ecfdf3;color:#027a48}.amber{background:#fffaeb;color:#b54708}.grey{background:#f2f4f7;color:#475467}
+.step{display:grid;grid-template-columns:110px 1fr auto;gap:14px;padding:16px 20px;border-bottom:1px solid #f2f0e8;align-items:center}
+.step b{display:block}.step small{color:#667085}.mono{font-family:ui-monospace,monospace;font-size:12px;color:#667085}
+section{padding:80px 6vw;max-width:1180px;margin:auto}
+h2{font-size:clamp(32px,4vw,52px);letter-spacing:-.03em;margin:0 0 14px}
+.stages{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:36px}
+.card{background:#fff;border:1px solid #e4e0d2;border-radius:18px;padding:26px}
+.card .num{font-family:Georgia,serif;font-style:italic;color:#00a375;font-size:28px}
+.mini{background:#101828;color:#d0f5e6;border-radius:12px;padding:14px;font-family:ui-monospace,monospace;font-size:12px;line-height:1.7;margin-top:16px;overflow:hidden}
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.faq details{background:#fff;border:1px solid #e4e0d2;border-radius:14px;padding:18px 22px;margin-bottom:12px}
+.faq summary{font-weight:700;cursor:pointer}.faq p{color:#475467;line-height:1.6}
+footer{padding:40px 6vw;text-align:center;color:#667085}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@media(max-width:760px){.links{display:none}.stages,.features{grid-template-columns:1fr}.step{grid-template-columns:1fr auto}.step .mono{display:none}section{padding:56px 20px}}
+</style></head><body>
+<nav><div class="logo">Sentinel<span>Trace</span></div><div class="links"><a href="#product">Product</a><a href="#evidence">Evidence</a><a href="#faq">Questions</a><a href="/privacy">Privacy</a></div><a class="btn dark" href="/login">Sign in</a></nav>
+
+<header class="hero">
+<div class="eyebrow">AI-agent traffic detection</div>
+<h1>See every agent.<br>Prove <em>what happened.</em></h1>
+<p class="sub">SentinelTrace watches behaviour, not just browser flags — so you can tell a real visitor from automation and an AI agent, with evidence for every verdict.</p>
+<div class="cta">{% if signup_enabled %}<a class="btn dark" href="/signup">Start watching free</a>{% else %}<a class="btn dark" href="/login">Sign in to dashboard</a>{% endif %}<a class="btn light" href="/standalone_demo">View demo</a></div>
+
+<div class="proof">
+<div class="proof-head"><span>Demo session — synthetic example · checkout</span><span class="pill red">AGENTIC AI · risk 92</span></div>
+<div class="step"><span class="mono">00:00.412</span><div><b>Page opened, form filled in 0.4s</b><small>No mouse path · programmatic value set</small></div><span class="pill amber">suspicious</span></div>
+<div class="step"><span class="mono">00:01.108</span><div><b>Synthetic clicks, perfect timing</b><small>Click intervals identical to the millisecond</small></div><span class="pill red">blocked</span></div>
+<div class="step"><span class="mono">00:01.340</span><div><b>Verdict issued with evidence chain</b><small>Signals, confidence and rules stored for review</small></div><span class="pill green">verified</span></div>
+<div class="step" style="border:0"><span class="mono">00:01.341</span><div><b>Human visitor on same page</b><small>Natural mouse curve · typing rhythm · passed</small></div><span class="pill green">HUMAN · risk 8</span></div>
+</div>
+</header>
+
+<section id="product">
+<h2>Watch. Verify. Intervene.</h2>
+<p style="color:#475467;max-width:640px;line-height:1.6">Three simple stages, one honest rule: colour means severity, and every number can be traced back to real signals.</p>
+<div class="stages">
+<div class="card"><div class="num">01</div><h3>Watch</h3><p>Behavioural telemetry from your pages — mouse, timing, input trust — collected only with consent.</p><div class="mini">example · ingest ✓ consent<br>events 1,284/min<br>spool healthy</div></div>
+<div class="card"><div class="num">02</div><h3>Verify</h3><p>Rules plus ML classify Human, Automation, Agentic AI or Uncertain — never a fake certainty.</p><div class="mini">example · verdict UNCERTAIN<br>risk 35 · confidence 61%<br>needs review</div></div>
+<div class="card"><div class="num">03</div><h3>Intervene</h3><p>Alert, challenge or block, with the full evidence chain ready for your team to audit.</p><div class="mini">example · alert → webhook ✓<br>action: challenge<br>audit entry sealed</div></div>
+</div>
+</section>
+
+<section id="evidence">
+<h2>Built for honest security</h2>
+<div class="features">
+<div class="card"><h3>Evidence, not vibes</h3><p>Every verdict shows the signals behind it.</p><div class="mini">example · ghost-cursor: off<br>synthetic-input: yes</div></div>
+<div class="card"><h3>Synthetic labelled</h3><p>Demo and benchmark data are always marked synthetic — never sold as real accuracy.</p><div class="mini">benchmark 360/360<br>synthetic only ⚠</div></div>
+<div class="card"><h3>Tenant-safe</h3><p>Viewer accounts see only their own site. Ownership is proven by DNS.</p><div class="mini">example · site ✓ DNS verified<br>scope: 1 site</div></div>
+</div>
+</section>
+
+<section class="faq" id="faq">
+<h2>Questions</h2>
+<details open><summary>01 · Does it collect personal data?</summary><p>It collects behavioural signals with consent. Declining consent stops collection and removes identifiers.</p></details>
+<details><summary>02 · How accurate is it on real humans?</summary><p>Honestly: not yet measured. Real-human traces are still being collected, so we do not claim a false-positive rate.</p></details>
+<details><summary>03 · Can I try it?</summary><p>Public sign-up opens after email verification and bot protection are configured. Until then, ask for access.</p></details>
+<details><summary>04 · What does Uncertain mean?</summary><p>The evidence is mixed. SentinelTrace says so instead of guessing — and routes it for review.</p></details>
+</section>
+
+<footer>SentinelTrace · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a> · <a href="/login">Sign in</a></footer>
+</body></html>

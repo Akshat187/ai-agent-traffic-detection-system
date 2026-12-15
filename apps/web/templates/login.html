@@ -1,135 +1,122 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sign In — SentinelTrace SOC</title>
-  <link rel="stylesheet" href="/static/vendor/tailwind.css?v=3.4.17">
+  <title>Sign In — SentinelTrace</title>
   <style>
-    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
-    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f7f7f5;color:#171717;min-height:100vh;-webkit-font-smoothing:antialiased}
+    .font-mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+    .column{position:relative;width:min(400px,calc(100vw - 32px));margin:0 auto;min-height:100vh;padding:56px 28px 40px}
+    .column::before,.column::after{content:"";position:absolute;top:0;bottom:0;width:0;border-left:1px dashed #d8d8d2}
+    .column::before{left:0}.column::after{right:0}
+    .logo{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;margin-bottom:34px}
+    .mark{width:52px;height:52px;border-radius:14px;background:#171717;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:24px;line-height:1;letter-spacing:-.04em;box-shadow:0 10px 24px rgba(0,0,0,.14)}
+    .mark span{color:#34d399}
+    h1{font-size:25px;letter-spacing:-.03em;font-weight:750}
+    .sub{font-size:13.5px;color:#6b6b66;line-height:1.55;max-width:300px}
+    .card{background:#fff;border:1px solid #e7e7e1;border-radius:18px;padding:28px 26px 24px;box-shadow:0 18px 45px rgba(20,20,20,.07),0 2px 8px rgba(20,20,20,.04)}
+    .alert{padding:12px 14px;border-radius:12px;font-size:12.5px;line-height:1.55;margin-bottom:18px}
+    .alert-warn{background:#fff8e6;border:1px solid #f0dcb0;color:#7a5b12}
+    .alert-error{background:#fdf0f2;border:1px solid #f3c2cb;color:#8c1d2f;font-weight:550}
+    .alert-info{background:#eef4ff;border:1px solid #c7dbfc;color:#1d4e89;font-weight:550}
+    .hidden{display:none!important}
+    label.field-label{display:block;font-size:13px;font-weight:600;margin:0 0 7px}
+    .field{margin-bottom:18px}
+    .field input{width:100%;height:46px;border:1px solid #dededa;border-radius:11px;padding:0 14px;font-size:14.5px;background:#fff;color:#171717;outline:none;transition:border-color .15s,box-shadow .15s}
+    .field input::placeholder{color:#a3a39c}
+    .field input:focus{border-color:#171717;box-shadow:0 0 0 3px rgba(23,23,23,.08)}
+    .pw-wrap{position:relative}
+    .pw-wrap input{padding-right:64px}
+    .pw-wrap button{position:absolute;right:8px;top:50%;transform:translateY(-50%);border:0;background:transparent;font-size:12.5px;font-weight:600;color:#6b6b66;cursor:pointer;padding:6px 8px;border-radius:8px}
+    .pw-wrap button:focus-visible,a:focus-visible,.signin:focus-visible,.mfa-back:focus-visible{outline:2px solid #171717;outline-offset:2px}
+    .row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 22px;font-size:13px}
+    .remember{display:flex;align-items:center;gap:8px;color:#44443f;cursor:pointer;font-weight:500}
+    .remember input{width:16px;height:16px;accent-color:#171717;cursor:pointer}
+    a{color:#171717;font-weight:600;text-decoration:none}
+    a:hover{text-decoration:underline;text-underline-offset:3px}
+    .forgot{color:#55554f;font-weight:550;white-space:nowrap}
+    .signin{width:100%;height:48px;border:0;border-radius:11px;background:#171717;color:#fff;font-size:15px;font-weight:650;cursor:pointer;transition:background .15s,transform .1s}
+    .signin:hover:not(:disabled){background:#2c2c2a}
+    .signin:active:not(:disabled){transform:scale(.99)}
+    .signin:disabled{opacity:.6;cursor:wait}
+    .divider{display:flex;align-items:center;gap:14px;margin:24px 0 18px;color:#a3a39c;font-size:12px}
+    .divider::before,.divider::after{content:"";flex:1;border-top:1px solid #e7e7e1}
+    .create{text-align:center;font-size:13.5px;color:#6b6b66;line-height:1.7}
+    .footer{display:flex;justify-content:center;gap:26px;margin-top:28px;font-size:12.5px}
+    .footer a{color:#8a8a83;font-weight:500}
+    .mfa-badge{display:inline-flex;padding:4px 10px;border-radius:999px;background:#eef4ff;border:1px solid #c7dbfc;color:#1d4e89;font-size:11px;font-weight:650;margin-bottom:10px}
+    .mfa-copy{font-size:13px;color:#6b6b66;line-height:1.55;margin-bottom:18px}
+    .mfa-actions{display:flex;gap:10px}
+    .mfa-back{height:48px;padding:0 16px;border:1px solid #dededa;border-radius:11px;background:#fff;color:#44443f;font-size:13px;font-weight:600;cursor:pointer}
+    .mfa-back:hover{background:#f7f7f5}
+    .mfa-actions .signin{flex:1}
+    @media(max-width:480px){.column{padding:40px 20px 32px}.card{padding:24px 20px 20px}}
+    @media(prefers-reduced-motion:reduce){*{transition:none!important}}
   </style>
 </head>
-<body class="min-h-screen bg-[#0B1220] text-slate-100 flex items-center justify-center p-4 antialiased">
-  <div class="w-full max-w-md space-y-6">
-    <div class="text-center space-y-2">
-      <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 shadow-lg shadow-blue-900/40 font-extrabold text-white text-xl tracking-tight">
-        S
-      </div>
-      <h1 class="text-2xl font-bold tracking-tight text-white">SentinelTrace SOC</h1>
-      <p class="text-xs text-slate-400">Multi-user RBAC workspace sign-in for detection, forensics, and platform controls.</p>
-    </div>
-
-    <div class="bg-[#111a2b] border border-slate-800 rounded-2xl shadow-2xl p-6 sm:p-7 space-y-5">
-      {% if not password_configured %}
-      <div class="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs leading-relaxed">
-        <strong>Server not configured for form login:</strong> Set <code class="font-mono">ADMIN_PASSWORD</code> or <code class="font-mono">ADMIN_PASSWORD_HASH</code> in environment variables, or activate an invited user account.
-      </div>
-      {% endif %}
-
-      <div id="login-error" class="hidden p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-medium" role="alert"></div>
-      <div id="login-info" class="hidden p-3 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-200 text-xs font-medium" role="status"></div>
-
-      <form id="admin-login-form" class="space-y-4{% if mfa_pending %} hidden{% endif %}">
-        <div>
-          <label for="login-username" class="block text-xs font-medium text-slate-300 mb-1.5">Email or Username</label>
-          <input
-            id="login-username"
-            name="username"
-            type="text"
-            autocomplete="username"
-            required
-            placeholder="analyst@company.com or admin"
-            class="w-full bg-[#0B1220] border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
-          >
-        </div>
-
-        <div>
-          <div class="flex items-center justify-between mb-1.5">
-            <label for="login-password" class="block text-xs font-medium text-slate-300">Password</label>
-            <div class="flex items-center gap-3">
-              <a href="/forgot-password" class="text-[11px] font-medium text-blue-400 hover:text-blue-300 transition">Forgot password?</a>
-              <button type="button" id="toggle-pw-btn" class="text-[11px] font-medium text-slate-400 hover:text-slate-200 transition">Show</button>
-            </div>
-          </div>
-          <input
-            id="login-password"
-            name="password"
-            type="password"
-            autocomplete="current-password"
-            required
-            placeholder="••••••••••••"
-            class="w-full bg-[#0B1220] border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
-          >
-        </div>
-
-        {% if signup_enabled %}
-        <p class="text-center text-xs text-slate-400">New to SentinelTrace?
-          <a href="/signup" class="font-semibold text-blue-400 hover:text-blue-300 transition">Create an account</a>
-        </p>
-        <p class="text-center text-xs text-slate-400">Waiting for verification?
-          <a href="/verify-email" class="font-semibold text-blue-400 hover:text-blue-300 transition">Resend email</a>
-        </p>
-        {% endif %}
-
-        <button
-          id="login-submit-btn"
-          type="submit"
-          class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-blue-900/30 transition"
-        >
-          Sign In
-        </button>
-      </form>
-
-      <form id="mfa-verify-form" class="space-y-4{% if not mfa_pending %} hidden{% endif %}">
-        <div class="space-y-1">
-          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[11px] font-semibold">
-            Two-Factor Verification Required
-          </div>
-          <p class="text-xs text-slate-400 leading-relaxed pt-1">
-            Enter the 6-digit verification code from your authenticator app or a one-time recovery code.
-          </p>
-        </div>
-
-        <div>
-          <label for="mfa-code" class="block text-xs font-medium text-slate-300 mb-1.5">Authenticator / Recovery Code</label>
-          <input
-            id="mfa-code"
-            name="code"
-            type="text"
-            inputmode="text"
-            autocomplete="one-time-code"
-            required
-            placeholder="123456 or ABCD-EFGH"
-            class="w-full bg-[#0B1220] border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm font-mono tracking-wider text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
-          >
-        </div>
-
-        <div class="flex items-center gap-2.5">
-          <button
-            type="button"
-            id="mfa-back-btn"
-            class="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
-          >
-            ← Back
-          </button>
-          <button
-            id="mfa-verify-btn"
-            type="submit"
-            class="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-blue-900/30 transition"
-          >
-            Verify &amp; Continue
-          </button>
-        </div>
-      </form>
-    </div>
-
-    <div class="flex items-center justify-between text-[11px] text-slate-500 px-1">
-      <a href="/privacy" class="hover:text-slate-300 transition">Privacy Policy</a>
-      <a href="/terms" class="hover:text-slate-300 transition">Terms of Service</a>
-    </div>
+<body>
+<main class="column">
+  <div class="logo">
+    <div class="mark" aria-hidden="true">S<span>.</span></div>
+    <h1>Welcome back</h1>
+    <p class="sub">Sign in to SentinelTrace to watch human, automation and AI-agent traffic.</p>
   </div>
 
+  <section class="card" aria-label="Sign in">
+    {% if not password_configured %}
+    <div class="alert alert-warn">
+      <strong>Server not configured for form login:</strong> Set <code class="font-mono">ADMIN_PASSWORD</code> or <code class="font-mono">ADMIN_PASSWORD_HASH</code> in environment variables, or activate an invited user account.
+    </div>
+    {% endif %}
+
+    <div id="login-error" class="alert alert-error hidden" role="alert"></div>
+    <div id="login-info" class="alert alert-info hidden" role="status"></div>
+
+    <form id="admin-login-form"{% if mfa_pending %} class="hidden"{% endif %}>
+      <div class="field">
+        <label class="field-label" for="login-username">Email or username</label>
+        <input id="login-username" name="username" type="text" autocomplete="username" required placeholder="you@company.com">
+      </div>
+      <div class="field">
+        <label class="field-label" for="login-password">Password</label>
+        <div class="pw-wrap">
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required placeholder="Enter your password">
+          <button type="button" id="toggle-pw-btn" aria-pressed="false" aria-label="Show password">Show</button>
+        </div>
+      </div>
+      <div class="row">
+        <label class="remember" for="remember-me"><input id="remember-me" type="checkbox"> Remember me</label>
+        <a class="forgot" href="/forgot-password">Forgot password?</a>
+      </div>
+      <button id="login-submit-btn" class="signin" type="submit">Sign in</button>
+      {% if signup_enabled %}
+      <div class="divider" aria-hidden="true">or</div>
+      <p class="create">New to SentinelTrace? <a href="/signup">Create an account</a><br>
+      Waiting for verification? <a href="/verify-email">Resend email</a></p>
+      {% endif %}
+    </form>
+
+    <form id="mfa-verify-form"{% if not mfa_pending %} class="hidden"{% endif %}>
+      <span class="mfa-badge">Two-Factor Verification Required</span>
+      <p class="mfa-copy">Enter the 6-digit verification code from your authenticator app or a one-time recovery code.</p>
+      <div class="field">
+        <label class="field-label" for="mfa-code">Authenticator / Recovery Code</label>
+        <input id="mfa-code" name="code" type="text" inputmode="text" autocomplete="one-time-code" required placeholder="123456 or ABCD-EFGH" class="font-mono">
+      </div>
+      <div class="mfa-actions">
+        <button type="button" id="mfa-back-btn" class="mfa-back">&larr; Back</button>
+        <button id="mfa-verify-btn" class="signin" type="submit">Verify &amp; Continue</button>
+      </div>
+    </form>
+  </section>
+
+  <nav class="footer" aria-label="Legal">
+    <a href="/privacy">Privacy Policy</a>
+    <a href="/terms">Terms of Service</a>
+  </nav>
+</main>
   <script>
     const nextPath = {{ next_path | tojson }};
     const initialMfaPending = {{ mfa_pending | default(false) | tojson }};
@@ -189,8 +176,20 @@
         const show = pwInput.type === "password";
         pwInput.type = show ? "text" : "password";
         togglePwBtn.textContent = show ? "Hide" : "Show";
+        togglePwBtn.setAttribute("aria-pressed", show ? "true" : "false");
+        togglePwBtn.setAttribute("aria-label", show ? "Hide password" : "Show password");
       });
     }
+
+    const rememberBox = document.getElementById("remember-me");
+    const usernameInput = document.getElementById("login-username");
+    try {
+      const remembered = window.localStorage.getItem("sentineltrace.rememberedUsername");
+      if (remembered && usernameInput && !usernameInput.value) {
+        usernameInput.value = remembered;
+        if (rememberBox) rememberBox.checked = true;
+      }
+    } catch (_err) {}
 
     if (form) {
       form.addEventListener("submit", async (e) => {
@@ -215,6 +214,13 @@
             showError(data.detail || "Authentication failed.");
             return;
           }
+          try {
+            if (rememberBox && rememberBox.checked) {
+              window.localStorage.setItem("sentineltrace.rememberedUsername", username);
+            } else {
+              window.localStorage.removeItem("sentineltrace.rememberedUsername");
+            }
+          } catch (_err) {}
           if (data.mfa_required) {
             showMfaStep(`Signing in as ${data.email || data.username || username}. Complete two-factor verification.`);
             return;
@@ -225,7 +231,7 @@
         } finally {
           if (submitBtn) {
             submitBtn.disabled = false;
-            submitBtn.textContent = "Sign In";
+            submitBtn.textContent = "Sign in";
           }
         }
       });

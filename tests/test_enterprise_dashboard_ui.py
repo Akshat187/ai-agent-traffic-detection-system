@@ -38,3 +38,10 @@ def test_pr20_topology_queue_live_states():
         assert marker in JS
     assert ".soc-hero-grid" in CSS and ".topology-node" in CSS
     assert "@media(max-width:900px)" in CSS and ".incident-card{order:-1}" in CSS
+
+
+def test_vibrant_v2_monochrome_bento_sticky():
+    assert "--bg-app:#0a0a0b" in CSS
+    assert "grid-template-columns:minmax(0,8fr) minmax(300px,4fr)" in CSS
+    assert ".soc-topbar{position:sticky" in CSS
+    assert "prefers-reduced-motion:reduce" in CSS

@@ -1347,9 +1347,18 @@ def acknowledge_operational_alert(
 
 # Web Page Routes
 @app.get("/", response_class=HTMLResponse, tags=["Web"])
-def root():
-    """Redirect root to the WebSense dashboard."""
-    return RedirectResponse(url="/dashboard")
+def root(request: Request):
+    """Landing page for signed-out visitors; signed-in users go to dashboard."""
+    if authenticate_connection(request):
+        return RedirectResponse(url="/dashboard")
+    return templates.TemplateResponse(
+        request=request,
+        name="landing.html",
+        context={
+            "request": request,
+            "signup_enabled": signup_protection_state()["available"],
+        },
+    )
 
 
 def _safe_next_path(raw_next: str | None) -> str:
