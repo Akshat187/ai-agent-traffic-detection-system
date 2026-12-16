@@ -34,14 +34,15 @@ h2{font-size:clamp(32px,4vw,52px);letter-spacing:-.03em;margin:0 0 14px}
 footer{padding:40px 6vw;text-align:center;color:#667085}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media(max-width:760px){.links{display:none}.stages,.features{grid-template-columns:1fr}.step{grid-template-columns:1fr auto}.step .mono{display:none}section{padding:56px 20px}}
-</style></head><body>
+</style>  <link rel="stylesheet" href="/static/forest.css?v=3">
+</head><body>
 <nav><div class="logo">Sentinel<span>Trace</span></div><div class="links"><a href="#product">Product</a><a href="#evidence">Evidence</a><a href="#faq">Questions</a><a href="/privacy">Privacy</a></div><a class="btn dark" href="/login">Sign in</a></nav>
 
 <header class="hero">
 <div class="eyebrow">AI-agent traffic detection</div>
-<h1>See every agent.<br>Prove <em>what happened.</em></h1>
+<h1>Know who's really visiting.<br><em>Human. Script. AI agent.</em></h1>
 <p class="sub">SentinelTrace watches behaviour, not just browser flags — so you can tell a real visitor from automation and an AI agent, with evidence for every verdict.</p>
-<div class="cta">{% if signup_enabled %}<a class="btn dark" href="/signup">Start watching free</a>{% else %}<a class="btn dark" href="/login">Sign in to dashboard</a>{% endif %}<a class="btn light" href="/standalone_demo">View demo</a></div>
+<div class="cta"><a class="btn dark" href="/standalone_demo">See the live demo</a><a class="btn light" href="#product">How detection works</a>{% if signup_enabled %}<a class="btn light" href="/signup">Start watching free</a>{% endif %}</div><div class="trustlabels"><span>✓ No keystrokes</span><span>✓ No form values</span><span>✓ Explainable verdicts</span><span>◐ Synthetic demo data, labelled</span></div>
 
 <div class="proof">
 <div class="proof-head"><span>Demo session — synthetic example · checkout</span><span class="pill red">AGENTIC AI · risk 92</span></div>
