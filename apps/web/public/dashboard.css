@@ -606,7 +606,9 @@ body{background:radial-gradient(1000px 500px at 70% -10%,rgba(59,130,246,.12),tr
 @media(prefers-reduced-motion:reduce){.tilt-card{transform:none!important}}
 html.light .topology-map{background:linear-gradient(180deg,#dbeafe,#f8fafc)}
 html.light .topology-row,html.light .incident-row{background:#fff;color:#0f172a}
-html,body{overflow-x:hidden}.soc-card,.soc-hero-grid>*{min-width:0}.overflow-x-auto{max-width:100%}
+html,body{overflow-x:clip} /* clip, not hidden: hidden on an ancestor breaks position:sticky sidebar/topbar */
+.soc-sidebar{height:100dvh;max-height:100dvh}
+.soc-sidebar>div:first-child{overscroll-behavior:contain;scrollbar-gutter:stable}.soc-card,.soc-hero-grid>*{min-width:0}.overflow-x-auto{max-width:100%}
 .tilt-card .text-2xl{font-size:clamp(1.15rem,1.7vw,1.5rem);line-height:1.25;overflow-wrap:anywhere}
 /* Consensus review fixes: no permission flash, long values wrap instead of overflowing. */
 body:not(.rbac-ready) [data-perm],body:not(.rbac-ready) [data-any-perm]{display:none!important}

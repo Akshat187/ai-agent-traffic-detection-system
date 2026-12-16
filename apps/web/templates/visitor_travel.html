@@ -209,7 +209,7 @@
     /* Inline dot map SVG (globe) */
     .globe-dots circle { fill: var(--accent); opacity: 0.55; }
   </style>
-  <link rel="stylesheet" href="/static/forest.css?v=6">
+  <link rel="stylesheet" href="/static/forest.css?v=7">
 </head>
 <body>
 
@@ -320,9 +320,11 @@
             </div>
           </div>
           <div class="form-field">
-            <label class="form-label" for="travelDate">Departure Date (DD/MM/YYYY)</label>
+            <label class="form-label" for="travelDate">Departure Date</label>
             <input class="form-input" type="date" id="travelDate" min="">
+            <div id="travelDateHint" style="font-size:0.78rem;color:var(--text-tertiary);margin-top:0.3rem" aria-live="polite"></div>
           </div>
+          <div id="travelError" role="alert" style="display:none;color:var(--error);font-weight:600;margin:0.75rem 0"></div>
           <button class="btn btn-primary btn-lg" id="searchFlights" style="flex-shrink:0;justify-content:center;white-space:nowrap;">Search Flights</button>
         </div>
 
@@ -548,18 +550,22 @@
   }
   document.getElementById('travelDate').min = new Date().toISOString().split('T')[0];
   document.getElementById('travelDate').value = new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0];
+  function updateTravelDateHint(){var v=document.getElementById('travelDate').value;document.getElementById('travelDateHint').textContent=v?('Selected: '+formatTravelDate(v)+' (DD/MM/YYYY)'):'';}
+  document.getElementById('travelDate').addEventListener('change',updateTravelDateHint);updateTravelDateHint();
+  var currentTravelMode='flight';
 
   // ── Tab bar ──────────────────────────────────────────────────────────────
   var travelModes = {
-    flight: { from: 'From', to: 'To', date: 'Departure Date (DD/MM/YYYY)', btn: 'Search Flights' },
-    hotel: { from: 'City', to: 'Area / Landmark', date: 'Check-in Date (DD/MM/YYYY)', btn: 'Search Hotels' },
-    packages: { from: 'From', to: 'Destination', date: 'Start Date (DD/MM/YYYY)', btn: 'Search Packages' }
+    flight: { from: 'From', to: 'To', date: 'Departure Date', btn: 'Search Flights' },
+    hotel: { from: 'City', to: 'Area / Landmark', date: 'Check-in Date', btn: 'Search Hotels' },
+    packages: { from: 'From', to: 'Destination', date: 'Start Date', btn: 'Search Packages' }
   };
   document.querySelectorAll('.travel-tab').forEach(function(tab) {
     tab.addEventListener('click', function() {
       document.querySelectorAll('.travel-tab').forEach(function(t) { t.classList.remove('active'); t.setAttribute('aria-selected','false'); });
       tab.classList.add('active'); tab.setAttribute('aria-selected','true');
-      var mode = travelModes[tab.dataset.tab] || travelModes.flight;
+      currentTravelMode = travelModes[tab.dataset.tab] ? tab.dataset.tab : 'flight';
+      var mode = travelModes[currentTravelMode];
       var fromLabel = document.querySelector('label[for="travelFrom"]');
       var toLabel = document.querySelector('label[for="travelTo"]');
       var dateLabel = document.querySelector('label[for="travelDate"]');
@@ -634,17 +640,33 @@
     var date = document.getElementById('travelDate').value;
     var cabin = document.querySelector('input[name="cabin"]:checked').value;
     var pax = document.getElementById('passengers').value;
-    if (!from || !to) { alert('Please select both origin and destination.'); return; }
-    if (from === to) { alert('Origin and destination must be different.'); return; }
+    var errEl=document.getElementById('travelError');
+    function travelFail(msg,focusId){errEl.textContent=msg;errEl.style.display='';var el=document.getElementById(focusId);if(el)el.focus();}
+    errEl.style.display='none';
+    if (!from) { travelFail(currentTravelMode==='hotel'?'Please select a city.':'Please select where you are travelling from.','travelFrom'); return; }
+    if (!to) { travelFail(currentTravelMode==='hotel'?'Please select an area / landmark city.':'Please select your destination.','travelTo'); return; }
+    if (from === to && currentTravelMode!=='hotel') { travelFail('Origin and destination must be different.','travelTo'); return; }
+    if (!date) { travelFail('Please select a date.','travelDate'); return; }
     if (window.Sentinel && window.Sentinel.logAction) {
       window.Sentinel.logAction('flight_search', { from: from, to: to, cabin: cabin, pax: pax });
     }
-    currentFlights = generateFlights(from, to, cabin, pax);
     var section = document.getElementById('resultsSection');
     section.style.display = '';
-    document.getElementById('routeLabel').textContent = from + ' → ' + to + '  ·  ' + (date || 'Flexible') + '  ·  ' + pax + ' pax  ·  ' + cabin.charAt(0).toUpperCase() + cabin.slice(1);
-    document.getElementById('resultsCount').textContent = currentFlights.length + ' flights found · Sorted by price';
-    document.getElementById('flightResults').innerHTML = renderFlights(currentFlights, from, to);
+    if (currentTravelMode === 'flight') {
+      currentFlights = generateFlights(from, to, cabin, pax);
+      document.getElementById('routeLabel').textContent = from + ' → ' + to + '  ·  ' + formatTravelDate(date) + '  ·  ' + pax + ' pax  ·  ' + cabin.charAt(0).toUpperCase() + cabin.slice(1);
+      document.getElementById('resultsCount').textContent = currentFlights.length + ' demo flights found · Sorted by price';
+      document.getElementById('flightResults').innerHTML = renderFlights(currentFlights, from, to);
+    } else {
+      currentFlights = [];
+      var isHotel = currentTravelMode === 'hotel';
+      var items = isHotel
+        ? [{n:'Meridian City Hotel (demo)',d:'Near '+to+' · Free cancellation',p:3499},{n:'Airport Comfort Inn (demo)',d:'In '+from+' · Breakfast included',p:2499},{n:'Heritage Stay (demo)',d:'Central '+to+' · Pay at property',p:4999}]
+        : [{n:from+' → '+to+' Weekend Package (demo)',d:'Flights + hotel · 2 nights',p:12999},{n:from+' → '+to+' Family Package (demo)',d:'Flights + hotel + transfers · 3 nights',p:18999}];
+      document.getElementById('routeLabel').textContent = (isHotel ? 'Hotels in ' + to : from + ' → ' + to + ' packages') + '  ·  ' + formatTravelDate(date) + '  ·  ' + pax + ' guest(s)';
+      document.getElementById('resultsCount').textContent = items.length + ' demo ' + (isHotel?'hotels':'packages') + ' found · Demo data only, not a real booking';
+      document.getElementById('flightResults').innerHTML = items.map(function(it){return '<div class="flight-card"><div class="flight-airline"><div class="flight-airline__name">'+it.n+'</div></div><div>'+it.d+'</div><div class="flight-price"><div class="flight-price__amount">₹'+it.p.toLocaleString('en-IN')+'</div><div class="flight-price__per">demo price</div></div></div>';}).join('');
+    }
     section.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 

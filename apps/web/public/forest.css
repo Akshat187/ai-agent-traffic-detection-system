@@ -125,3 +125,19 @@ html.light .alert-warn{color:#92400e!important}html.light .alert-error{color:#be
 
 /* High-risk KPI wrapping fix (reconciled from PR #24) */
 #stat-bot{font-size:1.125rem!important;line-height:1.4;overflow-wrap:break-word}
+
+/* Retest fix: visitor (Meridian) light mode. Visitor pages toggle
+   data-theme, not html.light, and the dark :root variables above
+   overrode meridian.css light variables, so only the header changed. */
+html[data-theme="light"]{color-scheme:light;--bg:#f7f5ff;--bg-secondary:#ffffff;--bg-card:#ffffff;--bg-card-hover:#f1edff;--bg-input:#ffffff;--border:#ddd6fe;--border-hover:#c4b5fd;--border-accent:#c4b5fd;--text-primary:#1e1845;--text-secondary:#4c4478;--text-tertiary:#6b6396;--text-inverse:#ffffff;--accent:#6d28d9;--accent-hover:#5b21b6;--accent-dim:rgba(109,40,217,.10);--accent-border:rgba(109,40,217,.35);--success:#047857;--error:#be123c;--text:#1e1845;--muted:#4c4478;--line:#ddd6fe;--violet:#6d28d9}
+html[data-theme="light"] body{background:linear-gradient(180deg,#f7f5ff,#eef2ff)!important;color:#1e1845!important}
+html[data-theme="light"] .meridian-header,html[data-theme="light"] footer{background:rgba(255,255,255,.95)!important;color:#1e1845!important;border-color:#ddd6fe!important}
+html[data-theme="light"] .card,html[data-theme="light"] .panel,html[data-theme="light"] .search-card,html[data-theme="light"] .trust-card,html[data-theme="light"] .tool-card,html[data-theme="light"] .thread-card,html[data-theme="light"] .new-post-form,html[data-theme="light"] .flight-card,html[data-theme="light"] .product-card{background:#fff!important;color:#1e1845!important;border-color:#ddd6fe!important;box-shadow:0 10px 30px rgba(76,29,149,.08)}
+html[data-theme="light"] .btn-primary,html[data-theme="light"] .flight-book-btn{background:#6d28d9!important;color:#fff!important;border-color:#6d28d9!important}
+html[data-theme="light"] .btn-secondary,html[data-theme="light"] .btn-ghost{background:#fff!important;color:#2e1065!important;border-color:#c4b5fd!important}
+html[data-theme="light"] input,html[data-theme="light"] select,html[data-theme="light"] textarea{background:#fff!important;color:#1e1845!important;border-color:#c4b5fd!important}
+html[data-theme="light"] input::placeholder,html[data-theme="light"] textarea::placeholder{color:#6b6396!important}
+html[data-theme="light"] a{color:#6d28d9}
+html[data-theme="light"] .meridian-nav__link,html[data-theme="light"] .footer-col__link{color:#4c4478!important}
+html[data-theme="light"] h1 em,html[data-theme="light"] h2 em{background:none;-webkit-background-clip:initial;background-clip:initial;color:#6d28d9!important}
+html[data-theme="light"] #consent-banner{background:#fff!important;color:#1e1845!important;border-top:1px solid #ddd6fe}
