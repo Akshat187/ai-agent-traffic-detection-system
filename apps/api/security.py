@@ -329,42 +329,100 @@ def ownership_meta_tag(raw_token):
     return f'<meta name="{OWNERSHIP_META_NAME}" content="{raw_token}">'
 
 
-def _host_resolves_public(host):
+def _public_ips_via_doh(host, *, timeout=5.0):
+    """Global A/AAAA addresses for host from a fixed DoH resolver.
+
+    Platform-internal resolvers (e.g. Railway) can answer a public
+    *.up.railway.app host with a private/CGNAT address, which made the
+    SSRF guard reject every Railway-to-Railway ownership check. The
+    public DNS answer is authoritative for reachability; callers pin
+    the connection to one of these IPs, so a rebinding local answer
+    cannot redirect the fetch to an internal service.
+    """
+    if not re.fullmatch(r"[a-z0-9_.-]{1,253}", host or ""):
+        return []
+    ips = []
+    try:
+        with httpx.Client(follow_redirects=False, timeout=timeout, trust_env=False) as client:
+            for qtype, rtype in (("A", 1), ("AAAA", 28)):
+                resp = client.get(
+                    "https://cloudflare-dns.com/dns-query",
+                    params={"name": host, "type": qtype},
+                    headers={"Accept": "application/dns-json"},
+                )
+                if resp.status_code != 200:
+                    continue
+                for answer in resp.json().get("Answer") or []:
+                    if int(answer.get("type") or 0) != rtype:
+                        continue
+                    try:
+                        ip = ipaddress.ip_address(str(answer.get("data") or "").strip())
+                    except ValueError:
+                        continue
+                    if ip.is_global and str(ip) not in ips:
+                        ips.append(str(ip))
+    except Exception:
+        return []
+    return ips
+
+
+def _public_ips_local(host):
     try:
         infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
     except Exception:
-        return False
-    if not infos:
-        return False
+        return []
+    ips = []
     for info in infos:
         try:
             ip = ipaddress.ip_address(info[4][0])
         except Exception:
-            return False
+            return []
         if not ip.is_global:
-            return False
-    return True
+            return []
+        if str(ip) not in ips:
+            ips.append(str(ip))
+    return ips
 
 
 def _fetch_ownership_text(url, *, timeout=5.0, max_bytes=65536):
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not host or not _host_resolves_public(host):
+    if parsed.scheme != "https" or not host:
         return None
-    try:
-        with httpx.Client(follow_redirects=False, timeout=timeout, trust_env=False) as client:
-            with client.stream("GET", url, headers={"User-Agent": "SentinelTrace-Ownership-Check"}) as resp:
-                if resp.status_code != 200:
-                    return None
-                chunks, total = [], 0
-                for chunk in resp.iter_bytes():
-                    total += len(chunk)
-                    if total > max_bytes:
-                        return None
-                    chunks.append(chunk)
-        return b"".join(chunks).decode("utf-8", "ignore")
-    except Exception:
+    # Pin to a publicly-resolved IP (DoH first, local resolver as
+    # fallback); never connect to a private/CGNAT answer.
+    ips = _public_ips_via_doh(host, timeout=timeout) or _public_ips_local(host)
+    if not ips:
+        logger.warning("ownership_https_no_public_ip host=%s", host)
         return None
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    for ip in ips:
+        formatted = f"[{ip}]" if ":" in ip else ip
+        pinned_url = f"https://{formatted}{path}"
+        try:
+            with httpx.Client(follow_redirects=False, timeout=timeout, trust_env=False) as client:
+                with client.stream(
+                    "GET", pinned_url,
+                    headers={"User-Agent": "SentinelTrace-Ownership-Check", "Host": host},
+                    extensions={"sni_hostname": host},
+                ) as resp:
+                    if resp.status_code != 200:
+                        logger.warning(
+                            "ownership_https_http host=%s status=%d", host, resp.status_code)
+                        continue
+                    chunks, total = [], 0
+                    for chunk in resp.iter_bytes():
+                        total += len(chunk)
+                        if total > max_bytes:
+                            return None
+                        chunks.append(chunk)
+            return b"".join(chunks).decode("utf-8", "ignore")
+        except Exception as exc:
+            logger.warning("ownership_https_fetch_failed host=%s err=%s", host, type(exc).__name__)
+            continue
+    return None
 
 
 def _token_matches(candidate, token_hash):
