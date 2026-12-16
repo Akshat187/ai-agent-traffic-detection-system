@@ -169,8 +169,11 @@ _invite_limiter = SharedSlidingWindowLimiter(
     window_sec=3600.0,
     mirror_to_db=True,
 )
+# Namespace bumped to v2: v1 counted CAPTCHA failures and used the
+# shared private proxy IP as a bucket, so its recorded hits would
+# keep blocking real users for up to an hour after the fix deploys.
 _signup_limiter = SharedSlidingWindowLimiter(
-    namespace="auth_signup",
+    namespace="auth_signup_v2",
     window_sec=3600.0,
     mirror_to_db=True,
 )
