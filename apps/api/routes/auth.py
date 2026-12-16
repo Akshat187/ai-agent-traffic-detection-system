@@ -6,6 +6,7 @@ Device Sessions, and Scoped Audit Log Endpoints.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 import uuid
 from urllib.parse import urlparse
@@ -152,6 +153,8 @@ class AdminLoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=256)
 
 
+logger = logging.getLogger(__name__)
+
 _RESERVED_USERNAMES = frozenset(
     {"admin", "administrator", "super_admin", "superadmin", "root", "system",
      "sentineltrace", "support", "security"}
@@ -210,21 +213,43 @@ def signup_protection_state() -> Dict[str, Any]:
 def _verify_signup_captcha(token: Optional[str], client_ip: str) -> bool:
     """Verify a Turnstile token server-side; every failure is closed."""
     if not token:
+        logger.warning("signup captcha rejected: missing token")
         return False
+    data = {
+        "secret": settings.SIGNUP_CAPTCHA_SECRET_KEY.strip().strip("\"'"),
+        "response": token,
+    }
+    # remoteip is optional. Behind Railway's proxy the socket peer is a
+    # private proxy address, not the visitor; sending that can make
+    # Cloudflare reject an otherwise valid token, so only send a
+    # globally routable visitor IP.
+    try:
+        if ipaddress.ip_address(client_ip).is_global:
+            data["remoteip"] = client_ip
+    except ValueError:
+        pass
     try:
         with httpx.Client(follow_redirects=False, timeout=5.0, trust_env=False) as client:
             resp = client.post(
                 "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-                data={
-                    "secret": settings.SIGNUP_CAPTCHA_SECRET_KEY,
-                    "response": token,
-                    "remoteip": client_ip,
-                },
+                data=data,
             )
         if resp.status_code != 200:
+            logger.warning("signup captcha siteverify HTTP %s", resp.status_code)
             return False
-        return resp.json().get("success") is True
+        body = resp.json()
+        if body.get("success") is not True:
+            # Error codes only (e.g. invalid-input-secret = secret does not
+            # match the site key); never log the secret or token.
+            logger.warning(
+                "signup captcha rejected: error-codes=%s hostname=%s",
+                body.get("error-codes"),
+                body.get("hostname"),
+            )
+            return False
+        return True
     except Exception:
+        logger.exception("signup captcha siteverify request failed")
         return False
 
 

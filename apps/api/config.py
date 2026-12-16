@@ -138,8 +138,8 @@ class Settings(BaseModel):
         "SIGNUP_EMAIL_VERIFICATION_TTL_HOURS", 24
     )
     SIGNUP_CAPTCHA_PROVIDER: str = os.getenv("SIGNUP_CAPTCHA_PROVIDER", "").strip().lower()
-    SIGNUP_CAPTCHA_SITE_KEY: str = os.getenv("SIGNUP_CAPTCHA_SITE_KEY", "").strip()
-    SIGNUP_CAPTCHA_SECRET_KEY: str = os.getenv("SIGNUP_CAPTCHA_SECRET_KEY", "").strip()
+    SIGNUP_CAPTCHA_SITE_KEY: str = os.getenv("SIGNUP_CAPTCHA_SITE_KEY", "").strip().strip("\"'")
+    SIGNUP_CAPTCHA_SECRET_KEY: str = os.getenv("SIGNUP_CAPTCHA_SECRET_KEY", "").strip().strip("\"'")
     MFA_VERIFY_MAX_ATTEMPTS: int = _env_int("MFA_VERIFY_MAX_ATTEMPTS", 5)
 
     SMTP_HOST: str = os.getenv("SMTP_HOST", "").strip()
