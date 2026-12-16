@@ -211,6 +211,7 @@ async function logoutAdmin() {
 }
 
 document.addEventListener("DOMContentLoaded", async function () {
+  bindAccountAndTeamListeners();
   initTabs();
   initCharts();
 
@@ -414,7 +415,6 @@ document.addEventListener("DOMContentLoaded", async function () {
   if (hasAnyPerm("experiments.read", "experiments.run")) {
     loadLabData();
   }
-  bindAccountAndTeamListeners();
   if (initialState.tab === "tab-team") loadTeamData();
   else if (initialState.tab === "tab-profile") loadProfileTab();
   else if (initialState.tab === "tab-security") loadSecurityTab();
@@ -4087,8 +4087,19 @@ async function handlePasswordChange(event) {
   const confirm = document.getElementById("pw-confirm")?.value || "";
   const revoke_other_sessions = Boolean(document.getElementById("pw-revoke-others")?.checked);
 
+  if (!current_password) {
+    showInlineAlert("password-form-alert", "Enter your current password first, then click Update Password.", true);
+    document.getElementById("pw-current")?.focus();
+    return;
+  }
+  if (new_password.length < 10 || !/[A-Za-z]/.test(new_password) || !/[0-9\W_]/.test(new_password)) {
+    showInlineAlert("password-form-alert", "New password needs at least 10 characters combining letters with a number or symbol.", true);
+    document.getElementById("pw-new")?.focus();
+    return;
+  }
   if (new_password !== confirm) {
     showInlineAlert("password-form-alert", "New passwords do not match.", true);
+    document.getElementById("pw-confirm")?.focus();
     return;
   }
   try {
@@ -4122,6 +4133,7 @@ async function startMfaSetup() {
     document.getElementById("mfa-secret-text").textContent = data.secret || "";
     document.getElementById("mfa-otpauth-uri").textContent = data.otpauth_uri || "";
     document.getElementById("mfa-setup-panel")?.classList.remove("hidden");
+    showInlineAlert("mfa-alert", "Secret generated. Add it to your authenticator app, then enter its current 6-digit code and click Enable MFA. Do not share the secret.", false);
   } catch (err) {
     showInlineAlert("mfa-alert", `Network error: ${err}`, true);
   }
@@ -4131,7 +4143,11 @@ async function handleMfaConfirm(event) {
   event.preventDefault();
   showInlineAlert("mfa-alert", "");
   const code = (document.getElementById("mfa-confirm-code")?.value || "").trim();
-  if (!code) return;
+  if (!code) {
+    showInlineAlert("mfa-alert", "Enter the current 6-digit code from your authenticator app first (the grey 123456 is only an example).", true);
+    document.getElementById("mfa-confirm-code")?.focus();
+    return;
+  }
 
   try {
     const res = await apiFetch("/api/v1/auth/mfa/confirm", {
@@ -4218,12 +4234,16 @@ async function loadMySessions() {
   try {
     const res = await apiFetch("/api/v1/auth/sessions");
     if (!res.ok) {
-      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">Sessions unavailable for API key principals.</td></tr>';
+      const data = await res.json().catch(() => ({}));
+      const detail = data.detail || `HTTP ${res.status}`;
+      tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-rose-300">Could not load sessions: ${escapeHTML(String(detail))}</td></tr>`;
+      showInlineAlert("sessions-alert", `Could not load sessions: ${detail}`, true);
       return;
     }
+    showInlineAlert("sessions-alert", "");
     const rows = await res.json();
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">No active browser sessions.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-400">No active browser sessions for this account.</td></tr>';
       return;
     }
     tbody.innerHTML = rows
@@ -4265,24 +4285,39 @@ async function revokeMySessionById(sessionId) {
         return;
       }
       await loadMySessions();
+      showInlineAlert("sessions-alert", "Session revoked.", false);
+    } else {
+      const data = await res.json().catch(() => ({}));
+      showInlineAlert("sessions-alert", data.detail || "Could not revoke that session.", true);
     }
   } catch (err) {
-    console.warn("Failed to revoke session:", err);
+    showInlineAlert("sessions-alert", `Network error: ${err}`, true);
   }
 }
 
 async function revokeOtherSessions() {
+  const btn = document.getElementById("revoke-other-sessions-btn");
+  if (btn) btn.disabled = true;
   try {
     const res = await apiFetch("/api/v1/auth/sessions/revoke-others", { method: "POST" });
-    if (res.ok) {
-      await loadMySessions();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("sessions-alert", data.detail || "Could not sign out other devices.", true);
+      return;
     }
+    await loadMySessions();
+    showInlineAlert("sessions-alert", `Signed out ${data.revoked_count ?? 0} other device session(s). This device stays signed in.`, false);
   } catch (err) {
-    console.warn("Failed to revoke other sessions:", err);
+    showInlineAlert("sessions-alert", `Network error: ${err}`, true);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
+let accountListenersBound = false;
 function bindAccountAndTeamListeners() {
+  if (accountListenersBound) return;
+  accountListenersBound = true;
   document.getElementById("team-search-input")?.addEventListener("input", renderTeamUsersTable);
   document.getElementById("team-role-filter")?.addEventListener("change", renderTeamUsersTable);
   document.getElementById("team-status-filter")?.addEventListener("change", renderTeamUsersTable);

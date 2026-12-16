@@ -10,7 +10,7 @@
   <script src="/static/vendor/chart.umd.min.js?v=4.4.0" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script src="/static/vendor/lucide.min.js?v=0.468.0" integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <link rel="stylesheet" href="/static/dashboard.css?v=20261130d">
-  <link rel="stylesheet" href="/static/forest.css?v=3">
+  <link rel="stylesheet" href="/static/forest.css?v=5">
 </head>
 <body class="min-h-screen flex bg-[#101827] text-slate-100 antialiased selection:bg-blue-500 selection:text-white relative">
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -555,6 +555,7 @@
             </button>
           </div>
 
+          <div id="sessions-alert" class="hidden p-3 rounded-lg text-xs font-medium border" role="alert" aria-live="polite"></div>
           <div class="overflow-x-auto rounded-lg border border-slate-700/50">
             <table class="w-full text-left text-xs saas-table">
               <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
@@ -1710,8 +1711,8 @@
               <h2 class="text-base font-bold text-white">Change Password</h2>
               <p class="text-xs text-slate-400 mt-0.5">Uses Argon2id hashing and requires at least 10 characters combining letters with a number or symbol.</p>
             </div>
-            <div id="password-form-alert" class="hidden p-3 rounded-lg text-xs font-medium border"></div>
-            <form id="change-password-form" class="space-y-3.5">
+            <div id="password-form-alert" class="hidden p-3 rounded-lg text-xs font-medium border" role="alert" aria-live="polite"></div>
+            <form id="change-password-form" class="space-y-3.5" novalidate>
               <div>
                 <label for="pw-current" class="block text-xs font-medium text-slate-300 mb-1">Current Password</label>
                 <input id="pw-current" type="password" required autocomplete="current-password" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500">
@@ -1744,7 +1745,7 @@
               <span id="mfa-status-badge" class="px-2.5 py-1 rounded-full text-[11px] font-bold border bg-slate-700/40 text-slate-300 border-slate-600/50">Checking...</span>
             </div>
 
-            <div id="mfa-alert" class="hidden p-3 rounded-lg text-xs font-medium border"></div>
+            <div id="mfa-alert" class="hidden p-3 rounded-lg text-xs font-medium border" role="alert" aria-live="polite"></div>
 
             <!-- MFA Disabled View -->
             <div id="mfa-disabled-view" class="space-y-4 hidden">
@@ -1761,7 +1762,7 @@
                   </div>
                   <div class="text-[11px] text-slate-400 break-all font-mono" id="mfa-otpauth-uri"></div>
                 </div>
-                <form id="mfa-confirm-form" class="space-y-2.5 max-w-xs">
+                <form id="mfa-confirm-form" class="space-y-2.5 max-w-xs" novalidate>
                   <label for="mfa-confirm-code" class="block text-xs font-medium text-slate-300">2. Enter 6-Digit Verification Code</label>
                   <div class="flex items-center gap-2">
                     <input id="mfa-confirm-code" type="text" required minlength="6" maxlength="16" placeholder="123456" class="flex-1 bg-[#0c1322] border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono text-white">
@@ -1812,7 +1813,7 @@
             </div>
             <div class="flex items-center gap-2">
               <button id="revoke-other-sessions-btn" type="button" data-action="revokeOtherSessions" data-args="[]" class="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold transition">Sign Out Other Devices</button>
-              <button type="button" data-action="loadMySessions" data-args="[]" class="px-3 py-1.5 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-xs font-medium text-slate-200 transition">Refresh</button>
+              <button id="refresh-my-sessions-btn" type="button" data-action="loadMySessions" data-args="[]" class="px-3 py-1.5 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-xs font-medium text-slate-200 transition">Refresh</button>
             </div>
           </div>
           <div class="overflow-x-auto rounded-lg border border-slate-700/50">
@@ -2046,6 +2047,6 @@
   <script src="/static/dashboard-boot.js?v=1"></script>
 
   <!-- Dashboard JavaScript -->
-  <script src="/static/dashboard.js?v=20261202a"></script>
+  <script src="/static/dashboard.js?v=20261216a"></script>
 </body>
 </html>

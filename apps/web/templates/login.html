@@ -55,7 +55,7 @@
     @media(max-width:480px){.column{padding:40px 20px 32px}.card{padding:24px 20px 20px}}
     @media(prefers-reduced-motion:reduce){*{transition:none!important}}
   </style>
-  <link rel="stylesheet" href="/static/forest.css?v=3">
+  <link rel="stylesheet" href="/static/forest.css?v=5">
 </head>
 <body>
 <main class="column">
@@ -92,10 +92,13 @@
         <a class="forgot" href="/forgot-password">Forgot password?</a>
       </div>
       <button id="login-submit-btn" class="signin" type="submit">Sign in</button>
-      {% if signup_enabled %}
       <div class="divider" aria-hidden="true">or</div>
+      {% if signup_enabled %}
       <p class="create">New to SentinelTrace? <a href="/signup">Create an account</a><br>
       Waiting for verification? <a href="/verify-email">Resend email</a></p>
+      {% else %}
+      <p class="create">New to SentinelTrace? <a href="/signup">Create an account</a><br>
+      Public sign-up is currently disabled on this server — new accounts are by administrator invitation only.</p>
       {% endif %}
     </form>
 
