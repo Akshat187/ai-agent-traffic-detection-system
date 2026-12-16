@@ -79,3 +79,5 @@ a.dark,button.dark,.btn.primary{background:linear-gradient(90deg,#e3dcff,#b9c2ff
 /* KPI wrapping fix: long high-risk/automation value */
 #stat-bot{font-size:1.125rem!important;line-height:1.4;overflow-wrap:break-word}
 .kpi-card{min-width:0}
+
+/* v4 */
