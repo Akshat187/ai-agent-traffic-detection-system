@@ -318,7 +318,10 @@ def test_signup_disabled_by_operator(monkeypatch):
     assert page.status_code == 200
     assert "disabled" in page.text.lower()
     login = _client().get("/login")
-    assert "/signup" not in login.text
+    # Link stays visible with an honest disabled explanation; account
+    # creation itself remains blocked (403 above).
+    assert "/signup" in login.text
+    assert "Public sign-up is currently disabled" in login.text
 
 
 def test_signup_page_and_login_link_headers():

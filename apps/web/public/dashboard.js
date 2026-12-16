@@ -324,9 +324,6 @@ document.addEventListener("DOMContentLoaded", async function () {
     });
   }
 
-  const seedBtn = document.getElementById("seed-demo-btn");
-  if (seedBtn) seedBtn.addEventListener("click", handleSeedDemo);
-
   const filterSelect = document.getElementById("session-filter-class");
   if (filterSelect) filterSelect.addEventListener("change", applySessionFilters);
 
@@ -361,9 +358,6 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   const resetBtn = document.getElementById("trajectory-reset-btn");
   if (resetBtn) resetBtn.addEventListener("click", drawStaticTrajectory);
-
-  const benchmarkBtn = document.getElementById("run-benchmark-btn");
-  if (benchmarkBtn) benchmarkBtn.addEventListener("click", runBenchmark);
 
   const registerSiteForm = document.getElementById("register-site-form");
   if (registerSiteForm) registerSiteForm.addEventListener("submit", handleRegisterSite);
@@ -1139,13 +1133,16 @@ async function fetchOverviewStats() {
     }
 
     if (timelineChart && Array.isArray(data.detection_timeline) && data.detection_timeline.length > 0) {
-      timelineChart.data.labels = data.detection_timeline.map(b => b.bucket);
+      timelineChart.data.labels = data.detection_timeline.map(b => {
+        const d = b.start ? new Date(b.start) : null;
+        return d && !isNaN(d) ? d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : b.bucket;
+      });
       timelineChart.data.datasets[0].data = data.detection_timeline.map(b => b.human || 0);
       timelineChart.data.datasets[1].data = data.detection_timeline.map(b => b.automation || 0);
       timelineChart.data.datasets[2].data = data.detection_timeline.map(b => b.agentic || 0);
       if (timelineChart.data.datasets[3]) timelineChart.data.datasets[3].data = data.detection_timeline.map(b => (b.uncertain || 0) + (b.other || 0));
       const winEl = document.getElementById("trend-window-val");
-      if (winEl && data.window_start) winEl.textContent = `${data.range} · bucket ${Math.round((data.bucket_seconds || 0) / 60)}m UTC`;
+      if (winEl && data.window_start) winEl.textContent = `${data.range} · bucket ${Math.round((data.bucket_seconds || 0) / 60)}m · local time`;
       const peakEl = document.getElementById("trend-peak-val");
       if (peakEl) {
         const maxBucket = Math.max(...data.detection_timeline.map(b => (b.human || 0) + (b.automation || 0) + (b.agentic || 0) + (b.uncertain || 0) + (b.other || 0)), 0);
@@ -2421,9 +2418,12 @@ async function handleSeedDemo() {
   }
   try {
     const res = await apiFetch("/api/v1/seed/demo", { method: "POST" });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      alert(data?.detail || `Demo seeding blocked (HTTP ${res.status})`);
+      const detail = typeof data?.detail === "string" ? data.detail : (data?.detail?.message || `Demo seeding blocked (HTTP ${res.status})`);
+      alert(detail);
+      const delta = document.getElementById("stat-total-delta");
+      if (delta) delta.textContent = detail;
       return;
     }
     await fetchOverviewStats();
@@ -2570,8 +2570,11 @@ async function runBenchmark() {
   try {
     const res = await apiFetch("/api/v1/experiments/run", { method: "POST" });
     if (!res.ok) {
-      const errData = await res.json();
-      alert(`Benchmark error: ${errData.detail?.message || res.statusText}`);
+      const errData = await res.json().catch(() => ({}));
+      const detail = typeof errData.detail === "string" ? errData.detail : (errData.detail?.message || `HTTP ${res.status}`);
+      const datasetEl = document.getElementById("bench-dataset-size");
+      if (datasetEl) datasetEl.textContent = `Benchmark failed: ${detail}`;
+      alert(`Benchmark error: ${detail}`);
       return;
     }
     const data = await res.json();
@@ -2579,6 +2582,8 @@ async function runBenchmark() {
     const prov = data.dataset_provenance || {};
     alert(`Benchmark completed on ${data.total_sessions} labelled sessions (${prov.synthetic_sessions ?? "?"} synthetic/demo + ${prov.non_synthetic_sessions ?? "?"} non-synthetic), visitor-grouped outer split. This is not real-human accuracy.`);
   } catch (err) {
+    const datasetEl = document.getElementById("bench-dataset-size");
+    if (datasetEl) datasetEl.textContent = `Benchmark failed: ${err.message || err}`;
     alert("Benchmark failed: " + err);
   } finally {
     if (btn) {
@@ -4329,6 +4334,8 @@ function bindAccountAndTeamListeners() {
   document.getElementById("mfa-confirm-form")?.addEventListener("submit", handleMfaConfirm);
   document.getElementById("mfa-regen-form")?.addEventListener("submit", handleMfaRegenerate);
   document.getElementById("mfa-disable-form")?.addEventListener("submit", handleMfaDisable);
+  document.getElementById("seed-demo-btn")?.addEventListener("click", handleSeedDemo);
+  document.getElementById("run-benchmark-btn")?.addEventListener("click", runBenchmark);
 }
 
 // Global Window Exports for Inline HTML Handlers
