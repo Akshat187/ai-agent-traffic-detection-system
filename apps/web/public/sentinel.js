@@ -1,5 +1,5 @@
 /**
- * Sentinel Behavioral Intelligence SDK — v1.3.1
+ * Sentinel Behavioral Intelligence SDK — v1.4.0
  * Unified, zero-dependency embeddable telemetry collector for AI agent and bot detection.
  *
  * Architecture:
@@ -76,6 +76,13 @@
     'general';
 
   const requireConsent = !(currentScript && currentScript.getAttribute('data-require-consent') === 'false');
+  // The SDK renders its own consent banner by default: an embed snippet
+  // alone must be enough for a visitor to grant/decline, otherwise
+  // consent-gated collection can never start on a customer site that has
+  // no banner of its own. Sites with their own notice (which calls
+  // Sentinel.grantConsent()/declineConsent()) opt out with
+  // data-consent-banner="false".
+  const showConsentBanner = !(currentScript && currentScript.getAttribute('data-consent-banner') === 'false');
 
   // 2. Constants & Storage Keys
   // Consent is per site: granting on one customer site must not silently
@@ -159,6 +166,17 @@
       } catch (_) {}
     }
     return false;
+  }
+
+  function consentChoice() {
+    if (!requireConsent) return 'granted';
+    for (let i = 0; i < CONSENT_KEYS.length; i++) {
+      try {
+        const val = localStorage.getItem(CONSENT_KEYS[i]);
+        if (val === 'granted' || val === 'declined') return val;
+      } catch (_) {}
+    }
+    return null;
   }
 
   let consentGranted = checkConsent();
@@ -307,7 +325,7 @@
       referrer_path: referrerPath,
       visibility_state: document.visibilityState,
       transmission_seq: visit ? visit.transmissionSeq : 1,
-      sdk_version: 'sentinel-1.3.1',
+      sdk_version: 'sentinel-1.4.0',
       collector: 'sdk',
     };
   }
@@ -792,9 +810,50 @@
     }
   }, 5000);
 
+
+  // 9b. Built-in consent banner (default on; see showConsentBanner).
+  let consentBannerEl = null;
+  function removeConsentBanner() {
+    if (consentBannerEl && consentBannerEl.parentNode) consentBannerEl.parentNode.removeChild(consentBannerEl);
+    consentBannerEl = null;
+  }
+  function renderConsentBanner() {
+    if (!requireConsent || !showConsentBanner || consentChoice() !== null) return;
+    if (consentBannerEl || !document.body) return;
+    const banner = document.createElement('div');
+    banner.id = 'sentinel-consent-banner';
+    banner.setAttribute('role', 'dialog');
+    banner.setAttribute('aria-live', 'polite');
+    banner.setAttribute('aria-label', 'Behavioural telemetry consent');
+    banner.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:2147483647;max-width:560px;margin:0 auto;background:#171321;color:#f5f2ff;border:1px solid #4c3a7a;border-radius:14px;padding:16px 18px;font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.45)';
+    const text = document.createElement('p');
+    text.style.cssText = 'margin:0 0 12px';
+    text.textContent = 'This site uses SentinelTrace to tell real visitors from bots and AI agents. With your permission it records how you move, scroll, click and type (timing only — never what you type, and never passwords) and sends it to SentinelTrace for analysis.';
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap';
+    const decline = document.createElement('button');
+    decline.type = 'button';
+    decline.id = 'sentinel-consent-decline';
+    decline.textContent = 'Decline';
+    decline.style.cssText = 'cursor:pointer;border:1px solid #8b7bb8;background:transparent;color:#f5f2ff;border-radius:999px;padding:8px 18px;font:inherit';
+    const accept = document.createElement('button');
+    accept.type = 'button';
+    accept.id = 'sentinel-consent-accept';
+    accept.textContent = 'Accept & Continue';
+    accept.style.cssText = 'cursor:pointer;border:0;background:#7c3aed;color:#fff;border-radius:999px;padding:8px 18px;font:inherit;font-weight:600';
+    decline.addEventListener('click', function () { Sentinel.declineConsent(); });
+    accept.addEventListener('click', function () { Sentinel.grantConsent(); });
+    actions.appendChild(decline);
+    actions.appendChild(accept);
+    banner.appendChild(text);
+    banner.appendChild(actions);
+    document.body.appendChild(banner);
+    consentBannerEl = banner;
+  }
+
   // 10. Public API
   const Sentinel = {
-    version: '1.3.1',
+    version: '1.4.0',
     siteId: siteId,
     getSessionId: function () { return currentVisit ? currentVisit.sessionId : null; },
     getPageVisitId: function () { return currentVisit ? currentVisit.sessionId : null; },
@@ -817,6 +876,7 @@
 
     grantConsent: function () {
       consentGranted = true;
+      removeConsentBanner();
       ensureIdentity();
       if (currentVisit) {
         try { sessionStorage.setItem(PREV_VISIT_KEY, currentVisit.sessionId); } catch (_) {}
@@ -830,6 +890,7 @@
 
     declineConsent: function () {
       consentGranted = false;
+      removeConsentBanner();
       for (let i = 0; i < CONSENT_KEYS.length; i++) {
         try { localStorage.setItem(CONSENT_KEYS[i], 'declined'); } catch (_) {}
       }
@@ -870,6 +931,8 @@
     init: function () {
       if (consentGranted) {
         attachListeners();
+      } else {
+        renderConsentBanner();
       }
     },
   };

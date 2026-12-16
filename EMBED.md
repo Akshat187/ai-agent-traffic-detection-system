@@ -69,6 +69,7 @@ Paste the returned `<script>` tag inside your HTML `<head>` or before the closin
 | `data-endpoint` | No | Inferred from `src` origin (`/api/v1/sessions`) | Override API ingestion URL only if self-hosting `sentinel.js` on a separate domain. |
 | `data-task` | No | `general` | Context domain: `general`, `shopping`, `travel`, `forum`, `custom`. |
 | `data-require-consent` | No | `true` | Consent is required by default and scoped per site. Collection pauses until `Sentinel.grantConsent()` is invoked. Only set `false` where you have a lawful basis and accurate disclosure. |
+| `data-consent-banner` | No | `true` | The SDK shows its own Accept/Decline consent banner when no choice is stored, so the snippet alone is enough to start consent-gated collection. Set `false` only if your site shows its own notice and calls `Sentinel.grantConsent()` / `Sentinel.declineConsent()`. |
 
 ---
 
