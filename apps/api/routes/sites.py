@@ -31,12 +31,15 @@ from apps.api.security import (
     WebhookValidationError,
     clear_ingest_origin_cache,
     ownership_dns_name,
+    ownership_file_url,
+    ownership_meta_tag,
     ownership_txt_value,
     resolve_bool_setting,
     resolve_public_origin,
     validate_allowed_origins,
     validate_webhook_url,
     verify_site_ownership_dns,
+    verify_site_ownership_https,
 )
 from apps.api.webhooks import (
     dispatch_specific_delivery,
@@ -435,8 +438,11 @@ def issue_site_ownership_token(
         "ownership_dns_name": dns_name,
         "ownership_dns_type": "TXT",
         "ownership_dns_value": ownership_txt_value(raw_token),
+        "ownership_file_url": ownership_file_url(origin),
+        "ownership_file_value": ownership_txt_value(raw_token),
+        "ownership_meta_tag": ownership_meta_tag(raw_token),
         "is_active": False,
-        "message": "Add this DNS TXT record, then verify ownership. Telemetry stays blocked until verification succeeds.",
+        "message": "Prove ownership one way: DNS TXT record, OR the verification file at ownership_file_url, OR the meta tag on your homepage. Then verify ownership. Telemetry stays blocked until verification succeeds.",
     }
 
 
@@ -471,7 +477,7 @@ def verify_site_ownership(
             detail="Request an ownership token first, add the DNS TXT record, then verify.",
         )
     origin = (site.allowed_origins or "").split(",")[0].strip()
-    if not verify_site_ownership_dns(origin, site.ownership_token_hash):
+    if not (verify_site_ownership_dns(origin, site.ownership_token_hash) or verify_site_ownership_https(origin, site.ownership_token_hash)):
         record_audit_log(
             db,
             actor=admin.username,
@@ -489,8 +495,9 @@ def verify_site_ownership(
         raise HTTPException(
             status_code=400,
             detail=(
-                "DNS TXT record not found yet. Add the exact record shown "
-                "and wait for DNS propagation, then try again."
+                "Ownership proof not found yet. Add the DNS TXT record, "
+                "the verification file, or the homepage meta tag exactly "
+                "as shown, then try again."
             ),
         )
     now = _utcnow()

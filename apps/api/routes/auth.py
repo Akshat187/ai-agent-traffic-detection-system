@@ -70,6 +70,8 @@ from apps.api.config import settings
 from apps.api.mailer import email_delivery_configured, send_auth_email
 from apps.api.security import (
     ownership_dns_name,
+    ownership_file_url,
+    ownership_meta_tag,
     ownership_txt_value,
     resolve_public_origin,
     validate_allowed_origins,
@@ -330,8 +332,11 @@ def _ownership_instructions(site: SiteRecord, raw_token: Optional[str]) -> Dict[
         "ownership_dns_name": dns_name,
         "ownership_dns_type": "TXT" if dns_name else None,
         "ownership_dns_value": ownership_txt_value(raw_token) if raw_token and dns_name else None,
+        "ownership_file_url": ownership_file_url(site.allowed_origins),
+        "ownership_file_value": ownership_txt_value(raw_token) if raw_token else None,
+        "ownership_meta_tag": ownership_meta_tag(raw_token) if raw_token else None,
         "ownership_note": (
-            "Add this DNS TXT record, then use Verify ownership in the "
+            "Add the DNS TXT record, verification file, or homepage meta tag, then use Verify ownership in the "
             "dashboard. Telemetry stays blocked until ownership is verified."
             if site.ownership_status == "pending"
             else None

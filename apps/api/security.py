@@ -309,6 +309,107 @@ def verify_site_ownership_dns(
     return False
 
 
+
+OWNERSHIP_FILE_PATH = "/.well-known/sentineltrace-verification.txt"
+OWNERSHIP_META_NAME = "sentineltrace-site-verification"
+
+
+def ownership_file_url(website_origin):
+    """HTTPS file-proof URL, for subdomain sites without DNS control."""
+    if not website_origin:
+        return None
+    parsed = urlparse(website_origin)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if parsed.scheme != "https" or not host or host in {"localhost", "127.0.0.1", "::1"}:
+        return None
+    return f"https://{host}{OWNERSHIP_FILE_PATH}"
+
+
+def ownership_meta_tag(raw_token):
+    return f'<meta name="{OWNERSHIP_META_NAME}" content="{raw_token}">'
+
+
+def _host_resolves_public(host):
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except Exception:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except Exception:
+            return False
+        if not ip.is_global:
+            return False
+    return True
+
+
+def _fetch_ownership_text(url, *, timeout=5.0, max_bytes=65536):
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host or not _host_resolves_public(host):
+        return None
+    try:
+        with httpx.Client(follow_redirects=False, timeout=timeout, trust_env=False) as client:
+            with client.stream("GET", url, headers={"User-Agent": "SentinelTrace-Ownership-Check"}) as resp:
+                if resp.status_code != 200:
+                    return None
+                chunks, total = [], 0
+                for chunk in resp.iter_bytes():
+                    total += len(chunk)
+                    if total > max_bytes:
+                        return None
+                    chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8", "ignore")
+    except Exception:
+        return None
+
+
+def _token_matches(candidate, token_hash):
+    candidate = (candidate or "").strip().strip('"').strip("'")
+    if not candidate:
+        return False
+    digest = hashlib.sha256(candidate.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(digest, token_hash)
+
+
+def verify_site_ownership_https(website_origin, token_hash):
+    """File or meta-tag proof over HTTPS (subdomain-friendly).
+
+    Accepts `sentineltrace-site-verification=<token>` (or bare token) in
+    /.well-known/sentineltrace-verification.txt, or a homepage meta tag
+    named sentineltrace-site-verification with the token as content.
+    Fails closed on non-HTTPS, non-public hosts, redirects, oversize.
+    """
+    if not token_hash:
+        return False
+    file_url = ownership_file_url(website_origin)
+    if not file_url:
+        return False
+    prefix = "sentineltrace-site-verification="
+    text = _fetch_ownership_text(file_url)
+    if text:
+        for line in text.splitlines():
+            value = line.strip()
+            if value.startswith(prefix):
+                value = value[len(prefix):]
+            if _token_matches(value, token_hash):
+                return True
+    host = urlparse(website_origin).hostname
+    home = _fetch_ownership_text(f"https://{host}/")
+    if home:
+        for tag in re.findall(r"<meta\b[^>]*>", home, flags=re.I):
+            if OWNERSHIP_META_NAME not in tag:
+                continue
+            m = re.search(r'content\s*=\s*"([^"]+)"', tag, flags=re.I) or re.search(
+                r"content\s*=\s*'([^']+)'", tag, flags=re.I)
+            if m and _token_matches(m.group(1), token_hash):
+                return True
+    return False
+
+
 def sanitize_extension_origin_policy(raw: Optional[str]) -> str:
     """Extension policy with wildcard tokens removed (exact IDs preserved)."""
     kept = [
