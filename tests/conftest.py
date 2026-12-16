@@ -194,8 +194,3 @@ def db_session(setup_test_database):
         yield session
     finally:
         session.close()
-
-
-def pytest_terminal_summary(terminalreporter, exitstatus, config):
-    for report in terminalreporter.stats.get("failed", []) + terminalreporter.stats.get("error", []):
-        print(f"::error::FAILED {report.nodeid} :: {str(report.longrepr)[:400]}")

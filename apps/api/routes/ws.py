@@ -684,6 +684,8 @@ class ConnectionManager:
         self._stop_event: Optional[asyncio.Event] = None
         self._last_reported_condition: Optional[str] = None
         self._spool_write_healthy: bool = True
+        self._spool_fallback: bool = False
+        self._spool_configured_error: Optional[str] = None
         self._spool_last_error: Optional[str] = None
         self._spool_overflow_count: int = 0
         self._spool_dropped_count: int = 0
@@ -973,6 +975,28 @@ class ConnectionManager:
                     os.unlink(probe_path)
             except Exception:
                 pass
+            # Configured persistent dir unwritable (e.g. volume owned by
+            # root): fall back to ephemeral temp spool so live delivery
+            # keeps working. Status stays honestly degraded (not durable),
+            # instead of critical with every write failing.
+            if ((isinstance(exc, NotADirectoryError)
+                    or (isinstance(exc, PermissionError)
+                        and not self._explicit_spool_arg))
+                    and not self._explicit_spool_path and not self._spool_fallback):
+                fallback_dir = _default_temp_spool_dir()
+                if os.path.abspath(fallback_dir) != os.path.abspath(self._spool_dir):
+                    logger.error(
+                        "ws_disk_spool_configured_dir_unwritable dir=%s err=%s; "
+                        "falling back to ephemeral temp spool (degraded, not durable)",
+                        self._spool_dir, type(exc).__name__,
+                    )
+                    self._spool_configured_error = type(exc).__name__
+                    self._spool_fallback = True
+                    self._spool_dir = fallback_dir
+                    safe_wid = re.sub(r"[^a-zA-Z0-9_.\-]", "_", self.worker_id)[:64] or "worker"
+                    self._spool_path = os.path.join(
+                        self._spool_dir, f"ws_spool_{safe_wid}.jsonl")
+                    return self._probe_spool_directory_locked()
             self._spool_write_healthy = False
             self._spool_last_error = type(exc).__name__
             self._spool_write_failures += 1
@@ -990,6 +1014,8 @@ class ConnectionManager:
         True only when spool storage uses an explicitly configured persistent
         directory rather than falling back to ephemeral OS temporary storage.
         """
+        if self._spool_fallback:
+            return False
         if self._explicit_spool_arg:
             return _is_persistent_spool_path(self._spool_dir)
         raw = _resolve_raw_spool_dir_config()
@@ -1357,6 +1383,8 @@ class ConnectionManager:
             "spool_storage_mode": spool_storage_mode,
             "spool_durable": spool_durable,
             "spool_last_error": last_spool_err,
+            "spool_fallback": bool(getattr(self, "_spool_fallback", False)),
+            "spool_configured_error": getattr(self, "_spool_configured_error", None),
             "spool_dir_configured": spool_dir_configured,
             "spool_backend": "disk_wal",
             "db_cursor": self._db_cursor,
