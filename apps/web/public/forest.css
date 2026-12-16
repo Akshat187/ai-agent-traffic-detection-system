@@ -116,3 +116,9 @@ html.light .sidebar-nav-item:hover{background:#ede9fe!important;color:#1e1845!im
 html.light .sidebar-nav-item.active{background:#ddd6fe!important;color:#2e1065!important;box-shadow:inset 2px 0 0 #6d28d9!important}
 html.light #mfa-secret-text{background:#1e1845!important;color:#6ee7b7!important}
 html.light .alert-warn{color:#92400e!important}html.light .alert-error{color:#be123c!important}
+
+/* Sidebar layout: nav scrolls, footer never overlaps/clips */
+.soc-sidebar{overflow:hidden}
+.soc-sidebar>div:first-child{min-height:0}
+#sidebar-user-name{overflow-wrap:anywhere}
+@media(max-height:760px){.sidebar-nav-item{padding:.45rem .8rem!important}}

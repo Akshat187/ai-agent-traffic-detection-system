@@ -25,7 +25,7 @@
   <!-- LEFT SIDEBAR NAVIGATION -->
   <!-- =================================================================== -->
   <aside id="soc-sidebar" class="soc-sidebar fixed lg:sticky top-0 left-0 z-50 h-screen w-60 shrink-0 flex flex-col justify-between -translate-x-full lg:translate-x-0 transition-transform duration-200">
-    <div class="p-3.5 space-y-4 overflow-y-auto">
+    <div class="p-3.5 space-y-4 overflow-y-auto flex-1 min-h-0">
       <!-- Brand -->
       <div class="flex items-center justify-between px-1">
         <div class="flex items-center gap-2.5">
@@ -128,7 +128,7 @@
     </div>
 
     <!-- Sidebar Footer Status -->
-    <div class="p-4 border-t border-slate-800/80 space-y-2.5">
+    <div class="p-4 border-t border-slate-800/80 space-y-2.5 shrink-0">
       <div class="flex items-center justify-between text-[11px]">
         <span id="sidebar-engine-status" class="flex items-center gap-1.5 text-emerald-400 font-medium">
           <span id="sidebar-engine-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -141,9 +141,9 @@
         <span id="sidebar-ws-status" class="text-slate-300">Connecting…</span>
       </div>
       <div class="bg-[#111a2b] border border-slate-800 rounded-lg px-2.5 py-2 space-y-1">
-        <div class="flex items-center justify-between text-[11px] gap-2">
-          <span id="sidebar-user-name" class="text-slate-200 font-mono truncate max-w-[115px]" title="Signed in account">{{ admin_full_name | default(admin_username | default('admin')) }}</span>
-          <span id="sidebar-user-role" class="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">{{ (admin_role | default('super_admin')).replace('_', ' ') }}</span>
+        <div class="space-y-1.5">
+          <div id="sidebar-user-name" class="text-slate-200 font-mono text-[11px] leading-snug break-words" title="Signed in account">{{ admin_full_name | default(admin_username | default('admin')) }}</div>
+          <span id="sidebar-user-role" class="inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">{{ (admin_role | default('super_admin')).replace('_', ' ') }}</span>
         </div>
         <div class="flex items-center justify-between text-[10px]">
           <button type="button" data-action="securityTab" data-args="[]" class="text-slate-400 hover:text-slate-200 transition">Security &amp; MFA</button>
