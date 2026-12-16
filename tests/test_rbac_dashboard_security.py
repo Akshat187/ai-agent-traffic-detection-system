@@ -18,6 +18,14 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from apps.api.auth import (
+    _invite_limiter,
+    _login_account_limiter,
+    _login_failure_limiter,
+    _mfa_verify_limiter,
+    _password_reset_limiter,
+    _signup_limiter,
+)
 from apps.api.main import app
 from apps.api.mailer import set_test_mail_sink
 from packages.database.models import UserSession, WebhookDelivery
@@ -29,10 +37,25 @@ SENT_MAIL: list[dict] = []
 
 @pytest.fixture(autouse=True)
 def _mail_sink():
+    # Shared DB-mirrored rate limiters must not leak counts from earlier
+    # suites into these invite/signup/login flows (CI runs fast enough
+    # for the hourly windows to still be hot).
+    limiters = (
+        _login_failure_limiter,
+        _login_account_limiter,
+        _password_reset_limiter,
+        _invite_limiter,
+        _signup_limiter,
+        _mfa_verify_limiter,
+    )
+    for limiter in limiters:
+        limiter.reset()
     SENT_MAIL.clear()
     set_test_mail_sink(lambda msg: SENT_MAIL.append(msg))
     yield
     set_test_mail_sink(None)
+    for limiter in limiters:
+        limiter.reset()
 
 
 def _client(ua: str = "pytest-rbac-security") -> TestClient:
