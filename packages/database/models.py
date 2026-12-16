@@ -835,7 +835,7 @@ class UserRecord(Base):
     full_name = Column(String(128), nullable=False, default="")
     password_hash = Column(Text, nullable=False)
     role_id = Column(String(32), ForeignKey("roles.id"), nullable=False, index=True)
-    status = Column(String(24), nullable=False, default="active", index=True)  # pending | active | inactive | deactivated | suspended
+    status = Column(String(32), nullable=False, default="active", index=True)  # pending_email_verification | active | inactive | deactivated | suspended
     all_sites_access = Column(Boolean, nullable=False, default=False)
     can_invite_users = Column(Boolean, nullable=False, default=False)
     is_system_owner = Column(Boolean, nullable=False, default=False)
