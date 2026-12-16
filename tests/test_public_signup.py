@@ -420,3 +420,61 @@ def test_signup_viewer_tenant_isolation_across_surfaces(db_session):
         f"/api/v1/sites/{site_b}", json={"name": "Hijacked"}
     ).status_code in (403, 404)
     assert client_a.delete(f"/api/v1/sites/{site_b}").status_code in (403, 404, 405)
+
+
+def test_captcha_verify_omits_private_remoteip(monkeypatch):
+    captured = {}
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"success": True, "hostname": "sentineltrace-api-production.up.railway.app"}
+
+    class _Client:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, data):
+            captured.update(data)
+            return _Resp()
+
+    monkeypatch.setattr(settings, "SIGNUP_CAPTCHA_SECRET_KEY", '"secret-key-value"')
+    monkeypatch.setattr(auth_routes.httpx, "Client", _Client)
+    assert auth_routes._verify_signup_captcha("tok", "10.0.0.5") is True
+    assert "remoteip" not in captured
+    assert captured["secret"] == "secret-key-value"
+    assert auth_routes._verify_signup_captcha("tok", "8.8.8.8") is True
+    assert captured["remoteip"] == "8.8.8.8"
+
+
+def test_captcha_verify_logs_error_codes(monkeypatch, caplog):
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"success": False, "error-codes": ["invalid-input-secret"]}
+
+    class _Client:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, data):
+            return _Resp()
+
+    monkeypatch.setattr(auth_routes.httpx, "Client", _Client)
+    with caplog.at_level("WARNING"):
+        assert auth_routes._verify_signup_captcha("tok", "8.8.8.8") is False
+    assert "invalid-input-secret" in caplog.text
