@@ -1075,12 +1075,14 @@ async function fetchOverviewStats() {
         totalDeltaEl.className = "text-[11px] text-emerald-400 mt-1 font-medium";
       }
     }
-    const seedBtn = document.getElementById("seed-demo-btn");
-    if (seedBtn) {
-      const canSeed = Boolean(data.demo_seed_enabled || data.demo_mode);
+    // Demo seeding is disabled in production by default: hide both seed
+    // controls entirely instead of showing a dead/disabled button.
+    const canSeed = Boolean(data.demo_seed_enabled || data.demo_mode);
+    for (const seedBtn of [document.getElementById("seed-demo-btn"), document.getElementById("load-demo-data-btn")]) {
+      if (!seedBtn) continue;
       seedBtn.disabled = !canSeed;
-      seedBtn.classList.toggle("opacity-50", !canSeed);
-      seedBtn.classList.toggle("cursor-not-allowed", !canSeed);
+      seedBtn.style.display = canSeed ? "" : "none";
+      seedBtn.setAttribute("aria-hidden", canSeed ? "false" : "true");
       seedBtn.title = canSeed
         ? "Seed synthetic evaluation sessions (DEMO)"
         : "Demo seeding disabled in production (set ENABLE_DEMO_SEED=true or DEMO_MODE=true)";

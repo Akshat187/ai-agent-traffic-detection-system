@@ -208,7 +208,7 @@ function toggleThemeMode() {
       }
       if (c.permBtn) {
         const btn = document.getElementById(c.permBtn);
-        if (btn && btn.classList.contains('hidden')) return false;
+        if (btn && (btn.classList.contains('hidden') || btn.disabled || btn.style.display === 'none')) return false;
       }
       return true;
     });
