@@ -3210,6 +3210,46 @@ def acknowledge_realtime_events(
     )
 
 
+def _ws_origin_allowed(websocket: WebSocket, principal: AdminPrincipal) -> bool:
+    """CSWSH defence for cookie-authenticated streams.
+
+    Browsers always send Origin on a WebSocket handshake, and SameSite=Lax
+    alone does not stop a same-site subdomain attacker from riding the
+    session cookie into a live session stream. Mirror the HTTP CSRF rule:
+    the Origin host must match Host, or be an explicitly allowed admin CORS
+    origin. API-key clients (no cookie) and non-browser clients without an
+    Origin header are unaffected.
+    """
+    if principal.auth_method != "cookie":
+        return True
+    origin = (websocket.headers.get("origin") or "").strip()
+    if not origin:
+        return True
+    from urllib.parse import urlparse
+
+    origin_host = urlparse(origin).netloc.lower()
+    host = (websocket.headers.get("host") or "").lower()
+    if origin_host and origin_host == host:
+        return True
+    # Loopback dev/test clients (e.g. Node's WebSocket sends
+    # Origin: http://localhost against a 127.0.0.1:<port> host). Only
+    # when the server itself is on loopback, so a local page still
+    # cannot ride a production session.
+    loopback = {"localhost", "127.0.0.1", "[::1]"}
+    origin_name = origin_host.rsplit(":", 1)[0] if origin_host else ""
+    host_name = host.rsplit(":", 1)[0] if host else ""
+    if origin_name in loopback and host_name in loopback:
+        return True
+    raw = os.getenv("CORS_ORIGINS")
+    if raw is not None and raw.strip():
+        allowed = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+    else:
+        allowed = [o.rstrip("/") for o in (settings.CORS_ORIGINS or []) if o]
+    if "*" in allowed and settings.APP_ENV not in ("production", "prod"):
+        return True
+    return origin.rstrip("/") in allowed
+
+
 def _revalidate_ws_principal(
     websocket: WebSocket, clean_site: str
 ) -> Tuple[bool, int, str, Optional[FrozenSet[str]]]:
@@ -3251,6 +3291,11 @@ async def websocket_sessions_endpoint(
     if not principal:
         metrics_registry.record_auth_failure("ws_unauthenticated")
         await websocket.close(code=4401, reason="Admin authentication required")
+        return
+
+    if not _ws_origin_allowed(websocket, principal):
+        metrics_registry.record_auth_failure("ws_cross_origin")
+        await websocket.close(code=4403, reason="Cross-origin WebSocket rejected")
         return
 
     if principal.is_mfa_pending:
