@@ -209,7 +209,7 @@
     /* Inline dot map SVG (globe) */
     .globe-dots circle { fill: var(--accent); opacity: 0.55; }
   </style>
-  <link rel="stylesheet" href="/static/forest.css?v=3">
+  <link rel="stylesheet" href="/static/forest.css?v=6">
 </head>
 <body>
 
@@ -550,10 +550,24 @@
   document.getElementById('travelDate').value = new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0];
 
   // ── Tab bar ──────────────────────────────────────────────────────────────
+  var travelModes = {
+    flight: { from: 'From', to: 'To', date: 'Departure Date (DD/MM/YYYY)', btn: 'Search Flights' },
+    hotel: { from: 'City', to: 'Area / Landmark', date: 'Check-in Date (DD/MM/YYYY)', btn: 'Search Hotels' },
+    packages: { from: 'From', to: 'Destination', date: 'Start Date (DD/MM/YYYY)', btn: 'Search Packages' }
+  };
   document.querySelectorAll('.travel-tab').forEach(function(tab) {
     tab.addEventListener('click', function() {
-      document.querySelectorAll('.travel-tab').forEach(function(t) { t.classList.remove('active'); });
-      tab.classList.add('active');
+      document.querySelectorAll('.travel-tab').forEach(function(t) { t.classList.remove('active'); t.setAttribute('aria-selected','false'); });
+      tab.classList.add('active'); tab.setAttribute('aria-selected','true');
+      var mode = travelModes[tab.dataset.tab] || travelModes.flight;
+      var fromLabel = document.querySelector('label[for="travelFrom"]');
+      var toLabel = document.querySelector('label[for="travelTo"]');
+      var dateLabel = document.querySelector('label[for="travelDate"]');
+      var btn = document.getElementById('searchFlights');
+      if (fromLabel) fromLabel.textContent = mode.from;
+      if (toLabel) toLabel.textContent = mode.to;
+      if (dateLabel) dateLabel.textContent = mode.date;
+      if (btn) btn.textContent = mode.btn;
       if (window.Sentinel && window.Sentinel.logAction) {
         window.Sentinel.logAction('tab_switched', { tab: tab.textContent.trim() });
       }

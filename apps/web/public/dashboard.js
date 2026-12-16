@@ -211,6 +211,7 @@ async function logoutAdmin() {
 }
 
 document.addEventListener("DOMContentLoaded", async function () {
+  bindAccountAndTeamListeners();
   initTabs();
   initCharts();
 
@@ -323,9 +324,6 @@ document.addEventListener("DOMContentLoaded", async function () {
     });
   }
 
-  const seedBtn = document.getElementById("seed-demo-btn");
-  if (seedBtn) seedBtn.addEventListener("click", handleSeedDemo);
-
   const filterSelect = document.getElementById("session-filter-class");
   if (filterSelect) filterSelect.addEventListener("change", applySessionFilters);
 
@@ -360,9 +358,6 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   const resetBtn = document.getElementById("trajectory-reset-btn");
   if (resetBtn) resetBtn.addEventListener("click", drawStaticTrajectory);
-
-  const benchmarkBtn = document.getElementById("run-benchmark-btn");
-  if (benchmarkBtn) benchmarkBtn.addEventListener("click", runBenchmark);
 
   const registerSiteForm = document.getElementById("register-site-form");
   if (registerSiteForm) registerSiteForm.addEventListener("submit", handleRegisterSite);
@@ -414,7 +409,6 @@ document.addEventListener("DOMContentLoaded", async function () {
   if (hasAnyPerm("experiments.read", "experiments.run")) {
     loadLabData();
   }
-  bindAccountAndTeamListeners();
   if (initialState.tab === "tab-team") loadTeamData();
   else if (initialState.tab === "tab-profile") loadProfileTab();
   else if (initialState.tab === "tab-security") loadSecurityTab();
@@ -1139,13 +1133,16 @@ async function fetchOverviewStats() {
     }
 
     if (timelineChart && Array.isArray(data.detection_timeline) && data.detection_timeline.length > 0) {
-      timelineChart.data.labels = data.detection_timeline.map(b => b.bucket);
+      timelineChart.data.labels = data.detection_timeline.map(b => {
+        const d = b.start ? new Date(b.start) : null;
+        return d && !isNaN(d) ? d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : b.bucket;
+      });
       timelineChart.data.datasets[0].data = data.detection_timeline.map(b => b.human || 0);
       timelineChart.data.datasets[1].data = data.detection_timeline.map(b => b.automation || 0);
       timelineChart.data.datasets[2].data = data.detection_timeline.map(b => b.agentic || 0);
       if (timelineChart.data.datasets[3]) timelineChart.data.datasets[3].data = data.detection_timeline.map(b => (b.uncertain || 0) + (b.other || 0));
       const winEl = document.getElementById("trend-window-val");
-      if (winEl && data.window_start) winEl.textContent = `${data.range} · bucket ${Math.round((data.bucket_seconds || 0) / 60)}m UTC`;
+      if (winEl && data.window_start) winEl.textContent = `${data.range} · bucket ${Math.round((data.bucket_seconds || 0) / 60)}m · local time`;
       const peakEl = document.getElementById("trend-peak-val");
       if (peakEl) {
         const maxBucket = Math.max(...data.detection_timeline.map(b => (b.human || 0) + (b.automation || 0) + (b.agentic || 0) + (b.uncertain || 0) + (b.other || 0)), 0);
@@ -2421,9 +2418,12 @@ async function handleSeedDemo() {
   }
   try {
     const res = await apiFetch("/api/v1/seed/demo", { method: "POST" });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      alert(data?.detail || `Demo seeding blocked (HTTP ${res.status})`);
+      const detail = typeof data?.detail === "string" ? data.detail : (data?.detail?.message || `Demo seeding blocked (HTTP ${res.status})`);
+      alert(detail);
+      const delta = document.getElementById("stat-total-delta");
+      if (delta) delta.textContent = detail;
       return;
     }
     await fetchOverviewStats();
@@ -2570,8 +2570,11 @@ async function runBenchmark() {
   try {
     const res = await apiFetch("/api/v1/experiments/run", { method: "POST" });
     if (!res.ok) {
-      const errData = await res.json();
-      alert(`Benchmark error: ${errData.detail?.message || res.statusText}`);
+      const errData = await res.json().catch(() => ({}));
+      const detail = typeof errData.detail === "string" ? errData.detail : (errData.detail?.message || `HTTP ${res.status}`);
+      const datasetEl = document.getElementById("bench-dataset-size");
+      if (datasetEl) datasetEl.textContent = `Benchmark failed: ${detail}`;
+      alert(`Benchmark error: ${detail}`);
       return;
     }
     const data = await res.json();
@@ -2579,6 +2582,8 @@ async function runBenchmark() {
     const prov = data.dataset_provenance || {};
     alert(`Benchmark completed on ${data.total_sessions} labelled sessions (${prov.synthetic_sessions ?? "?"} synthetic/demo + ${prov.non_synthetic_sessions ?? "?"} non-synthetic), visitor-grouped outer split. This is not real-human accuracy.`);
   } catch (err) {
+    const datasetEl = document.getElementById("bench-dataset-size");
+    if (datasetEl) datasetEl.textContent = `Benchmark failed: ${err.message || err}`;
     alert("Benchmark failed: " + err);
   } finally {
     if (btn) {
@@ -4087,8 +4092,19 @@ async function handlePasswordChange(event) {
   const confirm = document.getElementById("pw-confirm")?.value || "";
   const revoke_other_sessions = Boolean(document.getElementById("pw-revoke-others")?.checked);
 
+  if (!current_password) {
+    showInlineAlert("password-form-alert", "Enter your current password first, then click Update Password.", true);
+    document.getElementById("pw-current")?.focus();
+    return;
+  }
+  if (new_password.length < 10 || !/[A-Za-z]/.test(new_password) || !/[0-9\W_]/.test(new_password)) {
+    showInlineAlert("password-form-alert", "New password needs at least 10 characters combining letters with a number or symbol.", true);
+    document.getElementById("pw-new")?.focus();
+    return;
+  }
   if (new_password !== confirm) {
     showInlineAlert("password-form-alert", "New passwords do not match.", true);
+    document.getElementById("pw-confirm")?.focus();
     return;
   }
   try {
@@ -4122,6 +4138,7 @@ async function startMfaSetup() {
     document.getElementById("mfa-secret-text").textContent = data.secret || "";
     document.getElementById("mfa-otpauth-uri").textContent = data.otpauth_uri || "";
     document.getElementById("mfa-setup-panel")?.classList.remove("hidden");
+    showInlineAlert("mfa-alert", "Secret generated. Add it to your authenticator app, then enter its current 6-digit code and click Enable MFA. Do not share the secret.", false);
   } catch (err) {
     showInlineAlert("mfa-alert", `Network error: ${err}`, true);
   }
@@ -4131,7 +4148,11 @@ async function handleMfaConfirm(event) {
   event.preventDefault();
   showInlineAlert("mfa-alert", "");
   const code = (document.getElementById("mfa-confirm-code")?.value || "").trim();
-  if (!code) return;
+  if (!code) {
+    showInlineAlert("mfa-alert", "Enter the current 6-digit code from your authenticator app first (the grey 123456 is only an example).", true);
+    document.getElementById("mfa-confirm-code")?.focus();
+    return;
+  }
 
   try {
     const res = await apiFetch("/api/v1/auth/mfa/confirm", {
@@ -4218,12 +4239,16 @@ async function loadMySessions() {
   try {
     const res = await apiFetch("/api/v1/auth/sessions");
     if (!res.ok) {
-      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">Sessions unavailable for API key principals.</td></tr>';
+      const data = await res.json().catch(() => ({}));
+      const detail = data.detail || `HTTP ${res.status}`;
+      tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-rose-300">Could not load sessions: ${escapeHTML(String(detail))}</td></tr>`;
+      showInlineAlert("sessions-alert", `Could not load sessions: ${detail}`, true);
       return;
     }
+    showInlineAlert("sessions-alert", "");
     const rows = await res.json();
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">No active browser sessions.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-400">No active browser sessions for this account.</td></tr>';
       return;
     }
     tbody.innerHTML = rows
@@ -4265,24 +4290,39 @@ async function revokeMySessionById(sessionId) {
         return;
       }
       await loadMySessions();
+      showInlineAlert("sessions-alert", "Session revoked.", false);
+    } else {
+      const data = await res.json().catch(() => ({}));
+      showInlineAlert("sessions-alert", data.detail || "Could not revoke that session.", true);
     }
   } catch (err) {
-    console.warn("Failed to revoke session:", err);
+    showInlineAlert("sessions-alert", `Network error: ${err}`, true);
   }
 }
 
 async function revokeOtherSessions() {
+  const btn = document.getElementById("revoke-other-sessions-btn");
+  if (btn) btn.disabled = true;
   try {
     const res = await apiFetch("/api/v1/auth/sessions/revoke-others", { method: "POST" });
-    if (res.ok) {
-      await loadMySessions();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showInlineAlert("sessions-alert", data.detail || "Could not sign out other devices.", true);
+      return;
     }
+    await loadMySessions();
+    showInlineAlert("sessions-alert", `Signed out ${data.revoked_count ?? 0} other device session(s). This device stays signed in.`, false);
   } catch (err) {
-    console.warn("Failed to revoke other sessions:", err);
+    showInlineAlert("sessions-alert", `Network error: ${err}`, true);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
+let accountListenersBound = false;
 function bindAccountAndTeamListeners() {
+  if (accountListenersBound) return;
+  accountListenersBound = true;
   document.getElementById("team-search-input")?.addEventListener("input", renderTeamUsersTable);
   document.getElementById("team-role-filter")?.addEventListener("change", renderTeamUsersTable);
   document.getElementById("team-status-filter")?.addEventListener("change", renderTeamUsersTable);
@@ -4294,6 +4334,8 @@ function bindAccountAndTeamListeners() {
   document.getElementById("mfa-confirm-form")?.addEventListener("submit", handleMfaConfirm);
   document.getElementById("mfa-regen-form")?.addEventListener("submit", handleMfaRegenerate);
   document.getElementById("mfa-disable-form")?.addEventListener("submit", handleMfaDisable);
+  document.getElementById("seed-demo-btn")?.addEventListener("click", handleSeedDemo);
+  document.getElementById("run-benchmark-btn")?.addEventListener("click", runBenchmark);
 }
 
 // Global Window Exports for Inline HTML Handlers

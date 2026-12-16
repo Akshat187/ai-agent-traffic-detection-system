@@ -10,7 +10,7 @@
   <script src="/static/vendor/chart.umd.min.js?v=4.4.0" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script src="/static/vendor/lucide.min.js?v=0.468.0" integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <link rel="stylesheet" href="/static/dashboard.css?v=20261130d">
-  <link rel="stylesheet" href="/static/forest.css?v=3">
+  <link rel="stylesheet" href="/static/forest.css?v=6">
 </head>
 <body class="min-h-screen flex bg-[#101827] text-slate-100 antialiased selection:bg-blue-500 selection:text-white relative">
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -25,7 +25,7 @@
   <!-- LEFT SIDEBAR NAVIGATION -->
   <!-- =================================================================== -->
   <aside id="soc-sidebar" class="soc-sidebar fixed lg:sticky top-0 left-0 z-50 h-screen w-60 shrink-0 flex flex-col justify-between -translate-x-full lg:translate-x-0 transition-transform duration-200">
-    <div class="p-3.5 space-y-4 overflow-y-auto">
+    <div class="p-3.5 space-y-4 overflow-y-auto flex-1 min-h-0">
       <!-- Brand -->
       <div class="flex items-center justify-between px-1">
         <div class="flex items-center gap-2.5">
@@ -64,14 +64,6 @@
         <!-- DETECTION -->
         <div class="space-y-1">
           <div class="px-2.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500">Threat Intelligence</div>
-          <button class="sidebar-nav-item nav-tab" data-target="tab-explorer" data-focus="layers">
-            <i data-lucide="layers" class="w-4 h-4 shrink-0"></i>
-            <span>Detection Analysis</span>
-          </button>
-          <button class="sidebar-nav-item nav-tab" data-target="tab-explorer" data-focus="replay">
-            <i data-lucide="play-circle" class="w-4 h-4 shrink-0"></i>
-            <span>Replay &amp; Forensics</span>
-          </button>
           <button class="sidebar-nav-item nav-tab" data-target="tab-adversarial" data-perm="adversarial.run">
             <i data-lucide="swords" class="w-4 h-4 shrink-0"></i>
             <span>Attack Simulator</span>
@@ -84,10 +76,6 @@
           <button class="sidebar-nav-item nav-tab" data-target="tab-experiments" data-any-perm="experiments.read,experiments.run">
             <i data-lucide="flask-conical" class="w-4 h-4 shrink-0"></i>
             <span>Benchmark Lab</span>
-          </button>
-          <button class="sidebar-nav-item nav-tab" data-target="tab-experiments" data-focus="model" data-any-perm="experiments.read,experiments.run">
-            <i data-lucide="bar-chart-3" class="w-4 h-4 shrink-0"></i>
-            <span>Model Performance</span>
           </button>
         </div>
 
@@ -128,7 +116,7 @@
     </div>
 
     <!-- Sidebar Footer Status -->
-    <div class="p-4 border-t border-slate-800/80 space-y-2.5">
+    <div class="p-4 border-t border-slate-800/80 space-y-2.5 shrink-0">
       <div class="flex items-center justify-between text-[11px]">
         <span id="sidebar-engine-status" class="flex items-center gap-1.5 text-emerald-400 font-medium">
           <span id="sidebar-engine-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -141,9 +129,9 @@
         <span id="sidebar-ws-status" class="text-slate-300">Connecting…</span>
       </div>
       <div class="bg-[#111a2b] border border-slate-800 rounded-lg px-2.5 py-2 space-y-1">
-        <div class="flex items-center justify-between text-[11px] gap-2">
-          <span id="sidebar-user-name" class="text-slate-200 font-mono truncate max-w-[115px]" title="Signed in account">{{ admin_full_name | default(admin_username | default('admin')) }}</span>
-          <span id="sidebar-user-role" class="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">{{ (admin_role | default('super_admin')).replace('_', ' ') }}</span>
+        <div class="space-y-1.5">
+          <div id="sidebar-user-name" class="text-slate-200 font-mono text-[11px] leading-snug break-words" title="Signed in account">{{ admin_full_name | default(admin_username | default('admin')) }}</div>
+          <span id="sidebar-user-role" class="inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">{{ (admin_role | default('super_admin')).replace('_', ' ') }}</span>
         </div>
         <div class="flex items-center justify-between text-[10px]">
           <button type="button" data-action="securityTab" data-args="[]" class="text-slate-400 hover:text-slate-200 transition">Security &amp; MFA</button>
@@ -555,6 +543,7 @@
             </button>
           </div>
 
+          <div id="sessions-alert" class="hidden p-3 rounded-lg text-xs font-medium border" role="alert" aria-live="polite"></div>
           <div class="overflow-x-auto rounded-lg border border-slate-700/50">
             <table class="w-full text-left text-xs saas-table">
               <thead class="bg-[#111a2b] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-700/50">
@@ -1710,8 +1699,8 @@
               <h2 class="text-base font-bold text-white">Change Password</h2>
               <p class="text-xs text-slate-400 mt-0.5">Uses Argon2id hashing and requires at least 10 characters combining letters with a number or symbol.</p>
             </div>
-            <div id="password-form-alert" class="hidden p-3 rounded-lg text-xs font-medium border"></div>
-            <form id="change-password-form" class="space-y-3.5">
+            <div id="password-form-alert" class="hidden p-3 rounded-lg text-xs font-medium border" role="alert" aria-live="polite"></div>
+            <form id="change-password-form" class="space-y-3.5" novalidate>
               <div>
                 <label for="pw-current" class="block text-xs font-medium text-slate-300 mb-1">Current Password</label>
                 <input id="pw-current" type="password" required autocomplete="current-password" class="w-full bg-[#111a2b] border border-slate-700/60 rounded-lg px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500">
@@ -1744,7 +1733,7 @@
               <span id="mfa-status-badge" class="px-2.5 py-1 rounded-full text-[11px] font-bold border bg-slate-700/40 text-slate-300 border-slate-600/50">Checking...</span>
             </div>
 
-            <div id="mfa-alert" class="hidden p-3 rounded-lg text-xs font-medium border"></div>
+            <div id="mfa-alert" class="hidden p-3 rounded-lg text-xs font-medium border" role="alert" aria-live="polite"></div>
 
             <!-- MFA Disabled View -->
             <div id="mfa-disabled-view" class="space-y-4 hidden">
@@ -1761,7 +1750,7 @@
                   </div>
                   <div class="text-[11px] text-slate-400 break-all font-mono" id="mfa-otpauth-uri"></div>
                 </div>
-                <form id="mfa-confirm-form" class="space-y-2.5 max-w-xs">
+                <form id="mfa-confirm-form" class="space-y-2.5 max-w-xs" novalidate>
                   <label for="mfa-confirm-code" class="block text-xs font-medium text-slate-300">2. Enter 6-Digit Verification Code</label>
                   <div class="flex items-center gap-2">
                     <input id="mfa-confirm-code" type="text" required minlength="6" maxlength="16" placeholder="123456" class="flex-1 bg-[#0c1322] border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono text-white">
@@ -1812,7 +1801,7 @@
             </div>
             <div class="flex items-center gap-2">
               <button id="revoke-other-sessions-btn" type="button" data-action="revokeOtherSessions" data-args="[]" class="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold transition">Sign Out Other Devices</button>
-              <button type="button" data-action="loadMySessions" data-args="[]" class="px-3 py-1.5 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-xs font-medium text-slate-200 transition">Refresh</button>
+              <button id="refresh-my-sessions-btn" type="button" data-action="loadMySessions" data-args="[]" class="px-3 py-1.5 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-xs font-medium text-slate-200 transition">Refresh</button>
             </div>
           </div>
           <div class="overflow-x-auto rounded-lg border border-slate-700/50">
@@ -2046,6 +2035,6 @@
   <script src="/static/dashboard-boot.js?v=1"></script>
 
   <!-- Dashboard JavaScript -->
-  <script src="/static/dashboard.js?v=20261202a"></script>
+  <script src="/static/dashboard.js?v=20261216a"></script>
 </body>
 </html>

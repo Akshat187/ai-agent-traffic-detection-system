@@ -671,6 +671,30 @@ async def security_cors_and_timing_middleware(request: Request, call_next):
     return response
 
 
+@app.exception_handler(404)
+async def _handle_not_found(request: Request, exc):
+    """Browser navigations get a readable HTML 404; API clients keep JSON."""
+    accept = request.headers.get("accept", "")
+    if request.url.path.startswith("/api/") or "text/html" not in accept:
+        return JSONResponse(status_code=404, content={"detail": getattr(exc, "detail", "Not Found")})
+    return HTMLResponse(
+        status_code=404,
+        content=(
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<title>Page not found — SentinelTrace</title></head>"
+            "<body style='font-family:system-ui;background:#0d0a1f;color:#f4f2ff;"
+            "display:grid;place-items:center;min-height:100vh;margin:0'>"
+            "<main style='text-align:center;padding:2rem'>"
+            "<h1>404 — Page not found</h1>"
+            "<p>That page does not exist on SentinelTrace.</p>"
+            "<p><a style='color:#c4b5fd' href='/'>Go to home</a> · "
+            "<a style='color:#c4b5fd' href='/dashboard'>Dashboard</a> · "
+            "<a style='color:#c4b5fd' href='/login'>Sign in</a></p>"
+            "</main></body></html>"
+        ),
+    )
+
+
 @app.exception_handler(AdminLoginRedirectException)
 async def _handle_admin_login_redirect(_request: Request, exc: AdminLoginRedirectException):
     target_url = f"/login?next={exc.next_path}"

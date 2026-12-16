@@ -76,3 +76,52 @@ h1 em,h2 em{font-family:inherit;font-weight:800;background:linear-gradient(90deg
 .trustlabels{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px;position:relative}
 .trustlabels span{padding:7px 14px;border-radius:999px;border:1px solid rgba(94,234,212,.4);color:#d9fff5;font-size:13.5px;font-weight:600;background:rgba(45,212,191,.08)}
 a.dark,button.dark,.btn.primary{background:linear-gradient(90deg,#e3dcff,#b9c2ff)!important;color:#221a52!important;border-color:transparent!important}
+
+/* Urgent fix: solid action buttons must stay readable in BOTH modes.
+   The generic [class*="bg-blue"] wash above turned Update Password /
+   Set Up Authenticator into pale lavender with near-white text. */
+button[class*="bg-blue-6"],button[class*="bg-indigo-6"],a[class*="bg-blue-6"],a[class*="bg-indigo-6"]{background:#6d28d9!important;color:#fff!important;border-color:#6d28d9!important}
+button[class*="bg-emerald-6"],a[class*="bg-emerald-6"]{background:#047857!important;color:#fff!important;border-color:#047857!important}
+button[class*="bg-rose-6"],a[class*="bg-rose-6"]{background:#be123c!important;color:#fff!important;border-color:#be123c!important}
+button[class*="bg-slate-8"],button[class*="bg-slate-7"]{background:#312e5f!important;color:#f4f2ff!important;border-color:rgba(221,214,255,.35)!important}
+button:disabled{opacity:.55;cursor:not-allowed}
+
+/* Urgent fix: light mode. dashboard.css html.light rules were being
+   overridden by the violet washes above (pale lavender text on white). */
+html.light{color-scheme:light}
+html.light body{background:linear-gradient(180deg,#f5f3ff,#eef2ff)!important;color:#1e1845!important}
+html.light .soc-card,html.light .saas-card,html.light .card,html.light .panel{background:#fff!important;color:#1e1845!important;border-color:#ddd6fe!important;box-shadow:0 10px 30px rgba(76,29,149,.08)}
+html.light .soc-sidebar{background:#fff!important;border-right-color:#ddd6fe!important}
+html.light .soc-topbar{background:rgba(255,255,255,.92)!important;border-bottom-color:#ddd6fe!important}
+html.light [class*="text-white"]{color:#1e1845!important}
+html.light [class*="text-slate-1"],html.light [class*="text-slate-2"]{color:#2e1065!important}
+html.light [class*="text-slate-3"],html.light [class*="text-slate-4"],html.light [class*="text-slate-5"],html.light [class*="text-gray-"]{color:#4c4478!important}
+html.light [class*="text-blue"],html.light [class*="text-indigo"],html.light [class*="text-cyan"]{color:#6d28d9!important}
+html.light [class*="text-emerald-2"],html.light [class*="text-emerald-3"]{color:#047857!important}
+html.light [class*="text-rose-2"],html.light [class*="text-rose-3"],html.light [class*="text-red-"]{color:#be123c!important}
+html.light [class*="text-amber-2"],html.light [class*="text-amber-3"],html.light [class*="text-amber-4"]{color:#92400e!important}
+html.light input,html.light select,html.light textarea{background:#fff!important;color:#1e1845!important;border-color:#c4b5fd!important}
+html.light input::placeholder,html.light textarea::placeholder{color:#6b6396!important}
+html.light [class*="bg-[#111a2b]"],html.light [class*="bg-[#1A2536]"],html.light [class*="bg-[#0B1220]"]{background-color:#f5f3ff!important}
+html.light [class*="bg-slate-7"],html.light [class*="bg-slate-8"],html.light [class*="bg-slate-9"]{background-color:#ede9fe!important}
+html.light button[class*="bg-slate-8"],html.light button[class*="bg-slate-7"]{background:#ede9fe!important;color:#2e1065!important;border-color:#c4b5fd!important}
+html.light button[class*="bg-blue-6"],html.light button[class*="bg-indigo-6"]{background:#6d28d9!important;color:#fff!important}
+html.light button[class*="bg-emerald-6"]{background:#047857!important;color:#fff!important}
+html.light button[class*="bg-rose-6"]{background:#be123c!important;color:#fff!important}
+html.light [class*="border-slate"],html.light [class*="border-gray"]{border-color:#ddd6fe!important}
+html.light table th{color:#4c4478!important}html.light table td{color:#1e1845}
+html.light thead[class*="bg-"]{background-color:#ede9fe!important}
+html.light .sidebar-nav-item{color:#4c4478!important}
+html.light .sidebar-nav-item:hover{background:#ede9fe!important;color:#1e1845!important}
+html.light .sidebar-nav-item.active{background:#ddd6fe!important;color:#2e1065!important;box-shadow:inset 2px 0 0 #6d28d9!important}
+html.light #mfa-secret-text{background:#1e1845!important;color:#6ee7b7!important}
+html.light .alert-warn{color:#92400e!important}html.light .alert-error{color:#be123c!important}
+
+/* Sidebar layout: nav scrolls, footer never overlaps/clips */
+.soc-sidebar{overflow:hidden}
+.soc-sidebar>div:first-child{min-height:0}
+#sidebar-user-name{overflow-wrap:anywhere}
+@media(max-height:760px){.sidebar-nav-item{padding:.45rem .8rem!important}}
+
+/* High-risk KPI wrapping fix (reconciled from PR #24) */
+#stat-bot{font-size:1.125rem!important;line-height:1.4;overflow-wrap:break-word}
