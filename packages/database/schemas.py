@@ -494,8 +494,6 @@ class MfaDisableRequest(BaseModel):
 
 
 class ProfileUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
     full_name: Optional[str] = Field(default=None, min_length=1, max_length=128)
     username: Optional[str] = Field(default=None, min_length=2, max_length=128)
 
@@ -534,8 +532,6 @@ class PublicSignupRequest(BaseModel):
 
 
 class InviteUserRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
     email: str = Field(..., min_length=3, max_length=255)
     full_name: str = Field(default="", max_length=128)
     role: Literal["super_admin", "admin", "analyst", "viewer"] = "viewer"
@@ -545,8 +541,6 @@ class InviteUserRequest(BaseModel):
 
 
 class AcceptInviteRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
     token: str = Field(..., min_length=16, max_length=256)
     full_name: Optional[str] = Field(default=None, min_length=1, max_length=128)
     username: Optional[str] = Field(default=None, min_length=2, max_length=128)
@@ -554,8 +548,6 @@ class AcceptInviteRequest(BaseModel):
 
 
 class UserUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
     full_name: Optional[str] = Field(default=None, min_length=1, max_length=128)
     role: Optional[Literal["super_admin", "admin", "analyst", "viewer"]] = None
     status: Optional[Literal["active", "inactive", "deactivated", "suspended"]] = None
