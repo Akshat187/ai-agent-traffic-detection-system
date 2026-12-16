@@ -122,3 +122,6 @@ html.light .alert-warn{color:#92400e!important}html.light .alert-error{color:#be
 .soc-sidebar>div:first-child{min-height:0}
 #sidebar-user-name{overflow-wrap:anywhere}
 @media(max-height:760px){.sidebar-nav-item{padding:.45rem .8rem!important}}
+
+/* High-risk KPI wrapping fix (reconciled from PR #24) */
+#stat-bot{font-size:1.125rem!important;line-height:1.4;overflow-wrap:break-word}

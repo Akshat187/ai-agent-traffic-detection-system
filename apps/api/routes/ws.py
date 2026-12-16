@@ -979,7 +979,10 @@ class ConnectionManager:
             # root): fall back to ephemeral temp spool so live delivery
             # keeps working. Status stays honestly degraded (not durable),
             # instead of critical with every write failing.
-            if not self._explicit_spool_path and not self._spool_fallback:
+            if ((isinstance(exc, NotADirectoryError)
+                    or (isinstance(exc, PermissionError)
+                        and not self._explicit_spool_arg))
+                    and not self._explicit_spool_path and not self._spool_fallback):
                 fallback_dir = _default_temp_spool_dir()
                 if os.path.abspath(fallback_dir) != os.path.abspath(self._spool_dir):
                     logger.error(
