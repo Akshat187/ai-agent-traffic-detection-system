@@ -695,6 +695,48 @@ async def _handle_not_found(request: Request, exc):
     )
 
 
+@app.exception_handler(Exception)
+async def _handle_unexpected_error(request: Request, exc: Exception):
+    """Never leak a bare plain-text 500 to API/browser clients.
+
+    The exact exception is logged server-side (Railway logs) with the
+    method/path; the client gets a clear, actionable JSON detail so
+    forms like sign-up can show what to do instead of a generic
+    "Could not create account." fallback. No exception text, SQL, or
+    secrets are returned.
+    """
+    logging.getLogger("sentineltrace.http").exception(
+        "unhandled error %s %s", request.method, request.url.path
+    )
+    if request.url.path.startswith("/api/"):
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": (
+                    "Server error while processing your request. "
+                    "Nothing was saved by this attempt unless the page "
+                    "says otherwise. Please wait a minute and try again; "
+                    "if it keeps happening, contact the administrator "
+                    "with the time of the attempt."
+                )
+            },
+        )
+    return HTMLResponse(
+        status_code=500,
+        content=(
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<title>Server error — SentinelTrace</title></head>"
+            "<body style='font-family:system-ui;background:#0d0a1f;color:#f4f2ff;"
+            "display:grid;place-items:center;min-height:100vh;margin:0'>"
+            "<main style='text-align:center;padding:2rem'>"
+            "<h1>500 — Server error</h1>"
+            "<p>Something failed on the server. Please wait a minute and try again.</p>"
+            "<p><a style='color:#c4b5fd' href='/'>Go to home</a></p>"
+            "</main></body></html>"
+        ),
+    )
+
+
 @app.exception_handler(AdminLoginRedirectException)
 async def _handle_admin_login_redirect(_request: Request, exc: AdminLoginRedirectException):
     target_url = f"/login?next={exc.next_path}"
