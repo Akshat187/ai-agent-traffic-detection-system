@@ -141,3 +141,14 @@ html[data-theme="light"] a{color:#6d28d9}
 html[data-theme="light"] .meridian-nav__link,html[data-theme="light"] .footer-col__link{color:#4c4478!important}
 html[data-theme="light"] h1 em,html[data-theme="light"] h2 em{background:none;-webkit-background-clip:initial;background-clip:initial;color:#6d28d9!important}
 html[data-theme="light"] #consent-banner{background:#fff!important;color:#1e1845!important;border-top:1px solid #ddd6fe}
+
+/* UI bug fixes: contrast + shop images (v8) */
+body:has(main.column) .card .alert-error{background:#fdf0f2!important;border:1px solid #e11d48!important;color:#881337!important}
+body:has(main.column) .card .alert-warn{background:#fffbeb!important;border:1px solid #d97706!important;color:#78350f!important}
+.remember input[type="checkbox"]{appearance:auto!important;background:#fff!important;border:1.5px solid #6d28d9!important;accent-color:#6d28d9!important;width:16px;height:16px}
+.rating-btn.active,.rating-btn:hover{background:#6d28d9!important;border-color:#6d28d9!important;color:#fff!important}
+.btn-submit{background:#6d28d9!important;color:#fff!important}
+.btn-submit:hover{background:#5b21b6!important}
+.btn-submit:disabled{background:#4c1d95!important;color:#ede9fe!important;opacity:1!important}
+.product-card__img{background:linear-gradient(135deg,#241b52,#171233)}
+.product-card__img img{display:block;width:100%;height:100%;object-fit:cover;opacity:1}

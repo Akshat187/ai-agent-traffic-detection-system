@@ -209,7 +209,7 @@
     /* Inline dot map SVG (globe) */
     .globe-dots circle { fill: var(--accent); opacity: 0.55; }
   </style>
-  <link rel="stylesheet" href="/static/forest.css?v=7">
+  <link rel="stylesheet" href="/static/forest.css?v=8">
 </head>
 <body>
 
@@ -296,6 +296,7 @@
                 <option value="JAI">Jaipur (JAI)</option>
                 <option value="LKO">Lucknow (LKO)</option>
                 <option value="COK">Kochi (COK)</option>
+                <option value="AGR">Agra (AGR)</option>
               </select>
             </div>
           </div>
@@ -316,6 +317,7 @@
                 <option value="JAI">Jaipur (JAI)</option>
                 <option value="LKO">Lucknow (LKO)</option>
                 <option value="COK">Kochi (COK)</option>
+                <option value="AGR">Agra (AGR)</option>
               </select>
             </div>
           </div>
@@ -324,9 +326,10 @@
             <input class="form-input" type="date" id="travelDate" min="">
             <div id="travelDateHint" style="font-size:0.78rem;color:var(--text-tertiary);margin-top:0.3rem" aria-live="polite"></div>
           </div>
-          <div id="travelError" role="alert" style="display:none;color:var(--error);font-weight:600;margin:0.75rem 0"></div>
           <button class="btn btn-primary btn-lg" id="searchFlights" style="flex-shrink:0;justify-content:center;white-space:nowrap;">Search Flights</button>
         </div>
+
+        <div id="travelError" role="alert" style="display:none;color:var(--error);font-weight:600;margin:0.75rem 0"></div>
 
         <!-- Cabin class row -->
         <div style="margin-top:1rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap;">
@@ -432,7 +435,7 @@
           <span>Popular Destinations</span>
         </div>
         <div class="grid-3">
-          <a class="dest-card" href="#" onclick="return false;">
+          <a class="dest-card" href="/visitor/travel?to=BOM">
             <img class="dest-card__img" src="/static/images/travel_mumbai.jpg" alt="Mumbai" loading="lazy">
             <div class="dest-card__body">
               <div class="dest-card__city">Mumbai</div>
@@ -440,7 +443,7 @@
               <div class="dest-card__from">From ₹2,499</div>
             </div>
           </a>
-          <a class="dest-card" href="#" onclick="return false;">
+          <a class="dest-card" href="/visitor/travel?to=AGR">
             <img class="dest-card__img" src="/static/images/travel_taj.jpg" alt="Agra & Taj Mahal" loading="lazy">
             <div class="dest-card__body">
               <div class="dest-card__city">Agra</div>
@@ -448,7 +451,7 @@
               <div class="dest-card__from">From ₹1,899</div>
             </div>
           </a>
-          <a class="dest-card" href="#" onclick="return false;">
+          <a class="dest-card" href="/visitor/travel?to=GOI">
             <img class="dest-card__img" src="/static/images/travel_mumbai.jpg" alt="Goa" loading="lazy" style="filter:hue-rotate(20deg) saturate(1.2);">
             <div class="dest-card__body">
               <div class="dest-card__city">Goa</div>
@@ -504,7 +507,7 @@
         </div>
         <div><div class="footer-col__title">Shop</div><div class="footer-col__links"><a href="/visitor/shop" class="footer-col__link">All Products</a><a href="/visitor/shop" class="footer-col__link">Homeware</a><a href="/visitor/shop" class="footer-col__link">Books</a></div></div>
         <div><div class="footer-col__title">Explore</div><div class="footer-col__links"><a href="/visitor/travel" class="footer-col__link">Search Flights</a><a href="/visitor/travel" class="footer-col__link">Top Destinations</a><a href="/visitor/forum" class="footer-col__link">Community</a></div></div>
-        <div><div class="footer-col__title">Company</div><div class="footer-col__links"><a href="/visitor" class="footer-col__link">About</a><a href="/visitor" class="footer-col__link">Careers</a><a href="/visitor" class="footer-col__link">Contact</a></div></div>
+        <div><div class="footer-col__title">Company</div><div class="footer-col__links"><a href="/visitor#about" class="footer-col__link">About</a><a href="/visitor/forum" class="footer-col__link">Careers</a><a href="/standalone_demo" class="footer-col__link">Contact</a></div></div>
         <div><div class="footer-col__title">Legal</div><div class="footer-col__links"><a href="/privacy" class="footer-col__link">Privacy Policy</a><a href="/terms" class="footer-col__link">Terms of Service</a><a href="/privacy" class="footer-col__link">Cookie & Telemetry Notice</a></div></div>
       </div>
       <div class="meridian-footer__bottom">
@@ -553,6 +556,7 @@
   function updateTravelDateHint(){var v=document.getElementById('travelDate').value;document.getElementById('travelDateHint').textContent=v?('Selected: '+formatTravelDate(v)+' (DD/MM/YYYY)'):'';}
   document.getElementById('travelDate').addEventListener('change',updateTravelDateHint);updateTravelDateHint();
   var currentTravelMode='flight';
+  (function(){var to=new URLSearchParams(location.search).get('to');var sel=document.getElementById('travelTo');if(to&&sel&&sel.querySelector('option[value="'+to+'"]'))sel.value=to;})();
 
   // ── Tab bar ──────────────────────────────────────────────────────────────
   var travelModes = {
