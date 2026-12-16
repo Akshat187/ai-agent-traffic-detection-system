@@ -3200,7 +3200,17 @@ def _ws_origin_allowed(websocket: WebSocket, principal: AdminPrincipal) -> bool:
     from urllib.parse import urlparse
 
     origin_host = urlparse(origin).netloc.lower()
-    if origin_host and origin_host == (websocket.headers.get("host") or "").lower():
+    host = (websocket.headers.get("host") or "").lower()
+    if origin_host and origin_host == host:
+        return True
+    # Loopback dev/test clients (e.g. Node's WebSocket sends
+    # Origin: http://localhost against a 127.0.0.1:<port> host). Only
+    # when the server itself is on loopback, so a local page still
+    # cannot ride a production session.
+    loopback = {"localhost", "127.0.0.1", "[::1]"}
+    origin_name = origin_host.rsplit(":", 1)[0] if origin_host else ""
+    host_name = host.rsplit(":", 1)[0] if host else ""
+    if origin_name in loopback and host_name in loopback:
         return True
     raw = os.getenv("CORS_ORIGINS")
     if raw is not None and raw.strip():
