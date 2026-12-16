@@ -39,7 +39,7 @@ from apps.api.security import (
     validate_allowed_origins,
     validate_webhook_url,
     verify_site_ownership_dns,
-    verify_site_ownership_https,
+    verify_site_ownership_https_detailed,
 )
 from apps.api.webhooks import (
     dispatch_specific_delivery,
@@ -477,7 +477,9 @@ def verify_site_ownership(
             detail="Request an ownership token first, add the DNS TXT record, then verify.",
         )
     origin = (site.allowed_origins or "").split(",")[0].strip()
-    if not (verify_site_ownership_dns(origin, site.ownership_token_hash) or verify_site_ownership_https(origin, site.ownership_token_hash)):
+    https_verified, https_reason = verify_site_ownership_https_detailed(
+        origin, site.ownership_token_hash)
+    if not (https_verified or verify_site_ownership_dns(origin, site.ownership_token_hash)):
         record_audit_log(
             db,
             actor=admin.username,
@@ -486,19 +488,33 @@ def verify_site_ownership(
             action="site.ownership.verification_failed",
             target_type="site",
             target_id=site.site_id,
-            details={"dns_name": ownership_dns_name(origin)},
+            details={"dns_name": ownership_dns_name(origin), "https_check": https_reason},
             client_ip=extract_client_ip(request),
             user_agent=request.headers.get("user-agent"),
             status_value="failure",
         )
         db.commit()
+        if https_reason == "token_mismatch":
+            hint = (
+                "Your verification file/meta tag was reached but its token "
+                "does not match the current token. If you clicked "
+                "'Get DNS Record' again, the token changed: update the "
+                "published file/meta value with the newest token, then retry."
+            )
+        elif https_reason == "proof_unreachable":
+            hint = (
+                "SentinelTrace could not fetch your verification file or "
+                "homepage from its server. Check the site is publicly "
+                "reachable over HTTPS, then retry."
+            )
+        else:
+            hint = (
+                "Add the DNS TXT record, the verification file, or the "
+                "homepage meta tag exactly as shown, then try again."
+            )
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Ownership proof not found yet. Add the DNS TXT record, "
-                "the verification file, or the homepage meta tag exactly "
-                "as shown, then try again."
-            ),
+            detail=f"Ownership proof not found yet. {hint}",
         )
     now = _utcnow()
     site.ownership_status = "verified"
