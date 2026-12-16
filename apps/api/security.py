@@ -342,27 +342,36 @@ def _public_ips_via_doh(host, *, timeout=5.0):
     if not re.fullmatch(r"[a-z0-9_.-]{1,253}", host or ""):
         return []
     ips = []
-    try:
-        with httpx.Client(follow_redirects=False, timeout=timeout, trust_env=False) as client:
-            for qtype, rtype in (("A", 1), ("AAAA", 28)):
-                resp = client.get(
-                    "https://cloudflare-dns.com/dns-query",
-                    params={"name": host, "type": qtype},
-                    headers={"Accept": "application/dns-json"},
-                )
+    # Two fixed resolvers: some networks block one DoH endpoint, and one
+    # failed query must not discard answers already collected.
+    for resolver in ("https://cloudflare-dns.com/dns-query", "https://dns.google/resolve"):
+        for qtype, rtype in (("A", 1), ("AAAA", 28)):
+            try:
+                with httpx.Client(follow_redirects=False, timeout=timeout, trust_env=False) as client:
+                    resp = client.get(
+                        resolver,
+                        params={"name": host, "type": qtype},
+                        headers={"Accept": "application/dns-json"},
+                    )
                 if resp.status_code != 200:
                     continue
-                for answer in resp.json().get("Answer") or []:
-                    if int(answer.get("type") or 0) != rtype:
-                        continue
-                    try:
-                        ip = ipaddress.ip_address(str(answer.get("data") or "").strip())
-                    except ValueError:
-                        continue
-                    if ip.is_global and str(ip) not in ips:
-                        ips.append(str(ip))
-    except Exception:
-        return []
+                answers = resp.json().get("Answer") or []
+            except Exception as exc:
+                logger.warning(
+                    "ownership_https_doh_failed host=%s resolver=%s err=%s",
+                    host, urlparse(resolver).hostname, type(exc).__name__)
+                continue
+            for answer in answers:
+                if int(answer.get("type") or 0) != rtype:
+                    continue
+                try:
+                    ip = ipaddress.ip_address(str(answer.get("data") or "").strip())
+                except ValueError:
+                    continue
+                if ip.is_global and str(ip) not in ips:
+                    ips.append(str(ip))
+        if ips:
+            break
     return ips
 
 
@@ -384,45 +393,82 @@ def _public_ips_local(host):
     return ips
 
 
+def _stream_ownership_text(fetch_url, host, *, timeout, max_bytes, pinned):
+    headers = {"User-Agent": "SentinelTrace-Ownership-Check"}
+    extensions = {}
+    if pinned:
+        headers["Host"] = host
+        extensions = {"sni_hostname": host}
+    # verify=True (httpx default): the peer must present a CA-valid
+    # certificate for `host` (via SNI when pinned, via the URL host
+    # otherwise) before any HTTP request is sent.
+    with httpx.Client(follow_redirects=False, timeout=timeout, trust_env=False) as client:
+        with client.stream("GET", fetch_url, headers=headers, extensions=extensions) as resp:
+            if resp.status_code != 200:
+                logger.warning(
+                    "ownership_https_http host=%s status=%d pinned=%s",
+                    host, resp.status_code, pinned)
+                return None
+            chunks, total = [], 0
+            for chunk in resp.iter_bytes():
+                total += len(chunk)
+                if total > max_bytes:
+                    logger.warning("ownership_https_oversize host=%s", host)
+                    return None
+                chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8", "ignore")
+
+
 def _fetch_ownership_text(url, *, timeout=5.0, max_bytes=65536):
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or not host:
         return None
-    # Pin to a publicly-resolved IP (DoH first, local resolver as
-    # fallback); never connect to a private/CGNAT answer.
-    ips = _public_ips_via_doh(host, timeout=timeout) or _public_ips_local(host)
-    if not ips:
-        logger.warning("ownership_https_no_public_ip host=%s", host)
-        return None
     path = parsed.path or "/"
     if parsed.query:
         path = f"{path}?{parsed.query}"
+    # Strategy 1: pin to a publicly-resolved IP (DoH first, local
+    # resolver as fallback); never connect to a private/CGNAT answer.
+    ips = _public_ips_via_doh(host, timeout=timeout) or _public_ips_local(host)
+    if not ips:
+        logger.warning("ownership_https_no_public_ip host=%s", host)
     for ip in ips:
         formatted = f"[{ip}]" if ":" in ip else ip
-        pinned_url = f"https://{formatted}{path}"
         try:
-            with httpx.Client(follow_redirects=False, timeout=timeout, trust_env=False) as client:
-                with client.stream(
-                    "GET", pinned_url,
-                    headers={"User-Agent": "SentinelTrace-Ownership-Check", "Host": host},
-                    extensions={"sni_hostname": host},
-                ) as resp:
-                    if resp.status_code != 200:
-                        logger.warning(
-                            "ownership_https_http host=%s status=%d", host, resp.status_code)
-                        continue
-                    chunks, total = [], 0
-                    for chunk in resp.iter_bytes():
-                        total += len(chunk)
-                        if total > max_bytes:
-                            return None
-                        chunks.append(chunk)
-            return b"".join(chunks).decode("utf-8", "ignore")
+            text = _stream_ownership_text(
+                f"https://{formatted}{path}", host,
+                timeout=timeout, max_bytes=max_bytes, pinned=True)
         except Exception as exc:
-            logger.warning("ownership_https_fetch_failed host=%s err=%s", host, type(exc).__name__)
+            logger.warning(
+                "ownership_https_fetch_failed host=%s pinned=True err=%s",
+                host, type(exc).__name__)
             continue
-    return None
+        if text is not None:
+            return text
+    # Strategy 2: plain hostname fetch through the platform resolver.
+    # Railway-to-Railway traffic can fail when pinned to the public edge
+    # IP (hairpin) or when DoH endpoints are blocked, while ordinary
+    # hostname egress works. This stays safe against SSRF/rebinding: the
+    # host must be a public FQDN (never an IP literal), redirects are
+    # off, the body is capped, and TLS certificate verification for
+    # `host` must pass before the GET is sent, so an internal service
+    # cannot answer in its place. The token match remains the proof.
+    try:
+        ipaddress.ip_address(host)
+        return None
+    except ValueError:
+        pass
+    if "." not in host or host in {"localhost"} or host.endswith((".local", ".internal")):
+        return None
+    try:
+        return _stream_ownership_text(
+            f"https://{host}{path}", host,
+            timeout=timeout, max_bytes=max_bytes, pinned=False)
+    except Exception as exc:
+        logger.warning(
+            "ownership_https_fetch_failed host=%s pinned=False err=%s",
+            host, type(exc).__name__)
+        return None
 
 
 def _token_matches(candidate, token_hash):
@@ -433,6 +479,44 @@ def _token_matches(candidate, token_hash):
     return hmac.compare_digest(digest, token_hash)
 
 
+def verify_site_ownership_https_detailed(website_origin, token_hash):
+    """(verified, reason) for file/meta proof; reason never carries the token.
+
+    Reasons: verified_file, verified_meta, token_mismatch (proof was
+    fetched but did not match — e.g. the token was rotated after the
+    file/meta was published), proof_unreachable (neither proof could be
+    fetched), invalid_origin.
+    """
+    if not token_hash:
+        return False, "invalid_origin"
+    file_url = ownership_file_url(website_origin)
+    if not file_url:
+        return False, "invalid_origin"
+    prefix = "sentineltrace-site-verification="
+    fetched = False
+    text = _fetch_ownership_text(file_url)
+    if text is not None:
+        fetched = True
+        for line in text.splitlines():
+            value = line.strip()
+            if value.startswith(prefix):
+                value = value[len(prefix):]
+            if _token_matches(value, token_hash):
+                return True, "verified_file"
+    host = urlparse(website_origin).hostname
+    home = _fetch_ownership_text(f"https://{host}/")
+    if home is not None:
+        fetched = True
+        for tag in re.findall(r"<meta\b[^>]*>", home, flags=re.I):
+            if OWNERSHIP_META_NAME not in tag:
+                continue
+            m = re.search(r'content\s*=\s*"([^"]+)"', tag, flags=re.I) or re.search(
+                r"content\s*=\s*'([^']+)'", tag, flags=re.I)
+            if m and _token_matches(m.group(1), token_hash):
+                return True, "verified_meta"
+    return False, "token_mismatch" if fetched else "proof_unreachable"
+
+
 def verify_site_ownership_https(website_origin, token_hash):
     """File or meta-tag proof over HTTPS (subdomain-friendly).
 
@@ -441,31 +525,7 @@ def verify_site_ownership_https(website_origin, token_hash):
     named sentineltrace-site-verification with the token as content.
     Fails closed on non-HTTPS, non-public hosts, redirects, oversize.
     """
-    if not token_hash:
-        return False
-    file_url = ownership_file_url(website_origin)
-    if not file_url:
-        return False
-    prefix = "sentineltrace-site-verification="
-    text = _fetch_ownership_text(file_url)
-    if text:
-        for line in text.splitlines():
-            value = line.strip()
-            if value.startswith(prefix):
-                value = value[len(prefix):]
-            if _token_matches(value, token_hash):
-                return True
-    host = urlparse(website_origin).hostname
-    home = _fetch_ownership_text(f"https://{host}/")
-    if home:
-        for tag in re.findall(r"<meta\b[^>]*>", home, flags=re.I):
-            if OWNERSHIP_META_NAME not in tag:
-                continue
-            m = re.search(r'content\s*=\s*"([^"]+)"', tag, flags=re.I) or re.search(
-                r"content\s*=\s*'([^']+)'", tag, flags=re.I)
-            if m and _token_matches(m.group(1), token_hash):
-                return True
-    return False
+    return verify_site_ownership_https_detailed(website_origin, token_hash)[0]
 
 
 def sanitize_extension_origin_policy(raw: Optional[str]) -> str:
