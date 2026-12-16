@@ -29,7 +29,7 @@ def test_sentinel_script_endpoint(client):
     assert resp.headers.get("x-content-type-options") == "nosniff"
     cache_ctrl = resp.headers.get("cache-control", "")
     assert "public" in cache_ctrl
-    assert "max-age=3600" in cache_ctrl
+    assert "must-revalidate" in cache_ctrl
 
     # Cross-origin fetch and HEAD/OPTIONS preflight support
     cors_get = client.get("/sentinel.js", headers={"Origin": "https://customer-store.example"})
@@ -38,7 +38,7 @@ def test_sentinel_script_endpoint(client):
 
     head_resp = client.head("/sentinel.js")
     assert head_resp.status_code == 200
-    assert "max-age=3600" in head_resp.headers.get("cache-control", "")
+    assert "must-revalidate" in head_resp.headers.get("cache-control", "")
 
     opt_resp = client.options("/sentinel.js")
     assert opt_resp.status_code in (200, 204)
@@ -82,7 +82,7 @@ def test_site_registration_lifecycle(client, monkeypatch):
     get_data = get_resp.json()
     assert get_data["site_id"] == site_id
     assert get_data["api_key"] is None
-    assert 'src="https://detect.example.com/sentinel.js"' in get_data["embed_snippet"]
+    assert 'src="https://detect.example.com/sentinel.js?v=1.4.1"' in get_data["embed_snippet"]
 
 
 def test_dashboard_includes_site_registration_and_snippet_panel(client):

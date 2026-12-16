@@ -58,7 +58,7 @@ Paste the returned `<script>` tag inside your HTML `<head>` or before the closin
 </script>
 ```
 
-`sentinel.js` automatically infers the ingestion endpoint (`<origin>/api/v1/sessions`) from its own `src` URL and is served with cross-origin headers (`Access-Control-Allow-Origin: *`, `Cross-Origin-Resource-Policy: cross-origin`) and public cache revalidation (`Cache-Control: public, max-age=3600, stale-while-revalidate=86400`). Optionally set `PUBLIC_BASE_URL` on the server so generated snippets always advertise your canonical public origin behind reverse proxies.
+`sentinel.js` automatically infers the ingestion endpoint (`<origin>/api/v1/sessions`) from its own `src` URL and is served with cross-origin headers (`Access-Control-Allow-Origin: *`, `Cross-Origin-Resource-Policy: cross-origin`) and revalidation on every load (`Cache-Control: public, max-age=0, must-revalidate`, ETag-based) so SDK updates are never masked by a stale cached copy; generated snippets also carry a `?v=<sdk-version>` cache-buster. Optionally set `PUBLIC_BASE_URL` on the server so generated snippets always advertise your canonical public origin behind reverse proxies.
 
 #### Script Tag Configuration Attributes
 

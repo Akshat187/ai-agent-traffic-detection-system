@@ -913,7 +913,7 @@ app.include_router(model.router)
 
 # Direct SDK Script Endpoint
 _SDK_SCRIPT_HEADERS = {
-    "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+    "Cache-Control": "public, max-age=0, must-revalidate",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
     "Access-Control-Allow-Headers": "*",
@@ -960,7 +960,7 @@ def get_collector_legacy():
         url="/sentinel.js",
         status_code=301,
         headers={
-            "Cache-Control": "public, max-age=3600",
+            "Cache-Control": "public, max-age=0, must-revalidate",
             "Access-Control-Allow-Origin": "*",
             "Cross-Origin-Resource-Policy": "cross-origin",
         },
