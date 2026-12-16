@@ -6,7 +6,7 @@ from tests.conftest import TEST_ADMIN_HEADERS
 def test_landing_public_demo_labelled(client):
     res = client.get("/", follow_redirects=False)
     assert res.status_code == 200
-    assert "See every agent" in res.text
+    assert "Know who's really visiting" in res.text
     assert "Demo session — synthetic example" in res.text
     assert "synthetic only" in res.text
     assert 'href="/login"' in res.text

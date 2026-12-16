@@ -46,7 +46,7 @@ def test_unauthenticated_dashboard_redirects_to_login():
         # signed-in users are redirected to /dashboard (see test_landing_ui).
         root_res = anon.get("/", follow_redirects=False)
         assert root_res.status_code == 200
-        assert "See every agent" in root_res.text
+        assert "Know who's really visiting" in root_res.text
 
 
 @pytest.mark.parametrize(
