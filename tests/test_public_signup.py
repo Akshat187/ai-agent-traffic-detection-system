@@ -300,6 +300,7 @@ def test_production_config_requires_signup_protections():
 
 def test_signup_rate_limited_per_ip(monkeypatch):
     monkeypatch.setattr(settings, "AUTH_SIGNUP_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(auth_routes, "extract_client_ip", lambda request: "8.8.8.8")
     statuses = []
     for _ in range(4):
         res = _client().post(
@@ -308,6 +309,37 @@ def test_signup_rate_limited_per_ip(monkeypatch):
         statuses.append(res.status_code)
     assert statuses[:3] == [201, 201, 201]
     assert statuses[3] == 429
+
+
+def test_signup_captcha_failures_do_not_burn_rate_limit(monkeypatch):
+    monkeypatch.setattr(settings, "AUTH_SIGNUP_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(settings, "SIGNUP_CAPTCHA_PROVIDER", "turnstile")
+    monkeypatch.setattr(settings, "SIGNUP_CAPTCHA_SITE_KEY", "site-key")
+    monkeypatch.setattr(settings, "SIGNUP_CAPTCHA_SECRET_KEY", "secret-key-value")
+    monkeypatch.setattr(
+        auth_routes, "_verify_signup_captcha", lambda token, ip: token == "good"
+    )
+    payload = _payload(secrets.token_hex(4), captcha_token="bad")
+    for _ in range(6):
+        res = _client().post("/api/v1/auth/signup", json=payload)
+        assert res.status_code == 400, res.text
+    payload["captcha_token"] = "good"
+    res = _client().post("/api/v1/auth/signup", json=payload)
+    assert res.status_code == 201, res.text
+
+
+def test_signup_private_proxy_ip_not_shared_bucket(monkeypatch):
+    # Behind Railway's proxy the socket IP is private/shared; it must
+    # not rate-limit unrelated visitors together.
+    monkeypatch.setattr(settings, "AUTH_SIGNUP_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(auth_routes, "extract_client_ip", lambda request: "10.0.0.5")
+    statuses = [
+        _client()
+        .post("/api/v1/auth/signup", json=_payload(secrets.token_hex(4)))
+        .status_code
+        for _ in range(4)
+    ]
+    assert statuses == [201, 201, 201, 201]
 
 
 def test_signup_disabled_by_operator(monkeypatch):

@@ -430,20 +430,38 @@ def public_signup(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    # Rate-limit before CAPTCHA, hashing or existence checks, per IP and
-    # per target email, so sign-up cannot be used for mass account
-    # creation or fast account enumeration.
-    ip_key = f"ip:{client_ip}"
+    # Rate-limit per IP and per target email (default 5 per sliding
+    # hour), so sign-up cannot be used for mass account creation or
+    # fast account enumeration. Only attempts that pass CAPTCHA count:
+    # a CAPTCHA/config failure must not burn a real user's quota.
+    # Behind a proxy without TRUST_PROXY_HEADERS the socket IP is the
+    # shared private proxy address, so a non-global IP is not used as
+    # a bucket (it would rate-limit every visitor together); the
+    # per-email bucket and CAPTCHA still apply.
+    try:
+        ip_is_global = ipaddress.ip_address(client_ip).is_global
+    except ValueError:
+        ip_is_global = False
+    ip_key = f"ip:{client_ip}" if ip_is_global else None
     email_key = f"email:{email}"
-    if _signup_limiter.is_limited(
-        ip_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS
-    ) or _signup_limiter.is_limited(email_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS):
-        raise HTTPException(
+
+    def _rate_limited() -> HTTPException:
+        return HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many sign-up attempts. Please wait and try again.",
+            detail=(
+                "Too many sign-up attempts. Please wait up to an hour "
+                "and try again."
+            ),
+            headers={"Retry-After": "3600"},
         )
-    _signup_limiter.hit(ip_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS)
-    _signup_limiter.hit(email_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS)
+
+    if _signup_limiter.is_limited(
+        email_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS
+    ) or (
+        ip_key
+        and _signup_limiter.is_limited(ip_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS)
+    ):
+        raise _rate_limited()
 
     if (payload.company_website or "").strip():
         # Honeypot filled: answer like a pending registration, create nothing.
@@ -469,6 +487,16 @@ def public_signup(
             status_code=400,
             detail="CAPTCHA verification failed. Please try again.",
         )
+
+    # CAPTCHA passed (or not required): now count this attempt.
+    # hit() atomically checks-and-records, closing the race between
+    # the is_limited pre-check above and here.
+    if not _signup_limiter.hit(email_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS):
+        raise _rate_limited()
+    if ip_key and not _signup_limiter.hit(
+        ip_key, settings.AUTH_SIGNUP_MAX_ATTEMPTS
+    ):
+        raise _rate_limited()
 
     full_name = " ".join(payload.full_name.split())
     website_name = " ".join(payload.website_name.split())
