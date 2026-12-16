@@ -10,7 +10,7 @@
   <script src="/static/vendor/chart.umd.min.js?v=4.4.0" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script src="/static/vendor/lucide.min.js?v=0.468.0" integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <link rel="stylesheet" href="/static/dashboard.css?v=20261130d">
-  <link rel="stylesheet" href="/static/forest.css?v=6">
+  <link rel="stylesheet" href="/static/forest.css?v=7">
 </head>
 <body class="min-h-screen flex bg-[#101827] text-slate-100 antialiased selection:bg-blue-500 selection:text-white relative">
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -201,7 +201,7 @@
             <span>Register Site</span>
           </button>
 
-          <button id="seed-demo-btn" type="button" data-perm="seed.demo" title="Seeds synthetic sessions for evaluation" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-slate-200 text-xs font-medium transition">
+          <button id="seed-demo-btn" type="button" data-perm="seed.demo" style="display:none" aria-hidden="true" title="Seeds synthetic sessions for evaluation" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2536] hover:bg-[#1f2c40] border border-slate-700/60 text-slate-200 text-xs font-medium transition">
             <i data-lucide="database" class="w-3.5 h-3.5 text-blue-400"></i>
             <span class="hidden sm:inline">Seed Demo Data</span>
           </button>
@@ -521,7 +521,7 @@
             <button type="button" data-perm="sites.create" data-action="openSitesTab" data-args="[]" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
               Register Your First Site
             </button>
-            <button type="button" data-perm="seed.demo" data-action="clickTarget" data-args="[&quot;#seed-demo-btn&quot;]" class="px-4 py-2 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition">
+            <button id="load-demo-data-btn" type="button" data-perm="seed.demo" style="display:none" aria-hidden="true" data-action="clickTarget" data-args="[&quot;#seed-demo-btn&quot;]" class="px-4 py-2 rounded-lg bg-[#111a2b] hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition">
               Load Demo Data
             </button>
             <button id="overview-viewer-install-cta" type="button" data-action="openSitesTab" data-args="[]" class="hidden px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
@@ -839,8 +839,8 @@
               </div>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
-              <button type="button" data-action="exportBenchmarkReport" data-args="[&quot;csv&quot;]" class="px-3 py-2 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-medium rounded-lg transition">Export CSV</button>
-              <button type="button" data-action="exportBenchmarkReport" data-args="[&quot;json&quot;]" class="px-3 py-2 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-medium rounded-lg transition">Export JSON</button>
+              <button type="button" data-action="exportBenchmarkReport" data-args="[&quot;csv&quot;]" disabled title="Run Full Benchmark first — nothing to export yet" class="px-3 py-2 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-medium rounded-lg transition">Export CSV</button>
+              <button type="button" data-action="exportBenchmarkReport" data-args="[&quot;json&quot;]" disabled title="Run Full Benchmark first — nothing to export yet" class="px-3 py-2 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-medium rounded-lg transition">Export JSON</button>
               <button id="run-benchmark-btn" data-perm="experiments.run" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition">Run Full Benchmark</button>
             </div>
           </div>
@@ -2032,9 +2032,9 @@
   </div>
 
   <!-- SOC UI Helpers + Theme Toggle + Constellation + Card Glow + Command Palette -->
-  <script src="/static/dashboard-boot.js?v=1"></script>
+  <script src="/static/dashboard-boot.js?v=3"></script>
 
   <!-- Dashboard JavaScript -->
-  <script src="/static/dashboard.js?v=20261216a"></script>
+  <script src="/static/dashboard.js?v=20261216c"></script>
 </body>
 </html>

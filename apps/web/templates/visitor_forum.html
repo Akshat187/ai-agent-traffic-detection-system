@@ -102,7 +102,7 @@
     .vote-btn:hover { border-color: var(--accent-border); color: var(--accent); }
     .vote-btn.voted { background: var(--accent-dim); border-color: var(--accent-border); color: var(--accent); }
   </style>
-  <link rel="stylesheet" href="/static/forest.css?v=6">
+  <link rel="stylesheet" href="/static/forest.css?v=7">
 </head>
 <body>
 
@@ -173,6 +173,7 @@
           <div class="new-post-form">
             <div class="new-post-form__title">Start a discussion</div>
             <p style="font-size:0.78rem;color:var(--text-tertiary);margin:0.25rem 0 0.75rem">Demo only: posts appear in this browser tab and are not published or saved.</p>
+            <div id="postError" role="alert" style="display:none;color:var(--error);font-weight:600;margin-bottom:0.5rem"></div>
             <textarea id="newPostInput" placeholder="What's on your mind? Share a tip, ask a question, or start a conversation…" rows="3"></textarea>
             <div class="new-post-form__footer">
               <div class="select-wrap" style="width:180px;">
@@ -514,7 +515,7 @@
 
   document.getElementById('postBtn').addEventListener('click', function() {
     var text = document.getElementById('newPostInput').value.trim();
-    if (!text) return;
+    if (!text) { var pe=document.getElementById('postError'); pe.textContent='Please write something before adding your demo post.'; pe.style.display=''; document.getElementById('newPostInput').focus(); return; } document.getElementById('postError').style.display='none';
     var topic = document.getElementById('newPostTopic').value;
     var escapeText = function(value) { var node = document.createElement('div'); node.textContent = value; return node.innerHTML; };
     var safeText = escapeText(text);

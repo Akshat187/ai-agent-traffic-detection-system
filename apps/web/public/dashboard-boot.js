@@ -208,7 +208,7 @@ function toggleThemeMode() {
       }
       if (c.permBtn) {
         const btn = document.getElementById(c.permBtn);
-        if (btn && btn.classList.contains('hidden')) return false;
+        if (btn && (btn.classList.contains('hidden') || btn.disabled || btn.style.display === 'none')) return false;
       }
       return true;
     });
@@ -349,6 +349,7 @@ function confirmAndRetrain() {
 function exportBenchmarkReport(fmt) {
   const data = (typeof lastBenchmarkData !== 'undefined' && lastBenchmarkData) ? lastBenchmarkData : null;
   const experiments = data?.experiments || [];
+  if (!experiments.length) { const el=document.getElementById('bench-dataset-size'); if(el) el.textContent='Nothing to export yet — run Full Benchmark first.'; alert('Nothing to export yet — run Full Benchmark first.'); return; }
   const bySet = Object.fromEntries(experiments.map(e => [e.feature_set, e]));
   const best = experiments.find(e => e.id === data?.best_experiment) || null;
   const rows = [

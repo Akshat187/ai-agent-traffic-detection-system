@@ -991,7 +991,7 @@ async function handleRegisterSite(event) {
 }
 
 async function copyTextToClipboard(text, btn, defaultLabel) {
-  if (!text) return;
+  if (!text) { if (btn) { const o=btn.textContent; btn.textContent="Nothing to copy yet"; setTimeout(()=>btn.textContent=defaultLabel||o,2000);} return; }
   let copied = false;
   if (navigator.clipboard && window.isSecureContext) {
     try {
@@ -1012,11 +1012,9 @@ async function copyTextToClipboard(text, btn, defaultLabel) {
     } catch (_) {}
     document.body.removeChild(ta);
   }
-  if (btn && copied) {
-    btn.textContent = "✓ Copied!";
-    setTimeout(() => {
-      btn.textContent = defaultLabel;
-    }, 2000);
+  if (btn) {
+    btn.textContent = copied ? "✓ Copied!" : "Copy failed — select and copy manually";
+    setTimeout(() => { btn.textContent = defaultLabel; }, 2500);
   }
 }
 
@@ -1071,16 +1069,18 @@ async function fetchOverviewStats() {
         totalDeltaEl.textContent = `Synthetic included (${data.synthetic_session_count} synthetic, ${rangeLabel})`;
         totalDeltaEl.className = "text-[11px] text-amber-400 mt-1 font-medium";
       } else {
-        totalDeltaEl.textContent = "Live traffic stream active";
+        totalDeltaEl.textContent = currentLiveState==="LIVE" ? "Live traffic stream active" : `Live stream ${currentLiveState.toLowerCase()} — counts may lag`;
         totalDeltaEl.className = "text-[11px] text-emerald-400 mt-1 font-medium";
       }
     }
-    const seedBtn = document.getElementById("seed-demo-btn");
-    if (seedBtn) {
-      const canSeed = Boolean(data.demo_seed_enabled || data.demo_mode);
+    // Demo seeding is disabled in production by default: hide both seed
+    // controls entirely instead of showing a dead/disabled button.
+    const canSeed = Boolean(data.demo_seed_enabled || data.demo_mode);
+    for (const seedBtn of [document.getElementById("seed-demo-btn"), document.getElementById("load-demo-data-btn")]) {
+      if (!seedBtn) continue;
       seedBtn.disabled = !canSeed;
-      seedBtn.classList.toggle("opacity-50", !canSeed);
-      seedBtn.classList.toggle("cursor-not-allowed", !canSeed);
+      seedBtn.style.display = canSeed ? "" : "none";
+      seedBtn.setAttribute("aria-hidden", canSeed ? "false" : "true");
       seedBtn.title = canSeed
         ? "Seed synthetic evaluation sessions (DEMO)"
         : "Demo seeding disabled in production (set ENABLE_DEMO_SEED=true or DEMO_MODE=true)";
@@ -1408,9 +1408,10 @@ function renderTopologyAndQueue(sessions,bufferQueue=false){
     if(pill){pill.textContent=`↑ ${incidentCandidates(sessions).length} updated`;pill.classList.remove("hidden");}
   }else renderIncidentQueue(sessions);
 }
+let currentLiveState="LIVE";
 function setLiveState(state){
+  currentLiveState=state;
   const el=document.getElementById("attn-ws");if(el)el.textContent=state;
-  // Do not overwrite #stat-total-delta: it carries synthetic/live scope.
 }
 function initKpiTilt(){
   if(window.matchMedia("(prefers-reduced-motion: reduce)").matches||window.matchMedia("(pointer: coarse)").matches)return;
@@ -2465,6 +2466,7 @@ function renderExperimentData(data) {
       const el = document.getElementById(id); if (el) el.textContent = "—";
     });
   };
+  document.querySelectorAll('[data-action="exportBenchmarkReport"]').forEach(b=>{const has=Boolean(data.experiments&&data.experiments.length);b.disabled=!has;b.title=has?"Export this benchmark run":"Run Full Benchmark first — nothing to export yet";b.classList.toggle("opacity-50",!has);});
   if (!data.experiments || data.experiments.length === 0) {
     if (datasetEl) datasetEl.textContent = "No benchmark run loaded";
     if (lastRunEl) lastRunEl.textContent = "Not run yet";
@@ -2557,6 +2559,8 @@ async function loadLabData() {
 // Experiment Lab Benchmark Runner
 async function runBenchmark() {
   const btn = document.getElementById("run-benchmark-btn");
+  if (btn?.disabled) return;
+  const statusEl=document.getElementById("bench-dataset-size"); if(statusEl) statusEl.textContent="Running benchmark…";
   if (btn) {
     btn.disabled = true;
     btn.innerHTML = `
@@ -2706,7 +2710,7 @@ function updateWsStatusUI(statusMsg) {
       wsEl.textContent = `Live (${backendLabel})`;
       wsEl.className = "text-emerald-400 font-semibold";
     } else if (cond === "degraded") {
-      wsEl.textContent = `Degraded (${backendLabel})`;
+      wsEl.textContent = `Stream degraded via ${backendLabel} (see Health)`;
       wsEl.className = "text-amber-400 font-semibold";
     } else {
       wsEl.textContent = "Reconnecting…";
@@ -2721,7 +2725,7 @@ function updateWsStatusUI(statusMsg) {
     } else if (cond === "degraded") {
       engDot.className = "w-2 h-2 rounded-full bg-amber-400 animate-pulse";
       engWrap.className = "flex items-center gap-1.5 text-amber-400 font-medium";
-      engLabel.textContent = "Degraded Mode";
+      engLabel.textContent = "Degraded (see Health)";
     } else {
       engDot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
       engWrap.className = "flex items-center gap-1.5 text-emerald-400 font-medium";

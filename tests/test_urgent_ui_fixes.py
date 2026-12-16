@@ -26,7 +26,7 @@ def test_security_forms_give_visible_feedback():
     # listeners bound before async startup work, exactly once
     assert JS.index("bindAccountAndTeamListeners();\n  initTabs();") < JS.index("await fetchCurrentPrincipal();")
     assert "accountListenersBound" in JS
-    assert "dashboard.js?v=20261216a" in DASH
+    assert "dashboard.js?v=20261216c" in DASH
 
 
 def test_signup_link_visible_when_disabled(client, monkeypatch):
