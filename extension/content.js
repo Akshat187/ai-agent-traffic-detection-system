@@ -1,5 +1,5 @@
 /**
- * WebSense Sentinel Content Script (Chrome Extension Manifest V3)
+ * SentinelTrace Content Script (Chrome Extension Manifest V3)
  * Collects interaction telemetry on web pages and transmits via service worker to avoid
  * HTTPS mixed-content and CORS blocks.
  *
@@ -196,7 +196,7 @@
       currentVisit.inFlight = null;
       currentVisit.isFinalized = true;
     }
-    console.info('[WebSense Extension] Yielded telemetry collection to native website SDK (' + reason + ').');
+    console.info('[SentinelTrace Extension] Yielded telemetry collection to native website SDK (' + reason + ').');
   }
 
   // Listen for native SDK verdict broadcasts via postMessage
@@ -776,9 +776,9 @@
             const errMsg = chrome.runtime.lastError.message || '';
             visit.lastError = errMsg || 'Extension connection reset (reload tab)';
             if (errMsg.includes('Extension context invalidated') || errMsg.includes('message port closed')) {
-              console.warn('[WebSense Extension] Extension connection reset. Please reload this tab (F5) to re-attach.');
+              console.warn('[SentinelTrace Extension] Extension connection reset. Please reload this tab (F5) to re-attach.');
             } else {
-              console.warn('[WebSense Extension] Telemetry runtime error:', errMsg);
+              console.warn('[SentinelTrace Extension] Telemetry runtime error:', errMsg);
             }
             if (onDone) onDone(latestVerdict, visit.lastError);
             return;
@@ -796,13 +796,13 @@
             if (onDone) onDone(latestVerdict, null);
           } else if (res && res.status >= 400 && res.status < 500 && res.status !== 429) {
             visit.lastError = res.error || `Server rejected (${res.status})`;
-            console.warn('[WebSense Extension] Chunk seq ' + inFlight.seq + ' rejected (' + res.status + '); dropping.');
+            console.warn('[SentinelTrace Extension] Chunk seq ' + inFlight.seq + ' rejected (' + res.status + '); dropping.');
             visit.transmissionSeq++;
             visit.inFlight = null;
             if (onDone) onDone(latestVerdict, visit.lastError);
           } else {
             visit.lastError = (res && res.error) ? `Backend unreachable: ${res.error}` : 'Backend unreachable';
-            console.warn('[WebSense Extension] Telemetry send failed; will retry chunk seq ' + inFlight.seq, res ? res.error : '');
+            console.warn('[SentinelTrace Extension] Telemetry send failed; will retry chunk seq ' + inFlight.seq, res ? res.error : '');
             if (onDone) onDone(latestVerdict, visit.lastError);
           }
         }
@@ -957,5 +957,5 @@
     return false;
   });
 
-  console.info('[WebSense Extension] Sentinel content script initialized successfully.');
+  console.info('[SentinelTrace Extension] Sentinel content script initialized successfully.');
 })();

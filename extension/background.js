@@ -1,5 +1,5 @@
 /**
- * WebSense Sentinel Background Service Worker (Manifest V3)
+ * SentinelTrace Background Service Worker (Manifest V3)
  * Handles cross-origin telemetry transmission (bypassing page-level CORS and HTTPS mixed-content blocks)
  * and persists tab verdicts/errors in chrome.storage.session across MV3 service-worker sleep.
  */
@@ -257,21 +257,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ success: true, verdict: data });
         } else if (resp) {
           const errText = await resp.text();
-          const msg = `API ${resp.status}: ${errText.slice(0, 140) || resp.statusText || 'Request failed'}`;
-          console.warn('[WebSense SW] Server returned error ' + resp.status + ':', errText);
+          const msg = resp.status === 403
+            ? 'Extension not allowed by server yet. Set EXTENSION_ALLOWED_ORIGINS in Railway to this extension ID, then redeploy.'
+            : `API ${resp.status}: ${errText.slice(0, 140) || resp.statusText || 'Request failed'}`;
+          console.warn('[SentinelTrace SW] Server returned error ' + resp.status + ':', errText);
           if (tabId) await persistTabError(tabId, msg);
           sendResponse({ success: false, status: resp.status, error: msg });
         } else {
           const msg = (fetchErr && fetchErr.name === 'AbortError')
             ? 'Backend request timed out'
             : ((fetchErr && fetchErr.message) || 'Network connection failed');
-          console.warn('[WebSense SW] Fetch failed to reach server:', fetchErr);
+          console.warn('[SentinelTrace SW] Fetch failed to reach server:', fetchErr);
           if (tabId) await persistTabError(tabId, msg);
           sendResponse({ success: false, error: msg });
         }
       } catch (fatalErr) {
         const msg = fatalErr.message || 'Internal extension error';
-        console.error('[WebSense SW] Fatal exception in ingest handler:', fatalErr);
+        console.error('[SentinelTrace SW] Fatal exception in ingest handler:', fatalErr);
         if (tabId) await persistTabError(tabId, msg);
         sendResponse({ success: false, error: msg });
       }
