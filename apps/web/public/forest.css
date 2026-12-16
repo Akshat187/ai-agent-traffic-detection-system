@@ -76,3 +76,6 @@ h1 em,h2 em{font-family:inherit;font-weight:800;background:linear-gradient(90deg
 .trustlabels{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px;position:relative}
 .trustlabels span{padding:7px 14px;border-radius:999px;border:1px solid rgba(94,234,212,.4);color:#d9fff5;font-size:13.5px;font-weight:600;background:rgba(45,212,191,.08)}
 a.dark,button.dark,.btn.primary{background:linear-gradient(90deg,#e3dcff,#b9c2ff)!important;color:#221a52!important;border-color:transparent!important}
+/* KPI wrapping fix: long high-risk/automation value */
+#stat-bot{font-size:1.125rem!important;line-height:1.4;overflow-wrap:break-word}
+.kpi-card{min-width:0}
