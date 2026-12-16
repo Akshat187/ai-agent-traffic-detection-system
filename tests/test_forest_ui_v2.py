@@ -6,7 +6,7 @@ TEMPLATES = pathlib.Path("apps/web/templates")
 
 def test_every_template_loads_forest_css():
     for tpl in sorted(TEMPLATES.glob("*.html")):
-        assert "/static/forest.css?v=7" in tpl.read_text(), tpl.name
+        assert "/static/forest.css?v=8" in tpl.read_text(), tpl.name
 
 
 def test_forest_css_tokens():
@@ -22,14 +22,14 @@ def test_landing_one_primary_cta_and_trust_line(client):
     assert "See the live demo" in res.text
     assert "How detection works" in res.text
     assert "✓ No keystrokes" in res.text and "Human. Script. AI agent." in res.text
-    assert "/static/forest.css?v=7" in res.text
+    assert "/static/forest.css?v=8" in res.text
 
 
 def test_login_and_legal_load_forest(client):
     for path in ("/login", "/privacy", "/terms"):
         res = client.get(path, follow_redirects=False)
         assert res.status_code == 200, path
-        assert "/static/forest.css?v=7" in res.text, path
+        assert "/static/forest.css?v=8" in res.text, path
 
 
 def test_high_risk_kpi_wrapping_fix():

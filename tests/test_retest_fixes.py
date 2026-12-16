@@ -19,7 +19,7 @@ def test_visitor_light_mode_uses_data_theme():
     assert 'html[data-theme="light"] .btn-primary' in FOREST
     for name in ("visitor_home", "visitor_shop", "visitor_travel", "visitor_forum"):
         html = (ROOT / f"apps/web/templates/{name}.html").read_text()
-        assert "forest.css?v=7" in html, name
+        assert "forest.css?v=8" in html, name
 
 
 def test_sidebar_sticky_not_broken_by_overflow_hidden():

@@ -102,7 +102,7 @@
     .vote-btn:hover { border-color: var(--accent-border); color: var(--accent); }
     .vote-btn.voted { background: var(--accent-dim); border-color: var(--accent-border); color: var(--accent); }
   </style>
-  <link rel="stylesheet" href="/static/forest.css?v=7">
+  <link rel="stylesheet" href="/static/forest.css?v=8">
 </head>
 <body>
 
@@ -376,7 +376,7 @@
     </div>
 
     <!-- Community Spotlight -->
-    <section class="spotlight-section">
+    <section class="spotlight-section" id="meetups">
       <div class="container">
         <div class="section-label">
           <span class="section-label__num">02</span>
@@ -388,9 +388,10 @@
             <span class="pill-badge">📍 Monthly Meetups</span>
             <h2 class="headline">We gather in person, too</h2>
             <p class="subhead">Every month, Meridian community members meet in Bangalore, Mumbai, and Delhi to share their finds, travel stories, and ideas. Anyone is welcome.</p>
+            <p class="subhead" id="meetup-schedule">Demo schedule: Bangalore, Mumbai and Delhi — first Saturday of every month. Post above to join the next meetup.</p>
             <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-top:0.5rem;">
-              <a href="#" class="btn btn-primary" onclick="return false;">Join a Meetup →</a>
-              <a href="#" class="btn btn-secondary" onclick="return false;">View Schedule</a>
+              <a href="#newPostInput" class="btn btn-primary">Join a Meetup →</a>
+              <a href="#meetup-schedule" class="btn btn-secondary">View Schedule</a>
             </div>
           </div>
         </div>
@@ -416,7 +417,7 @@
         </div>
         <div><div class="footer-col__title">Shop</div><div class="footer-col__links"><a href="/visitor/shop" class="footer-col__link">All Products</a><a href="/visitor/shop" class="footer-col__link">Homeware</a><a href="/visitor/shop" class="footer-col__link">Books</a></div></div>
         <div><div class="footer-col__title">Explore</div><div class="footer-col__links"><a href="/visitor/travel" class="footer-col__link">Search Flights</a><a href="/visitor/travel" class="footer-col__link">Top Destinations</a><a href="/visitor/forum" class="footer-col__link">Community</a></div></div>
-        <div><div class="footer-col__title">Company</div><div class="footer-col__links"><a href="/visitor" class="footer-col__link">About</a><a href="/visitor" class="footer-col__link">Careers</a><a href="/visitor" class="footer-col__link">Contact</a></div></div>
+        <div><div class="footer-col__title">Company</div><div class="footer-col__links"><a href="/visitor#about" class="footer-col__link">About</a><a href="/visitor/forum" class="footer-col__link">Careers</a><a href="/standalone_demo" class="footer-col__link">Contact</a></div></div>
         <div><div class="footer-col__title">Legal</div><div class="footer-col__links"><a href="/privacy" class="footer-col__link">Privacy Policy</a><a href="/terms" class="footer-col__link">Terms of Service</a><a href="/privacy" class="footer-col__link">Cookie & Telemetry Notice</a></div></div>
       </div>
       <div class="meridian-footer__bottom">
