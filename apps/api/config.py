@@ -151,6 +151,10 @@ class Settings(BaseModel):
         or "noreply@sentineltrace.local"
     )
     SMTP_USE_TLS: bool = resolve_bool_setting("SMTP_USE_TLS", True)
+    SMTP_FROM_NAME: str = os.getenv("SMTP_FROM_NAME", "SentinelTrace").strip()
+    # Brevo HTTPS API key (xkeysib-...). Preferred over SMTP: hosts such as
+    # Railway Free/Trial/Hobby block outbound SMTP ports, HTTPS is not.
+    BREVO_API_KEY: str = os.getenv("BREVO_API_KEY", "").strip().strip('"\'')
     SMTP_USE_SSL: bool = resolve_bool_setting("SMTP_USE_SSL", False)
     DEFAULT_SITE_ALLOWED_ORIGINS: str = resolve_default_site_allowed_origins(
         os.getenv("DEFAULT_SITE_ALLOWED_ORIGINS", ""),
@@ -437,7 +441,7 @@ _STRICT_BOOL_FLAGS = ("DEBUG", "COOKIE_SECURE", "TRUST_PROXY_HEADERS")
 _OTHER_SECRET_ENV = (
     "AGENT_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "METRICS_AUTH_TOKEN", "OPERATIONAL_ALERT_WEBHOOK_SECRET",
-    "GEMINI_API_KEY", "GOOGLE_API_KEY", "MODEL_API_KEY",
+    "GEMINI_API_KEY", "GOOGLE_API_KEY", "MODEL_API_KEY", "BREVO_API_KEY",
 )
 _PRODUCTION_NAMES = frozenset({"production", "prod"})
 _EXTENSION_ORIGIN_RE = re.compile(r"^chrome-extension://[a-p]{32}$")
@@ -780,6 +784,17 @@ def validate_deployment_config(env=None, *, production=None) -> dict:
             "explicit non-default admin username")
 
     # --- SMTP: TLS/SSL required when configured ----------------------------
+    brevo_api_key = env.get("BREVO_API_KEY", "").strip().strip('"\'')
+    if brevo_api_key and _is_placeholder(brevo_api_key):
+        fail("BREVO_API_KEY looks like a placeholder value")
+    if brevo_api_key:
+        brevo_from = env.get("SMTP_FROM_EMAIL", "").strip()
+        if brevo_from and (not _EMAIL_RE.match(brevo_from)
+                           or not _host_is_public(
+                               brevo_from.rsplit("@", 1)[-1])):
+            fail("SMTP_FROM_EMAIL must be a valid address on a public "
+                 "domain (verified Brevo sender) when BREVO_API_KEY is "
+                 "configured in production")
     smtp_host = env.get("SMTP_HOST", "").strip()
     smtp_username = env.get("SMTP_USERNAME", "").strip()
     smtp_password = env.get("SMTP_PASSWORD", "")
@@ -818,9 +833,12 @@ def validate_deployment_config(env=None, *, production=None) -> dict:
             if raw_flag and not _truthy(raw_flag):
                 fail(f"{flag} must be true in production when public "
                      "sign-up is enabled")
-        if not smtp_host:
-            fail("SMTP_HOST must be set in production when public sign-up "
-                 "is enabled (email verification cannot be delivered)")
+        if not smtp_host and not brevo_api_key:
+            fail("SMTP_HOST or BREVO_API_KEY must be set in production when "
+                 "public sign-up is enabled (email verification cannot be "
+                 "delivered; note Railway Free/Trial/Hobby block outbound "
+                 "SMTP ports, so BREVO_API_KEY HTTPS delivery is required "
+                 "there)")
         from_email = env.get("SMTP_FROM_EMAIL", "").strip()
         if not from_email or not _EMAIL_RE.match(from_email) or not _host_is_public(from_email.rsplit("@", 1)[-1]):
             fail("SMTP_FROM_EMAIL must be a valid address on a public domain "
