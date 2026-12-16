@@ -187,6 +187,10 @@
         const username = value("signup-username");
         if (username) payload.username = username;
         const captcha = document.querySelector('[name="cf-turnstile-response"]')?.value;
+        if (document.querySelector(".cf-turnstile") && !captcha) {
+          showError("Please complete the CAPTCHA check above, then try again. If the CAPTCHA box did not load, refresh the page.");
+          return;
+        }
         if (captcha) payload.captcha_token = captcha;
 
         if (submitBtn) {
@@ -201,16 +205,37 @@
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            const detail = Array.isArray(data.detail)
-              ? "Please check the form and try again."
-              : (data.detail || "Could not create account.");
+            let detail;
+            if (Array.isArray(data.detail)) {
+              // FastAPI validation errors: name the exact fields.
+              detail = data.detail.map((item) => {
+                const field = Array.isArray(item.loc)
+                  ? item.loc.filter((part) => part !== "body").join(" ")
+                  : "";
+                return (field ? field + ": " : "") + (item.msg || "invalid value");
+              }).join(". ");
+            } else if (typeof data.detail === "string" && data.detail) {
+              detail = data.detail;
+            } else if (res.status === 429) {
+              detail = "Too many sign-up attempts. Please wait up to an hour and try again.";
+            } else if (res.status === 502 || res.status === 503 || res.status === 504) {
+              detail = "Sign-up is temporarily unavailable (server restarting or busy). Wait a minute and try again.";
+            } else if (res.status >= 500) {
+              detail = "Server error while creating your account. Wait a minute and try again; if it keeps happening, tell the administrator the time of the attempt.";
+            } else {
+              detail = "Account could not be created (error " + res.status + "). Check the form and try again.";
+            }
             showError(detail);
             if (window.turnstile) window.turnstile.reset();
             return;
           }
           if (data.verification_required) {
             form.classList.add("hidden");
-            showSuccess(data.message || "Check your email to verify your account.");
+            if (data.email_delivered === false) {
+              showError(data.message || "Account created, but the verification email could not be sent. Use 'Resend email' below.");
+            } else {
+              showSuccess(data.message || "Check your email to verify your account.");
+            }
             return;
           }
           window.location.assign("/dashboard");

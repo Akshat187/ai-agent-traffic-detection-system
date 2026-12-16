@@ -223,12 +223,14 @@ def test_signup_validation_terms_honeypot_and_duplicates():
     duplicate_email = _payload(secrets.token_hex(4), email=payload["email"].upper())
     res = _client().post("/api/v1/auth/signup", json=duplicate_email)
     assert res.status_code == 409
-    assert "email or username" in res.json()["detail"]
+    assert "account with this email already exists" in res.json()["detail"]
 
     duplicate_username = _payload(
         secrets.token_hex(4), username=payload["username"].upper()
     )
-    assert _client().post("/api/v1/auth/signup", json=duplicate_username).status_code == 409
+    res = _client().post("/api/v1/auth/signup", json=duplicate_username)
+    assert res.status_code == 409
+    assert "username is already taken" in res.json()["detail"]
 
     _signup_limiter.reset()
     no_terms = _payload(secrets.token_hex(4), accept_terms=False)
@@ -510,3 +512,46 @@ def test_captcha_verify_logs_error_codes(monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         assert auth_routes._verify_signup_captcha("tok", "8.8.8.8") is False
     assert "invalid-input-secret" in caplog.text
+
+
+def test_signup_smtp_failure_is_clear_not_generic(monkeypatch):
+    monkeypatch.setattr(
+        auth_routes,
+        "_send_email_verification",
+        lambda *a, **k: {"delivered": False, "transport": "smtp_error"},
+    )
+    res = _client().post(
+        "/api/v1/auth/signup", json=_payload(secrets.token_hex(4))
+    )
+    assert res.status_code == 201, res.text
+    data = res.json()
+    assert data["email_delivered"] is False
+    assert "verification email could not be sent" in data["message"]
+    assert "Resend email" in data["message"]
+
+
+def test_signup_database_failure_is_clear_not_generic(monkeypatch):
+    def _boom(*args, **kwargs):
+        raise RuntimeError("simulated database failure")
+
+    monkeypatch.setattr(auth_routes, "record_audit_log", _boom)
+    res = _client().post(
+        "/api/v1/auth/signup", json=_payload(secrets.token_hex(4))
+    )
+    assert res.status_code == 503, res.text
+    assert "server/database error" in res.json()["detail"]
+    assert "simulated database failure" not in res.text
+
+
+def test_unhandled_api_error_returns_clear_json_detail(monkeypatch):
+    def _boom():
+        raise RuntimeError("simulated unexpected failure")
+
+    monkeypatch.setattr(auth_routes, "signup_protection_state", _boom)
+    client = TestClient(app, raise_server_exceptions=False)
+    res = client.post(
+        "/api/v1/auth/signup", json=_payload(secrets.token_hex(4))
+    )
+    assert res.status_code == 500, res.text
+    assert "Server error" in res.json()["detail"]
+    assert "simulated unexpected failure" not in res.text

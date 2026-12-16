@@ -559,7 +559,10 @@ def public_signup(
             user_agent=request.headers.get("user-agent"),
         )
         db.commit()
-        _send_email_verification(email, public_origin, raw_token, ttl_hours)
+        mail_result = _send_email_verification(
+            email, public_origin, raw_token, ttl_hours
+        )
+        delivered = bool(mail_result.get("delivered") or mail_result.get("captured"))
         return JSONResponse(
             status_code=status.HTTP_202_ACCEPTED,
             content={
@@ -567,22 +570,46 @@ def public_signup(
                 "accepted": True,
                 "authenticated": False,
                 "verification_required": True,
-                "message": "Check your email to verify your account.",
+                "email_delivery": mail_result.get("transport"),
+                "email_delivered": delivered,
+                "message": (
+                    "Check your email to verify your account."
+                    if delivered
+                    else (
+                        "Your account is waiting for email verification, "
+                        "but the verification email could not be sent "
+                        "(email delivery error). Wait a minute, then use "
+                        "'Resend email'. Do not create a second account."
+                    )
+                ),
             },
         )
 
-    conflict = (
-        db.query(UserRecord.id)
-        .filter(
-            or_(
-                func.lower(UserRecord.email) == email,
-                func.lower(UserRecord.username) == (username or "").lower()
-                if username
-                else func.lower(UserRecord.email) == email,
-            )
+    # Say exactly which identifier is taken: the old combined
+    # "email or username" message left users guessing which one to
+    # change. (Sign-up already revealed existence; this only names
+    # the field the user themselves just submitted.)
+    if existing_email_user is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "An account with this email already exists. "
+                "Try signing in, or use a different email."
+            ),
         )
+    if username and (
+        db.query(UserRecord.id)
+        .filter(func.lower(UserRecord.username) == username.lower())
         .first()
-    )
+        is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "That username is already taken. "
+                "Choose a different username."
+            ),
+        )
     pending_invite = (
         db.query(UserInvitation.id)
         .filter(
@@ -592,10 +619,14 @@ def public_signup(
         )
         .first()
     )
-    if conflict or pending_invite:
+    if pending_invite:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email or username already exists. Try signing in.",
+            detail=(
+                "An invitation for this email is already pending. "
+                "Use the invitation link in your email instead of "
+                "creating a new account."
+            ),
         )
 
     now = _utcnow()
@@ -701,7 +732,26 @@ def public_signup(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email or username already exists. Try signing in.",
+            detail=(
+                "An account with this email or username already exists. "
+                "Try signing in, or change the email/username."
+            ),
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        # Exact error goes to server logs only; user gets a clear
+        # reason instead of a bare 500 / "Could not create account."
+        db.rollback()
+        logger.exception("signup account creation failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Account could not be created because of a server/"
+                "database error. Nothing was saved. Please wait a "
+                "minute and try again."
+            ),
         )
 
     if require_email:
@@ -711,6 +761,7 @@ def public_signup(
             verification_token or "",
             int(verification_ttl_hours or 24),
         )
+        delivered = bool(mail_result.get("delivered") or mail_result.get("captured"))
         return JSONResponse(
             status_code=status.HTTP_201_CREATED,
             content={
@@ -722,10 +773,20 @@ def public_signup(
                 "site_name": website_name,
                 "ownership_status": site.ownership_status,
                 "email_delivery": mail_result.get("transport"),
+                "email_delivered": delivered,
                 "message": (
-                    "Check your email to verify your account. After "
-                    "verification, complete DNS ownership verification "
-                    "for your website in the dashboard."
+                    (
+                        "Check your email to verify your account. After "
+                        "verification, complete DNS ownership verification "
+                        "for your website in the dashboard."
+                    )
+                    if delivered
+                    else (
+                        "Account created, but the verification email "
+                        "could not be sent (email delivery error). "
+                        "Wait a minute, then use 'Resend email' below. "
+                        "Do not create a second account."
+                    )
                 ),
             },
         )
