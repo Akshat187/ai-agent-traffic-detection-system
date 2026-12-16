@@ -684,8 +684,6 @@ class ConnectionManager:
         self._stop_event: Optional[asyncio.Event] = None
         self._last_reported_condition: Optional[str] = None
         self._spool_write_healthy: bool = True
-        self._spool_fallback: bool = False
-        self._spool_configured_error: Optional[str] = None
         self._spool_last_error: Optional[str] = None
         self._spool_overflow_count: int = 0
         self._spool_dropped_count: int = 0
@@ -975,28 +973,6 @@ class ConnectionManager:
                     os.unlink(probe_path)
             except Exception:
                 pass
-            # Configured persistent dir unwritable (e.g. volume owned by
-            # root): fall back to ephemeral temp spool so live delivery
-            # keeps working. Status stays honestly degraded (not durable),
-            # instead of critical with every write failing.
-            if ((isinstance(exc, NotADirectoryError)
-                    or (isinstance(exc, PermissionError)
-                        and not self._explicit_spool_arg))
-                    and not self._explicit_spool_path and not self._spool_fallback):
-                fallback_dir = _default_temp_spool_dir()
-                if os.path.abspath(fallback_dir) != os.path.abspath(self._spool_dir):
-                    logger.error(
-                        "ws_disk_spool_configured_dir_unwritable dir=%s err=%s; "
-                        "falling back to ephemeral temp spool (degraded, not durable)",
-                        self._spool_dir, type(exc).__name__,
-                    )
-                    self._spool_configured_error = type(exc).__name__
-                    self._spool_fallback = True
-                    self._spool_dir = fallback_dir
-                    safe_wid = re.sub(r"[^a-zA-Z0-9_.\-]", "_", self.worker_id)[:64] or "worker"
-                    self._spool_path = os.path.join(
-                        self._spool_dir, f"ws_spool_{safe_wid}.jsonl")
-                    return self._probe_spool_directory_locked()
             self._spool_write_healthy = False
             self._spool_last_error = type(exc).__name__
             self._spool_write_failures += 1
@@ -1014,8 +990,6 @@ class ConnectionManager:
         True only when spool storage uses an explicitly configured persistent
         directory rather than falling back to ephemeral OS temporary storage.
         """
-        if self._spool_fallback:
-            return False
         if self._explicit_spool_arg:
             return _is_persistent_spool_path(self._spool_dir)
         raw = _resolve_raw_spool_dir_config()
@@ -1383,8 +1357,6 @@ class ConnectionManager:
             "spool_storage_mode": spool_storage_mode,
             "spool_durable": spool_durable,
             "spool_last_error": last_spool_err,
-            "spool_fallback": bool(getattr(self, "_spool_fallback", False)),
-            "spool_configured_error": getattr(self, "_spool_configured_error", None),
             "spool_dir_configured": spool_dir_configured,
             "spool_backend": "disk_wal",
             "db_cursor": self._db_cursor,
@@ -3210,6 +3182,36 @@ def acknowledge_realtime_events(
     )
 
 
+def _ws_origin_allowed(websocket: WebSocket, principal: AdminPrincipal) -> bool:
+    """CSWSH defence for cookie-authenticated streams.
+
+    Browsers always send Origin on a WebSocket handshake, and SameSite=Lax
+    alone does not stop a same-site subdomain attacker from riding the
+    session cookie into a live session stream. Mirror the HTTP CSRF rule:
+    the Origin host must match Host, or be an explicitly allowed admin CORS
+    origin. API-key clients (no cookie) and non-browser clients without an
+    Origin header are unaffected.
+    """
+    if principal.auth_method != "cookie":
+        return True
+    origin = (websocket.headers.get("origin") or "").strip()
+    if not origin:
+        return True
+    from urllib.parse import urlparse
+
+    origin_host = urlparse(origin).netloc.lower()
+    if origin_host and origin_host == (websocket.headers.get("host") or "").lower():
+        return True
+    raw = os.getenv("CORS_ORIGINS")
+    if raw is not None and raw.strip():
+        allowed = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+    else:
+        allowed = [o.rstrip("/") for o in (settings.CORS_ORIGINS or []) if o]
+    if "*" in allowed and settings.APP_ENV not in ("production", "prod"):
+        return True
+    return origin.rstrip("/") in allowed
+
+
 def _revalidate_ws_principal(
     websocket: WebSocket, clean_site: str
 ) -> Tuple[bool, int, str, Optional[FrozenSet[str]]]:
@@ -3251,6 +3253,11 @@ async def websocket_sessions_endpoint(
     if not principal:
         metrics_registry.record_auth_failure("ws_unauthenticated")
         await websocket.close(code=4401, reason="Admin authentication required")
+        return
+
+    if not _ws_origin_allowed(websocket, principal):
+        metrics_registry.record_auth_failure("ws_cross_origin")
+        await websocket.close(code=4403, reason="Cross-origin WebSocket rejected")
         return
 
     if principal.is_mfa_pending:
