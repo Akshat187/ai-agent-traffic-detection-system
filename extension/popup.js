@@ -1,5 +1,5 @@
 /**
- * WebSense Sentinel Popup Logic
+ * SentinelTrace Popup Logic
  * Live telemetry polling, persisted verdict recovery, and API error display
  */
 
