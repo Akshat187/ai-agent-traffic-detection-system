@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "WebSense Sentinel — AI Agent & Bot Inspector",
-  "version": "1.0.0",
-  "description": "Inspects real-time behavioral telemetry, kinematics, and AI agent detection on any website.",
+  "name": "SentinelTrace \u2014 Human or AI Agent Inspector",
+  "version": "1.1.0",
+  "description": "See if behaviour on any website looks human, bot, or AI agent. No code change to that website.",
   "permissions": [
     "storage",
     "activeTab",
@@ -19,7 +19,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "WebSense Sentinel Inspector",
+    "default_title": "SentinelTrace Inspector",
     "default_icon": {
       "16": "icons/icon-16.png",
       "48": "icons/icon-48.png",
@@ -40,5 +40,6 @@
       "run_at": "document_start",
       "all_frames": false
     }
-  ]
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3jRn5kAuifuum9mKjmmHSFxT41PYUjAqlFmslsbKws96sbs8pQOtArRsGquYOvD+YrDloRP/2cq+XIuh111GcnWlWKzdxNZvZ8Kw1ePAx1KwsfQtuzfBgT4hI0vb+6nQQ13jywRZU2TsbhYGsu6GQ1eMqannJeUIJQravb8foZO7JwlKP0nwAfVQetxO6PVDwy3VOvGNaydJBYVu0pSDs2EJQwxS+ZdcwRcIi+f8pr/5/7ECqNArNx82E7N3i84Utt2+ZwH1X1XKkq7XImtjap+5hfW5x2FAsgFn5gx1X0WCWV/piMwY58F3WsQp72S3dBznWYqD9Oq4VJjPbvd5CQIDAQAB"
 }

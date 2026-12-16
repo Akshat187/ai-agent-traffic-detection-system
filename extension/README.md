@@ -1,42 +1,49 @@
-# WebSense Sentinel — Chrome Extension (Analyst & Demo Tool Only)
+# SentinelTrace Chrome Extension
 
-> **Note for Site Owners / Customers:** Production websites do **not** install this Chrome extension. To monitor visitors on your own site, register your domain in `/dashboard` (**Sites & Embed**) and paste the single hosted `<script src=".../sentinel.js" data-site-id="...">` tag described in [EMBED.md](../EMBED.md).
->
-> Use this extension only as an **analyst, research, or live-demo tool** when you want to observe SentinelTrace behavioral telemetry on arbitrary third-party websites without editing their HTML.
+See if behaviour on any website looks **human, bot, or AI agent** — without
+changing that website's code. The extension watches mouse, scroll, clicks and
+typing timing in your browser and asks SentinelTrace for a verdict. It does
+not read passwords.
 
-This extension injects the Sentinel behavioral telemetry collector onto **any website you visit**, evaluates interactions against the WebSense 5-layer detection engine in real time, and shows the live actor classification (`HUMAN`, `AGENTIC_AI`, `TRADITIONAL_AUTOMATION`) and risk score.
+> Website owners who want to protect their own site still use the hosted
+> `sentinel.js` script tag (see `../EMBED.md`), because visitors will not
+> install an extension. This extension is for testing and demos.
 
----
+## Install (2 minutes)
 
-## How to Install the Extension in Chrome / Edge / Brave
+1. Unzip `sentineltrace-extension.zip`.
+2. Open Chrome and go to `chrome://extensions`.
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked** and select the unzipped `extension` folder.
+5. Pin **SentinelTrace** from the puzzle-piece menu.
+6. Open any website, move the mouse / scroll / click for a few seconds,
+   then click the SentinelTrace icon. You will see HUMAN, BOT, AI AGENT or
+   UNCERTAIN, with confidence and risk score. The toolbar badge also updates
+   (HUM / BOT / AI / UNC).
 
-1. Open **Google Chrome** (or any Chromium browser).
-2. Navigate to: `chrome://extensions`
-3. Enable **Developer mode** toggle in the top-right corner.
-4. Click **Load unpacked** in the top-left corner.
-5. Select the folder:
-   ```
-   d:\RealDevSquad\akshat-projects\ai_agent traffic detection system\extension
-   ```
-6. The **WebSense Sentinel** extension icon will appear in your browser toolbar!
+## One server setting (owner only, once)
 
----
+The live server only accepts this exact extension. Its ID is fixed by the
+`key` in `manifest.json`:
 
-## How It Works
+```
+pniljcaakjijdlipnbbfcnbcmlnlgcoa
+```
 
-1. **Visit Any Website**: Go to any site (e.g. `wikipedia.org`, `amazon.com`, `news.ycombinator.com`, or your own web app).
-2. **Interact with the Page**: Move the mouse, click links, scroll, or type in search boxes.
-3. **Check the Extension Badge / Popup**:
-   - The toolbar icon badge updates dynamically:
-     - 🟩 **`HUM`** (Green) — Organic Human behavior
-     - 🟪 **`AI`** (Purple) — Autonomous Agentic AI pattern
-     - 🟥 **`BOT`** (Red) — Traditional automation / scripted scraper
-   - Click the extension icon to view the full popup with live Risk Score, Kinematics event counts, and a direct link to the **WebSense Analyst Dashboard**.
-4. **View Multi-Site Data on Dashboard**:
-   - Open `http://localhost:8000/dashboard`
-   - In the **Global Site Selector** dropdown, select the site ID for the visited website (e.g., `Extension: wikipedia_org`) to inspect the kinematic feature radar and full session traces!
+In Railway → `sentineltrace-api` → Variables, set:
 
+```
+EXTENSION_ALLOWED_ORIGINS=chrome-extension://pniljcaakjijdlipnbbfcnbcmlnlgcoa
+```
 
-## Endpoint configuration
+Then deploy. Until this is set, the popup honestly shows
+"Extension not allowed by server yet" (HTTP 403) instead of a fake verdict.
 
-The extension defaults to the project's Railway deployment (`DEFAULT_HOST` in `background.js`/`content.js`/`popup.js`). For any other deployment, set the endpoint in the popup (stored as `websenseHost` in `chrome.storage.local`) — no code change needed. `<all_urls>` host/content-script access is intentional for the analyst inspector, which must observe behaviour on arbitrary third-party sites; it is not needed by, and must not be shipped to, customer sites (they use the hosted `sentinel.js` SDK).
+## Notes
+
+- Default server: `https://sentineltrace-api-production.up.railway.app`
+  (change it in the popup settings for a local server).
+- On SentinelTrace's own demo pages the extension steps aside so the site's
+  own SDK is not double-counted.
+- `<all_urls>` access is needed because a tester must be able to check any
+  website. Do not ship this extension to customers.
