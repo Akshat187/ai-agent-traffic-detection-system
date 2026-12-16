@@ -224,11 +224,15 @@ REDIS_URL=redis://... python scripts/verify_deployment_drill.py
 ### Public sign-up launch gate
 
 Before enabling public registration in production, run Alembic migration
-`0008_user_status_length`, configure SMTP with a public-domain
-`SMTP_FROM_EMAIL`, and configure Cloudflare Turnstile
+`0008_user_status_length`, configure email delivery with a public-domain
+`SMTP_FROM_EMAIL` (verified sender) — set `BREVO_API_KEY` for Brevo
+HTTPS API delivery, which is required on Railway Free/Trial/Hobby
+because outbound SMTP ports are blocked there and SMTP connects time
+out; plain SMTP (`SMTP_HOST` etc.) only works where outbound SMTP is
+allowed — and configure Cloudflare Turnstile
 (`SIGNUP_CAPTCHA_PROVIDER=turnstile`, site key, and secret key). Production
 startup validation fails if public sign-up is enabled without email
-verification, DNS ownership proof, SMTP, or Turnstile. Set
+verification, DNS ownership proof, email delivery, or Turnstile. Set
 `PUBLIC_SIGNUP_ENABLED=false` to deploy without public registration.
 Existing wildcard-only customer sites are tightened/deactivated on startup;
 replace `*` or `chrome-extension://*` with explicit origins. New site keys use
