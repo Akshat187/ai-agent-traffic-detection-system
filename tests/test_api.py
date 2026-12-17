@@ -214,10 +214,13 @@ def test_data_quality_low_signal_gating():
     )
     assert session_data["predicted_label"] == "UNCERTAIN"
 
-    # 3. Overview stats default excludes low_signal sessions
+    # 3. Overview must count UNCERTAIN low-signal sessions (17 Dec live
+    # test: hiding them made Overview disagree with Live Traffic), while
+    # still disclosing the low-signal count.
     stats_clean = client.get("/api/v1/stats/overview", headers=TEST_ADMIN_HEADERS).json()
     stats_all = client.get("/api/v1/stats/overview?include_low_signal=true", headers=TEST_ADMIN_HEADERS).json()
-    assert stats_all["total_sessions"] > stats_clean["total_sessions"]
+    assert stats_clean["uncertain_count"] >= 1
+    assert stats_all["total_sessions"] >= stats_clean["total_sessions"]
     assert stats_clean["low_signal_count"] > 0
 
 

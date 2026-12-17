@@ -168,7 +168,7 @@
 
           <div class="relative w-36 sm:w-44 xl:w-60 block min-w-0">
             <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-            <input id="topbar-session-search" aria-label="Search sessions" type="text" placeholder="Search sessions (ses_...)" class="w-full bg-[#111a2b] border border-slate-700/50 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
+            <input id="topbar-session-search" aria-label="Search sessions" type="text" placeholder="Search sessions (st_...)" class="w-full bg-[#111a2b] border border-slate-700/50 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500">
           </div>
         </div>
 
@@ -189,8 +189,8 @@
                 <option value="ALL">All Sources</option>
                 <option value="LIVE">Live SDK</option>
                 <option value="DEMO">Demo / Synthetic</option>
-                <option value="realtime_sdk">realtime_sdk</option>
-                <option value="chrome_extension">chrome_extension</option>
+                <option value="realtime_sdk">Live SDK</option>
+                <option value="chrome_extension">Chrome Extension</option>
                 <option value="synthetic_demo">synthetic_demo</option>
               </select>
             </label>
@@ -443,7 +443,7 @@
               <div class="flex items-center justify-between flex-wrap gap-2">
                 <div>
                   <h2 class="text-sm font-semibold text-white">Traffic classification over time</h2>
-                  <p class="text-xs text-slate-400">Stacked volume by verdict class, equal UTC buckets over the selected range</p>
+                  <p class="text-xs text-slate-400">Stacked volume by verdict class, equal buckets over the selected range, labelled in local time</p>
                   <p id="overview-stale-indicator" class="hidden text-[11px] text-amber-400 font-medium" role="status"></p>
                 </div>
                 <div class="flex items-center gap-2 text-[11px] font-mono">
@@ -591,8 +591,8 @@
                     <option value="ALL">All Sources</option>
                     <option value="LIVE">Live SDK</option>
                     <option value="DEMO">Demo / Synthetic</option>
-                    <option value="realtime_sdk">realtime_sdk</option>
-                    <option value="chrome_extension">chrome_extension</option>
+                    <option value="realtime_sdk">Live SDK</option>
+                    <option value="chrome_extension">Chrome Extension</option>
                     <option value="synthetic_demo">synthetic_demo</option>
                   </select>
                 </div>
@@ -841,7 +841,7 @@
             <div class="flex items-center gap-2 flex-wrap">
               <button type="button" data-action="exportBenchmarkReport" data-args="[&quot;csv&quot;]" disabled title="Run Full Benchmark first — nothing to export yet" class="px-3 py-2 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-medium rounded-lg transition">Export CSV</button>
               <button type="button" data-action="exportBenchmarkReport" data-args="[&quot;json&quot;]" disabled title="Run Full Benchmark first — nothing to export yet" class="px-3 py-2 bg-[#111a2b] hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-xs font-medium rounded-lg transition">Export JSON</button>
-              <button id="run-benchmark-btn" data-perm="experiments.run" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition">Run Full Benchmark</button>
+              <span id="benchmark-viewer-note" class="hidden text-xs text-slate-400">View only — an admin runs benchmarks; results appear here.</span><button id="run-benchmark-btn" data-perm="experiments.run" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition">Run Full Benchmark</button>
             </div>
           </div>
 
@@ -2035,6 +2035,6 @@
   <script src="/static/dashboard-boot.js?v=3"></script>
 
   <!-- Dashboard JavaScript -->
-  <script src="/static/dashboard.js?v=20261216c"></script>
+  <script src="/static/dashboard.js?v=20261217b"></script>
 </body>
 </html>
