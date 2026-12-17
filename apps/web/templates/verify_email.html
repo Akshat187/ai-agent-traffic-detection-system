@@ -19,10 +19,16 @@
       <div id="verify-error" class="hidden p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-medium" role="alert"></div>
       <div id="verify-success" class="hidden p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs leading-relaxed" role="status"></div>
       <div id="ownership-box" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-100 text-xs leading-relaxed space-y-2">
-        <p class="font-semibold">Next: prove website ownership</p>
-        <p>Add this DNS TXT record, then use <strong>Verify ownership</strong> in the dashboard. Telemetry stays blocked until then.</p>
-        <p>Name: <code id="ownership-dns-name" class="font-mono break-all"></code></p>
-        <p>Value: <code id="ownership-dns-value" class="font-mono break-all"></code></p>
+        <p class="font-semibold">Next: prove website ownership (choose any one)</p>
+        <p>Then use <strong>Verify ownership</strong> in the dashboard. Telemetry stays blocked until then.</p>
+        <p><strong>Option 1 — DNS TXT record</strong><br>
+        Name: <code id="ownership-dns-name" class="font-mono break-all"></code><br>
+        Value: <code id="ownership-dns-value" class="font-mono break-all"></code></p>
+        <p><strong>Option 2 — Verification file</strong> (best for Railway/Vercel/Netlify subdomains)<br>
+        Serve this exact text at <code id="ownership-file-url" class="font-mono break-all"></code><br>
+        File contents: <code id="ownership-file-value" class="font-mono break-all"></code></p>
+        <p><strong>Option 3 — Homepage meta tag</strong><br>
+        Add to your homepage <code>&lt;head&gt;</code>: <code id="ownership-meta-tag" class="font-mono break-all"></code></p>
       </div>
       <button id="verify-submit-btn" type="button" class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold transition">Verify Email</button>
       <a id="verify-continue" href="/dashboard" class="hidden w-full text-center py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition">Continue to Dashboard</a>
@@ -79,9 +85,13 @@
         showSuccess("Email verified. Your viewer account is active.");
         verifyBtn.classList.add("hidden");
         document.getElementById("verify-continue").classList.remove("hidden");
-        if (data.ownership_status === "pending" && data.ownership_dns_value) {
+        if (data.ownership_status === "pending" &&
+            (data.ownership_dns_value || data.ownership_file_value || data.ownership_meta_tag)) {
           document.getElementById("ownership-dns-name").textContent = data.ownership_dns_name || "";
-          document.getElementById("ownership-dns-value").textContent = data.ownership_dns_value;
+          document.getElementById("ownership-dns-value").textContent = data.ownership_dns_value || "";
+          document.getElementById("ownership-file-url").textContent = data.ownership_file_url || "";
+          document.getElementById("ownership-file-value").textContent = data.ownership_file_value || "";
+          document.getElementById("ownership-meta-tag").textContent = data.ownership_meta_tag || "";
           document.getElementById("ownership-box").classList.remove("hidden");
         }
       } catch (_err) {
