@@ -17,7 +17,7 @@ WORKDIR /app
 # pg_dump/pg_restore so scripts/db_ops.py backups work inside the
 # container against managed PostgreSQL.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client \
+    && apt-get install -y --no-install-recommends postgresql-client util-linux \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock
@@ -30,6 +30,12 @@ RUN useradd --system --no-create-home appuser \
     && mkdir -p /app/data /app/.sentineltrace_spool \
     && chown -R appuser:appuser /app/data /app/.sentineltrace_spool
 USER appuser
+
+# Volume ownership bootstrap: on Railway the /data volume mounts as root,
+# so set RAILWAY_RUN_UID=0 and this entrypoint chowns only the spool/backup
+# dirs, then drops to appuser before exec'ing the server (never serves as
+# root). Without that variable it runs as appuser and is a no-op pass-through.
+ENTRYPOINT ["sh", "scripts/docker_entrypoint.sh"]
 
 EXPOSE 8000
 

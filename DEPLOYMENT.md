@@ -51,6 +51,15 @@ Still dashboard/owner steps config as code cannot do:
    `REDIS_URL=${{Redis.REDIS_URL}}` — service names must match yours).
 2. Attach a **persistent volume** mounted at `/data`; set
    `WS_DB_SPOOL_DIR=/data/spool` and `BACKUP_DIR=/data/backups`.
+   Railway mounts volumes owned by **root**, while the image runs as
+   non-root `appuser`, so without the next step the spool cannot write
+   to the volume and `/readyz` reports `spool: degraded` (ephemeral
+   temp fallback, not durable). Set the service variable
+   `RAILWAY_RUN_UID=0`: the container then starts as root only for
+   `scripts/docker_entrypoint.sh`, which chowns just the spool/backup
+   dirs and drops to `appuser` before starting the server — the server
+   itself never runs as root. Do **not** work around this by running
+   the whole service as root without the entrypoint.
 3. Set every production variable from `.env.example` in Variables
    (the container runs `check_deployment.py` and refuses to serve
    until they pass). Generate the public domain first so
