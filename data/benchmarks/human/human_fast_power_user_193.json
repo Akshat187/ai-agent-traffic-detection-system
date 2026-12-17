@@ -6,7 +6,7 @@
   "end_time": 1724911590774,
   "duration_ms": 7003.1,
   "ground_truth_label": "HUMAN",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_fast_power_user",
   "browser_signals": {
     "webdriver": false,
@@ -2013,5 +2013,6 @@
       "t": 9481,
       "details": {}
     }
-  ]
+  ],
+  "subtype": "fast_power_user"
 }

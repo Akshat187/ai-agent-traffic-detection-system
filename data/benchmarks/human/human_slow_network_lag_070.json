@@ -6,7 +6,7 @@
   "end_time": 1724904209895,
   "duration_ms": 14395.0,
   "ground_truth_label": "HUMAN",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_slow_network_lag",
   "browser_signals": {
     "webdriver": false,
@@ -1812,5 +1812,6 @@
       "t": 17173,
       "details": {}
     }
-  ]
+  ],
+  "subtype": "slow_network_lag"
 }

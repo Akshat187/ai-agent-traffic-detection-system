@@ -6,7 +6,7 @@
   "end_time": 1724900788120,
   "duration_ms": 8120.0,
   "ground_truth_label": "AGENTIC_AI",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_dom_agent",
   "browser_signals": {
     "webdriver": true,
@@ -85,5 +85,6 @@
       }
     }
   ],
-  "active_duration_ms": 8120.0
+  "active_duration_ms": 8120.0,
+  "subtype": "dom_agent"
 }

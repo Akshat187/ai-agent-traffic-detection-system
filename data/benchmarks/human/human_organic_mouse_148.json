@@ -6,7 +6,7 @@
   "end_time": 1724908894793,
   "duration_ms": 14793.0,
   "ground_truth_label": "HUMAN",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_organic_mouse",
   "browser_signals": {
     "webdriver": false,
@@ -2642,5 +2642,6 @@
       "t": 13017,
       "details": {}
     }
-  ]
+  ],
+  "subtype": "organic_mouse"
 }

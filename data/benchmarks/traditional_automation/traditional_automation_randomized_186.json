@@ -6,7 +6,7 @@
   "end_time": 1724911161503,
   "duration_ms": 1503.0,
   "ground_truth_label": "TRADITIONAL_AUTOMATION",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_randomized",
   "browser_signals": {
     "webdriver": true,
@@ -391,5 +391,6 @@
       "t": 1202,
       "details": {}
     }
-  ]
+  ],
+  "subtype": "randomized"
 }

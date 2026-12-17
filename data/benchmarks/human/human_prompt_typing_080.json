@@ -6,7 +6,7 @@
   "end_time": 1724904811295,
   "duration_ms": 11295.0,
   "ground_truth_label": "HUMAN",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_prompt_typing",
   "browser_signals": {
     "webdriver": false,
@@ -326,5 +326,6 @@
         "trusted": true
       }
     }
-  ]
+  ],
+  "subtype": "prompt_typing"
 }
