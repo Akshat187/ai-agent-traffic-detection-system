@@ -366,9 +366,19 @@ def _insert_ignore(db: DBSession, model, values: Dict[str, Any]) -> bool:
             from sqlalchemy.dialects.sqlite import insert as dialect_insert
         else:
             from sqlalchemy.dialects.postgresql import insert as dialect_insert
-        stmt = dialect_insert(model.__table__).values(**values).on_conflict_do_nothing()
-        result = db.execute(stmt)
-        return (result.rowcount or 0) == 1
+        # Do NOT trust result.rowcount here: on PostgreSQL (psycopg) it is
+        # -1 for INSERT ... ON CONFLICT DO NOTHING, so every chunk looked
+        # like a duplicate, ingest returned early, and sessions were left
+        # UNCERTAIN with no verdict/telemetry. RETURNING the primary key
+        # reports an actual insert reliably on PostgreSQL and SQLite.
+        pk_cols = list(model.__table__.primary_key.columns)
+        stmt = (
+            dialect_insert(model.__table__)
+            .values(**values)
+            .on_conflict_do_nothing()
+            .returning(*pk_cols)
+        )
+        return db.execute(stmt).first() is not None
     try:
         with db.begin_nested():
             db.add(model(**values))
@@ -531,11 +541,15 @@ def ingest_chunk(
     exists = db.query(TelemetryChunk.seq).filter(
         TelemetryChunk.session_id == sid, TelemetryChunk.seq == seq
     ).first()
-    if exists:
+    # Self-heal: a stored chunk with no verdict means an earlier ingest
+    # returned early (the PostgreSQL rowcount bug). Rebuild the verdict
+    # from stored chunks instead of answering duplicate forever.
+    heal_missing_verdict = bool(exists) and rec.verdict is None
+    if exists and not heal_missing_verdict:
         return _response_from_record(rec, seq=seq, duplicate=True)
 
     n_chunks = db.query(TelemetryChunk).filter(TelemetryChunk.session_id == sid).count()
-    if n_chunks >= max_chunks_per_session:
+    if not heal_missing_verdict and n_chunks >= max_chunks_per_session:
         raise IngestError(413, "page visit exceeded the maximum number of chunks")
 
     is_late = seq < last_seq
@@ -545,17 +559,37 @@ def ingest_chunk(
     events = _payload_events(payload)
     chunk_payload = dict(events)
     chunk_payload["browser_signals"] = payload.browser_signals.model_dump()
-    inserted = _insert_ignore(db, TelemetryChunk, dict(
-        session_id=sid,
-        seq=seq,
-        kind=kind,
-        is_final=payload.final,
-        event_count=sum(len(v) for v in events.values()),
-        received_at=now,
-        payload=chunk_payload,
-    ))
-    if not inserted:  # lost a race with an identical retry
-        return _response_from_record(rec, seq=seq, duplicate=True)
+    if heal_missing_verdict:
+        inserted = False  # chunk already stored; rebuild below
+    else:
+        inserted = _insert_ignore(db, TelemetryChunk, dict(
+            session_id=sid,
+            seq=seq,
+            kind=kind,
+            is_final=payload.final,
+            event_count=sum(len(v) for v in events.values()),
+            received_at=now,
+            payload=chunk_payload,
+        ))
+        if not inserted and rec.verdict is not None:
+            # Lost a race with an identical retry that already classified.
+            return _response_from_record(rec, seq=seq, duplicate=True)
+        if not inserted:
+            # No verdict yet: the chunk must be stored before rebuilding.
+            # If the ignore-insert stored nothing (unexpected conflict),
+            # insert plainly so the real error surfaces instead of
+            # silently classifying an empty visit.
+            stored = db.query(TelemetryChunk.seq).filter(
+                TelemetryChunk.session_id == sid, TelemetryChunk.seq == seq
+            ).first()
+            if not stored:
+                db.add(TelemetryChunk(
+                    session_id=sid, seq=seq, kind=kind,
+                    is_final=payload.final,
+                    event_count=sum(len(v) for v in events.values()),
+                    received_at=now, payload=chunk_payload,
+                ))
+                db.flush()
 
     # 5. Visit metadata only moves forward.
     if not is_late:
@@ -665,7 +699,7 @@ def ingest_chunk(
     rec.feature_schema_version = FEATURE_SCHEMA_VERSION
     rec.data_quality = _data_quality(merged, payload.is_synthetic)
 
-    db.add(VerdictHistory(
+    _insert_ignore(db, VerdictHistory, dict(
         session_id=sid,
         seq=seq,
         label=verdict["final_verdict"],
