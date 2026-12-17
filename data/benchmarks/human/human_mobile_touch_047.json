@@ -6,7 +6,7 @@
   "end_time": 1724902836832,
   "duration_ms": 16832.0,
   "ground_truth_label": "HUMAN",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_mobile_touch",
   "browser_signals": {
     "webdriver": false,
@@ -358,5 +358,6 @@
       "t": 14812,
       "details": {}
     }
-  ]
+  ],
+  "subtype": "mobile_touch"
 }

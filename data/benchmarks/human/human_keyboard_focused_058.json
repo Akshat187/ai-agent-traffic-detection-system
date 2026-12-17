@@ -6,7 +6,7 @@
   "end_time": 1724903488705,
   "duration_ms": 8705.0,
   "ground_truth_label": "HUMAN",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_keyboard_focused",
   "browser_signals": {
     "webdriver": false,
@@ -240,5 +240,6 @@
         "trusted": true
       }
     }
-  ]
+  ],
+  "subtype": "keyboard_focused"
 }
