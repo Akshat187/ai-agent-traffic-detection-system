@@ -1106,6 +1106,33 @@ class DecisionEngine:
             and not strong_organic_human
         )
 
+        # Extreme agentic pacing (live miss 17 Dec 2026, session
+        # st_mxr540a9_zg3lthy): a real browser agent (CDP-driven Chrome)
+        # produced organic-looking kinematics (curved path, many
+        # micro-corrections, organic typing), so is_organic_human_kinematics
+        # and strong_human_ml vetoed is_agentic_profile, counter-signals
+        # cancelled the planning/segmented risk points, and it was
+        # classified HUMAN at 97% confidence / risk 5 despite
+        # planning_pause_ratio=1.0 with segmented, adaptive task actions.
+        # The pacing combination itself is the evidence: >=85% of the
+        # session in deliberation pauses, >=6 navigation segments, >=75%
+        # of actions immediately after pauses, late first action, smooth
+        # curved path. No synthetic HUMAN trace in dev/benchmarks matches
+        # even the looser scripted_agency_pattern, but a real human
+        # reading for a long time could in principle match, and the
+        # real-human false-positive rate is still unmeasured -- so this
+        # demotes a confident HUMAN to UNCERTAIN (challenge, risk floor
+        # 35), never asserts AGENTIC_AI on pacing alone. Touch and
+        # keyboard-only humans are already excluded by
+        # scripted_agency_pattern; password-manager/autofill sessions do
+        # not produce segmented mouse pacing and are unaffected.
+        extreme_agentic_pacing = (
+            scripted_agency_pattern
+            and planning_pause_ratio >= 0.85
+            and adaptation_score >= 0.75
+            and nav_segments >= 6
+        )
+
         # Calibrated confidence computation:
         # Harmonize Layer-2 calibrated posterior probability (65%) with multi-layer corroboration (35%)
         calibrated_conf = ml_conf
@@ -1198,6 +1225,21 @@ class DecisionEngine:
                 "insufficient evidence for confident human classification"
             )
 
+        elif extreme_agentic_pacing and ml_pred == "HUMAN":
+            # See definition above: strong agentic pacing evidence must
+            # not be ignored just because kinematics look organic.
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "extreme_agentic_pacing"
+            contributing_signals.append(
+                "Extreme agentic task pacing "
+                f"(planning pauses {planning_pause_ratio:.0%}, {nav_segments} nav segments, "
+                f"adaptation {adaptation_score:.2f}) with organic-looking kinematics — "
+                "insufficient evidence for confident human classification"
+            )
+
         elif (
             strong_human_ml
             or (risk_score <= th["human_max_risk_score"] and rule_score < th["human_max_rule_score"] and ml_pred == "HUMAN")
@@ -1232,7 +1274,7 @@ class DecisionEngine:
             or (cursor_teleport > th["cursor_teleport_min"] and not is_keyboard_human and not is_touch_human)
         )
         if pending_agentic_signals:
-            if final_verdict == "AGENTIC_AI" or has_secondary_burstiness:
+            if final_verdict == "AGENTIC_AI" or has_secondary_burstiness or override_reason == "extreme_agentic_pacing":
                 contributing_signals.extend(pending_agentic_signals)
             else:
                 counter_signals.append(
