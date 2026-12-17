@@ -612,6 +612,19 @@ html,body{overflow-x:clip} /* clip, not hidden: hidden on an ancestor breaks pos
 .tilt-card .text-2xl{font-size:clamp(1.15rem,1.7vw,1.5rem);line-height:1.25;overflow-wrap:anywhere}
 /* Consensus review fixes: no permission flash, long values wrap instead of overflowing. */
 body:not(.rbac-ready) [data-perm],body:not(.rbac-ready) [data-any-perm]{display:none!important}
+/* RBAC-hidden items must stay hidden after rbac-ready: this sheet loads
+   after Tailwind, so .sidebar-nav-item{display:flex} (same specificity,
+   later sheet) would otherwise override Tailwind's .hidden{display:none}
+   and leak admin nav items (Attack Simulator, Team Management, System
+   Health, Detection Settings) to Viewer accounts. */
+.sidebar-nav-item.hidden{display:none}
+body.rbac-ready [data-perm].hidden,body.rbac-ready [data-any-perm].hidden{display:none!important}
+/* Hide a nav group (heading included) when every item in it is
+   permission-hidden, e.g. Threat Intelligence for Viewers; before
+   rbac-ready, hide groups whose items are all permission-gated so
+   admin headings do not flash either. */
+#soc-sidebar nav>div:has(>.sidebar-nav-item):not(:has(>.sidebar-nav-item:not(.hidden))){display:none}
+body:not(.rbac-ready) #soc-sidebar nav>div:has(>.sidebar-nav-item):not(:has(>.sidebar-nav-item:not([data-perm]):not([data-any-perm]))){display:none}
 #tab-health .grid .flex.justify-between{gap:1rem;min-width:0}
 #tab-health .grid .flex.justify-between>span:last-child{min-width:0;text-align:right;overflow-wrap:anywhere}
 #explorer-client-context-grid>div{min-width:0;overflow-wrap:anywhere}
