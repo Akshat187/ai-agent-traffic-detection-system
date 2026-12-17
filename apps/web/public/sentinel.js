@@ -1,5 +1,5 @@
 /**
- * Sentinel Behavioral Intelligence SDK — v1.4.0
+ * Sentinel Behavioral Intelligence SDK — v1.4.1
  * Unified, zero-dependency embeddable telemetry collector for AI agent and bot detection.
  *
  * Architecture:
@@ -819,7 +819,13 @@
   }
   function renderConsentBanner() {
     if (!requireConsent || !showConsentBanner || consentChoice() !== null) return;
-    if (consentBannerEl || !document.body) return;
+    if (consentBannerEl) return;
+    if (!document.body) {
+      // Script loaded before <body> exists (e.g. async in <head>): retry
+      // once the DOM is ready instead of silently never showing.
+      document.addEventListener('DOMContentLoaded', renderConsentBanner);
+      return;
+    }
     const banner = document.createElement('div');
     banner.id = 'sentinel-consent-banner';
     banner.setAttribute('role', 'dialog');
@@ -853,7 +859,7 @@
 
   // 10. Public API
   const Sentinel = {
-    version: '1.4.0',
+    version: '1.4.1',
     siteId: siteId,
     getSessionId: function () { return currentVisit ? currentVisit.sessionId : null; },
     getPageVisitId: function () { return currentVisit ? currentVisit.sessionId : null; },
@@ -914,6 +920,17 @@
         currentVisit.totalEventsCount = 0;
         currentVisit.hasSignificantSignal = false;
       }
+    },
+
+    // Forget a stored grant/decline and show the banner again. Lets a
+    // site owner (or a visitor who changed their mind) re-choose;
+    // without this a stored 'declined' hides the banner forever.
+    resetConsent: function () {
+      consentGranted = false;
+      for (let i = 0; i < CONSENT_KEYS.length; i++) {
+        try { localStorage.removeItem(CONSENT_KEYS[i]); } catch (_) {}
+      }
+      renderConsentBanner();
     },
 
     setTask: function (task) {

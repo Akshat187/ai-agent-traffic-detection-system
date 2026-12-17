@@ -48,6 +48,7 @@ globalThis.location = { pathname: '/', origin: 'https://fogrescue.example' };
 globalThis.navigator = { userAgent: 'node-test', language: 'en', maxTouchPoints: 0, hardwareConcurrency: 4, platform: 'test', webdriver: false };
 globalThis.localStorage = localStorage; globalThis.sessionStorage = storage();
 eval(fs.readFileSync(process.argv[2], 'utf8'));
+if (cfg.reset) window.Sentinel.resetConsent();
 const banner = body.find('sentinel-consent-banner');
 const out = { bannerShown: Boolean(banner), storedBefore: localStorage.getItem('ws_sentinel_consent_site_test123') };
 if (banner && cfg.click) {
@@ -108,3 +109,10 @@ def test_visitor_pages_with_own_banner_opt_out():
     templates = ROOT / "apps" / "web" / "templates"
     for name in ("visitor_home.html", "visitor_shop.html", "visitor_travel.html", "visitor_forum.html"):
         assert 'data-consent-banner="false"' in (templates / name).read_text(encoding="utf-8"), name
+
+
+def test_reset_consent_reshows_banner_after_decline():
+    # Stored 'declined' hides the banner; resetConsent() forgets the
+    # choice and shows it again (owner testing / changed mind).
+    out = run_scenario(stored="declined", reset=True)
+    assert out["bannerShown"] is True

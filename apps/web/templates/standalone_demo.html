@@ -143,7 +143,7 @@
   </style>
 
   <!-- ─── Sentinel Embed Script ──────────────────────────────── -->
-  <script src="/sentinel.js" data-site-id="site_meridian_prod" data-task="lead_form" data-require-consent="true" async></script>
+  <script src="/sentinel.js?v=1.4.1" data-site-id="site_meridian_prod" data-task="lead_form" data-require-consent="true" async></script>
   <link rel="stylesheet" href="/static/forest.css?v=8">
 </head>
 <body data-task="lead_form">
@@ -158,7 +158,7 @@
 
     <p id="demo-localhost-warning" class="subtitle" hidden><strong>Localhost preview:</strong> this snippet points to your local machine. Set PUBLIC_BASE_URL to your public HTTPS origin before using it on a real website.</p>
     <div class="code-box" id="demo-embed-code">
-      &lt;script src="https://your-sentineltrace-origin/sentinel.js" data-site-id="site_meridian_prod" data-task="lead_form" async&gt;&lt;/script&gt;
+      &lt;script src="https://your-sentineltrace-origin/sentinel.js?v=1.4.1" data-site-id="site_meridian_prod" data-task="lead_form" async&gt;&lt;/script&gt;
     </div>
 
     <form id="lead-form">
@@ -203,7 +203,7 @@
   <script>
     const demoEmbedCode = document.getElementById('demo-embed-code');
     if (demoEmbedCode && window.location && window.location.origin) {
-      demoEmbedCode.textContent = '<script src="' + window.location.origin + '/sentinel.js" data-site-id="site_meridian_prod" data-task="lead_form" data-require-consent="true" async><\/script>';
+      demoEmbedCode.textContent = '<script src="' + window.location.origin + '/sentinel.js?v=1.4.1" data-site-id="site_meridian_prod" data-task="lead_form" data-require-consent="true" async><\/script>';
       if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/.test(window.location.hostname)) document.getElementById('demo-localhost-warning').hidden = false;
     }
 
