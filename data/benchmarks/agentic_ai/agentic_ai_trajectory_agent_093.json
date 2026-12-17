@@ -6,7 +6,7 @@
   "end_time": 1724905590962,
   "duration_ms": 10962.0,
   "ground_truth_label": "AGENTIC_AI",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_trajectory_agent",
   "browser_signals": {
     "webdriver": false,
@@ -316,5 +316,6 @@
       "t": 9865,
       "details": {}
     }
-  ]
+  ],
+  "subtype": "trajectory_agent"
 }

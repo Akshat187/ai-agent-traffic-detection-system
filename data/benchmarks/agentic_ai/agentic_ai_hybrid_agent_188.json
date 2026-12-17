@@ -6,7 +6,7 @@
   "end_time": 1724911287843,
   "duration_ms": 7843.0,
   "ground_truth_label": "AGENTIC_AI",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_hybrid_agent",
   "browser_signals": {
     "webdriver": false,
@@ -84,5 +84,6 @@
       "t": 6476,
       "details": {}
     }
-  ]
+  ],
+  "subtype": "hybrid_agent"
 }
