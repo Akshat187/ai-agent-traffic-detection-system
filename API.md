@@ -130,7 +130,7 @@ Returns complete session summary, full extracted feature vector, 5-layer verdict
 ### Register a Site
 `POST /api/v1/sites`
 
-Registers a new site for the SentinelTrace hosted SDK (`sentinel.js`), returning a `site_id`, server-to-server `api_key` (`ws_live_...`), and copy-pasteable `embed_snippet`.
+Registers a new site for the SentinelTrace hosted SDK (`sentinel.js`), returning a `site_id`, server-to-server `api_key` (`st_live_...`; legacy `ws_live_` keys still work), and copy-pasteable `embed_snippet`.
 
 **Request Body:**
 ```json
@@ -193,7 +193,7 @@ Runs the 6-experiment comparative evaluation and ablation suite (Browser Only vs
 - `GET /metrics` - Authenticated Prometheus metrics endpoint (`Authorization: Bearer <METRICS_AUTH_TOKEN>`, `X-Metrics-Token`, allowed internal CIDR, or `system.health.read` RBAC admin). Exposes HTTP, detection, worker, durable WebSocket queue/lag/recovery/pending-ACK, disk WAL spool, auth failure, and alert metrics without sensitive or high-cardinality tenant labels.
 - `GET /api/v1/observability/summary` - RBAC (`system.health.read`) dashboard telemetry summary including normalized health indicators (`healthy`, `warning`, `critical`, `unknown`), worker counts/failures, WebSocket lag/queue depth, spool utilization/overflow/drops, and recent tenant-scoped operational alerts.
 - `GET /api/v1/observability/alerts` - RBAC (`system.health.read`) filtered list of structured operational alerts (`status`, `severity`, `limit`).
-- `POST /api/v1/observability/alerts/{alert_id}/acknowledge` - RBAC (`system.health.read`) endpoint to acknowledge an active alert with audit logging.
+- `POST /api/v1/observability/alerts/{alert_id}/acknowledge` - RBAC (`system.health.write`) endpoint to acknowledge an active alert with audit logging.
 
 See [OPERATIONS.md](./OPERATIONS.md) for deployment, credential configuration, alert thresholds, and incident runbooks.
 

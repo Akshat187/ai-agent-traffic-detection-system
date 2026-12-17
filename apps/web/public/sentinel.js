@@ -25,6 +25,8 @@
 (function (window, document) {
   'use strict';
 
+  const SDK_VERSION = '1.4.1';
+
   // Guard 1: Only run in top-level context (never in iframes)
   if (window.top !== window.self) return;
 
@@ -325,7 +327,7 @@
       referrer_path: referrerPath,
       visibility_state: document.visibilityState,
       transmission_seq: visit ? visit.transmissionSeq : 1,
-      sdk_version: 'sentinel-1.4.0',
+      sdk_version: 'sentinel-' + SDK_VERSION,
       collector: 'sdk',
     };
   }
@@ -859,7 +861,7 @@
 
   // 10. Public API
   const Sentinel = {
-    version: '1.4.1',
+    version: SDK_VERSION,
     siteId: siteId,
     getSessionId: function () { return currentVisit ? currentVisit.sessionId : null; },
     getPageVisitId: function () { return currentVisit ? currentVisit.sessionId : null; },

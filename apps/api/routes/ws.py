@@ -979,7 +979,10 @@ class ConnectionManager:
             # root): fall back to ephemeral temp spool so live delivery
             # keeps working. Status stays honestly degraded (not durable),
             # instead of critical with every write failing.
-            if ((isinstance(exc, NotADirectoryError)
+            # Windows raises FileNotFoundError (errno 2), not
+            # NotADirectoryError, when a regular file sits in the spool
+            # path (blocker/spool); treat it the same way.
+            if ((isinstance(exc, (NotADirectoryError, FileNotFoundError))
                     or (isinstance(exc, PermissionError)
                         and not self._explicit_spool_arg))
                     and not self._explicit_spool_path and not self._spool_fallback):
