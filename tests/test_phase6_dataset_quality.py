@@ -218,7 +218,8 @@ def test_benchmark_report_template_stays_honest(tmp_path):
                             "Held-out untouched", "zero leakage"):
             assert false_claim not in text, false_claim
         assert "No verified real-human traces exist yet" in text
-        assert "legacy `data/benchmarks/` and frozen `data/test/`" in text
+        assert "frozen `data/test/` traces" in text
+        assert "benchmarks provenance repaired" in text
 
 
 def test_disk_balance_missing_class_and_empty_fail():

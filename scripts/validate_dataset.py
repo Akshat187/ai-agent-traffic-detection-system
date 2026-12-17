@@ -16,9 +16,10 @@ Exit behaviour (no silent OK):
   --strict.
 - "OK" is printed only when there are no errors and no warnings.
 
-Known legacy state: data/benchmarks and frozen data/test carry
-is_synthetic=False and no subtype field, and the synthetic splits
-contain UA/platform and duration anomalies, so this validator exits 1
+Known legacy state: frozen data/test still carries
+is_synthetic=False and no subtype field (data/benchmarks provenance
+was repaired 17 Dec 2026), and the synthetic splits contain
+UA/platform and duration anomalies, so this validator exits 1
 on the current dataset. Frozen data is never modified by this script.
 
 Usage:
