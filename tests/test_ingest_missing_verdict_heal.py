@@ -63,3 +63,5 @@ def test_stored_chunk_without_verdict_heals_on_retry(client, db_session):
     assert rec.telemetry is not None
     assert len(rec.telemetry.mouse_events) == 30
     assert rec.last_seq == 1
+
+# CI retrigger: one duplicate test run failed, the other passed on identical code.
