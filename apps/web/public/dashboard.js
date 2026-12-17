@@ -1024,7 +1024,11 @@ function openSitesTab() {
   document.getElementById("reg-site-name")?.focus();
 }
 
+let overviewRecentSessions = [];
 function applyTrafficFilterToChart(filter) {
+  document.querySelectorAll("#overview-recent-tbody tr[data-label]").forEach((row) => {
+    row.style.display = (!filter || filter === "ALL" || row.dataset.label === filter) ? "" : "none";
+  });
   if (!timelineChart) return;
   const wanted = { HUMAN: 0, TRADITIONAL_AUTOMATION: 1, AGENTIC_AI: 2, UNCERTAIN: 3 }[filter];
   timelineChart.data.datasets.forEach((_, i) => {
@@ -1151,7 +1155,7 @@ async function fetchOverviewStats() {
       timelineChart.update();
     }
 
-    renderRecentOverviewTable(data.recent_activity || []);
+    overviewRecentSessions = data.recent_activity || []; renderRecentOverviewTable(overviewRecentSessions); const activeFilter=document.querySelector("#overview-traffic-filters .active")?.dataset.trafficFilter; if(activeFilter) applyTrafficFilterToChart(activeFilter);
     fetchFeedbackStats();
   } catch (err) {
     console.warn("Failed to fetch stats:", err);
@@ -1443,7 +1447,7 @@ function renderRecentOverviewTable(sessions) {
     const labelShort = s.predicted_label === 'TRADITIONAL_AUTOMATION' ? 'Automation' : s.predicted_label === 'AGENTIC_AI' ? 'AI Agent' : s.predicted_label === 'HUMAN' ? 'Human' : s.predicted_label;
 
     return `
-      <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([s.session_id]))}">
+      <tr data-label="${escapeHTML(s.predicted_label || "UNCERTAIN")}" class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([s.session_id]))}">
         <td class="py-3 px-4 font-mono font-semibold text-blue-400" title="${escapeHTML(s.session_id)}">${escapeHTML(displaySessionId(s.session_id))}${renderSyntheticBadge(s)}</td>
         <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHTML(labelShort)}</span></td>
         <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
@@ -1552,7 +1556,7 @@ function applySessionFilters() {
     const labelShort = s.predicted_label === 'TRADITIONAL_AUTOMATION' ? 'Automation' : s.predicted_label === 'AGENTIC_AI' ? 'AI Agent' : s.predicted_label === 'HUMAN' ? 'Human' : s.predicted_label;
 
     return `
-      <tr class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([s.session_id]))}">
+      <tr data-label="${escapeHTML(s.predicted_label || "UNCERTAIN")}" class="hover:bg-white/[0.04] transition border-b border-slate-800/70 cursor-pointer" data-action="inspectSession" data-args="${escapeHTML(JSON.stringify([s.session_id]))}">
         <td class="py-3 px-4 font-mono font-semibold text-blue-400" title="${escapeHTML(s.session_id)}">${escapeHTML(displaySessionId(s.session_id))}${renderSyntheticBadge(s)}</td>
         <td class="py-3 px-4"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHTML(labelShort)}</span></td>
         <td class="py-3 px-4 font-mono ${riskColor}">${s.risk_score.toFixed(0)}</td>
@@ -2451,7 +2455,7 @@ async function handleSeedDemo() {
 }
 
 // Render Experiment Lab Data (Cards, Confusion Matrix, Feature Importance)
-function renderExperimentData(data) {
+function renderExperimentData(data) { const note=document.getElementById("benchmark-viewer-note"); if(note) note.classList.toggle("hidden", hasPerm("experiments.run"));
   if (!data) return;
   lastBenchmarkData = data;
   const datasetEl = document.getElementById("bench-dataset-size");
@@ -4018,7 +4022,7 @@ async function loadProfileTab() {
   const fullNameInput = document.getElementById("profile-full-name");
   const usernameInput = document.getElementById("profile-username");
   if (fullNameInput) fullNameInput.value = me.full_name || "";
-  if (usernameInput) usernameInput.value = me.username || "";
+  if (usernameInput) { usernameInput.value = me.username || ""; usernameInput.dataset.loadedValue = me.username || ""; }
 
   const sitesEl = document.getElementById("profile-sites-list");
   if (sitesEl) {
@@ -4041,7 +4045,7 @@ async function handleProfileUpdate(event) {
   const username = (document.getElementById("profile-username")?.value || "").trim();
   const body = {};
   if (full_name) body.full_name = full_name;
-  if (username) body.username = username;
+  const loadedUsername = document.getElementById("profile-username")?.dataset.loadedValue || ""; if (username && username !== loadedUsername) body.username = username;
 
   try {
     const res = await apiFetch("/api/v1/auth/profile", {

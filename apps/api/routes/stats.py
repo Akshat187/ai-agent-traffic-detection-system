@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from packages.core.ground_truth import (
@@ -106,7 +106,7 @@ def get_overview_stats(
 
     base_query = scoped(db.query(SessionRecord))
     if not include_low_signal:
-        base_query = base_query.filter(SessionRecord.data_quality != "low_signal")
+        base_query = base_query.filter(or_(SessionRecord.data_quality != "low_signal", SessionRecord.predicted_label == "UNCERTAIN"))
 
     future_dated_count = base_query.filter(SessionRecord.created_at > window_end).count()
     base_query = base_query.filter(SessionRecord.created_at <= window_end)

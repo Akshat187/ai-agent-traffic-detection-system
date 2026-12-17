@@ -190,7 +190,7 @@ function toggleThemeMode() {
     { label: 'Live Monitor', hint: 'Overview', tab: 'tab-sessions', action: () => document.querySelector('[data-target="tab-sessions"]')?.click() },
     { label: 'Session Explorer & 2D Replay', hint: 'Detection', tab: 'tab-explorer', action: () => document.querySelector('[data-target="tab-explorer"]')?.click() },
     { label: 'Attack Simulator', hint: 'Detection', tab: 'tab-adversarial', action: () => document.querySelector('[data-target="tab-adversarial"]')?.click() },
-    { label: 'Benchmark Lab', hint: 'Intelligence', tab: 'tab-experiments', action: () => document.querySelector('[data-target="tab-experiments"]')?.click() },
+    { label: 'Benchmark Lab', keywords: 'run benchmark experiments', hint: 'Intelligence', tab: 'tab-experiments', action: () => document.querySelector('[data-target="tab-experiments"]')?.click() },
     { label: 'Sites & SDK', hint: 'Admin', tab: 'tab-sites', action: () => document.querySelector('[data-target="tab-sites"]')?.click() },
     { label: 'Team Management & Roles', hint: 'Admin', tab: 'tab-team', action: () => document.querySelector('[data-target="tab-team"]')?.click() },
     { label: 'System Health', hint: 'Admin', tab: 'tab-health', action: () => document.querySelector('[data-target="tab-health"]')?.click() },
@@ -228,7 +228,7 @@ function toggleThemeMode() {
   }
   window.openCommandPalette = function () { modal.classList.remove('hidden'); modal.classList.add('flex'); input.value = ''; filtered = visibleCommands(); selectedIdx = 0; render(); setTimeout(() => input.focus(), 20); };
   window.closeCommandPalette = function () { modal.classList.add('hidden'); modal.classList.remove('flex'); };
-  input.addEventListener('input', () => { const q = input.value.trim().toLowerCase(); filtered = visibleCommands().filter(c => c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q)); selectedIdx = 0; render(); });
+  input.addEventListener('input', () => { const q = input.value.trim().toLowerCase(); filtered = visibleCommands().filter(c => c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q) || (c.keywords||'').includes(q)); selectedIdx = 0; render(); });
   input.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown') { e.preventDefault(); selectedIdx = Math.min(filtered.length - 1, selectedIdx + 1); render(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); selectedIdx = Math.max(0, selectedIdx - 1); render(); }

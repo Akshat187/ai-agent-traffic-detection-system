@@ -1627,7 +1627,7 @@ def update_profile(
         user.full_name = cleaned_name
         changed["full_name"] = cleaned_name
 
-    if payload.username is not None:
+    if payload.username is not None and payload.username.strip() != (user.username or ""):
         cleaned_uname = payload.username.strip()
         if not _USERNAME_RE.match(cleaned_uname):
             raise HTTPException(
