@@ -9,7 +9,7 @@
 ## 1. Executive Summary
 
 This report records SentinelTrace performance on the `dev` split (`Synthetic Simulator Benchmark`).
-Dev-split synthetic traces are marked `is_synthetic=True`; legacy `data/benchmarks/` and frozen `data/test/` traces are simulator-generated but carry `is_synthetic=False` and no `subtype` field (known provenance defect, Phase 6 — frozen data is not rewritten; run `python scripts/validate_dataset.py`) and measure behavior on simulated profiles; real-browser verification lives separately under `data/real/` (`scripts/evaluate_real_traces.py`).
+Dev-split and `data/benchmarks/` synthetic traces are marked `is_synthetic=True` with a recorded `subtype` (benchmarks provenance repaired 17 Dec 2026); frozen `data/test/` traces are simulator-generated but still carry `is_synthetic=False` and no `subtype` field (known provenance defect, Phase 6 — frozen data is not rewritten; run `python scripts/validate_dataset.py`) and measure behavior on simulated profiles; real-browser verification lives separately under `data/real/` (`scripts/evaluate_real_traces.py`).
 
 ### Primary KPIs
 
@@ -86,7 +86,7 @@ Dev-split synthetic traces are marked `is_synthetic=True`; legacy `data/benchmar
 
 ## 4. Leakage Audit Progression & Real-World Validation Summary
 
-- **Bug #1 & #2 (Data Leakage & Synthetic Labeling)**: `_bootstrap_ml()`, `train_model.py`, and `retrain_model.py` no longer ingest benchmark/dev/test splits during training. Dev-split synthetic traces are marked `is_synthetic=True`; legacy `data/benchmarks/` and frozen `data/test/` traces are simulator-generated but carry `is_synthetic=False` and no `subtype` field (known provenance defect, Phase 6 — frozen data is not rewritten; `scripts/validate_dataset.py` fails on it), and frozen `data/test/` is SHA-256 locked (`301` files).
+- **Bug #1 & #2 (Data Leakage & Synthetic Labeling)**: `_bootstrap_ml()`, `train_model.py`, and `retrain_model.py` no longer ingest benchmark/dev/test splits during training. Dev-split and `data/benchmarks/` synthetic traces are marked `is_synthetic=True` with a recorded `subtype` (benchmarks provenance repaired 17 Dec 2026); frozen `data/test/` traces are simulator-generated but still carry `is_synthetic=False` and no `subtype` field (known provenance defect, Phase 6 — frozen data is not rewritten; `scripts/validate_dataset.py` still fails on it and on synthetic-split anomalies), and frozen `data/test/` is SHA-256 locked (`301` files).
 - **Bug #3 & #4 (Real-World Alignment & Feature Validation)**: Vetted `50`-feature `ExtraTrees` classifier with normalized kinematics, browser-realistic `>=20ms` cursor sampling bounds, exponential `key_uniformity_score = exp(-3 * CV)`, `effective_key_hold_ms`, `scroll_velocity_cv`, and trust/presence flags.
 
 | Audit Milestone / Split | Layer-2 ML Acc | 5-Layer Engine Acc | Notes |

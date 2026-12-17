@@ -8,9 +8,9 @@ on `main` (`fde0e94`).
 
 | Split | N | Classes | Provenance |
 | :--- | ---: | :--- | :--- |
-| `data/benchmarks/` | 600 | 200/class | Simulator-generated, but legacy files carry `is_synthetic=False` and no `subtype` field |
+| `data/benchmarks/` | 600 | 200/class | Simulator-generated; provenance repaired 17 Dec 2026 (`is_synthetic=True`, `subtype` derived from recorded `data_source`) |
 | `data/dev/` | 360 | 120/class, 18 subtypes | Simulator, correctly marked `is_synthetic=True` |
-| `data/test/` | 300 | 100/class | Frozen (SHA-256 manifest, 301 files incl. metadata); **subset of `data/benchmarks/`** (300/300 session overlap), same legacy provenance defect |
+| `data/test/` | 300 | 100/class | Frozen (SHA-256 manifest, 301 files incl. metadata); **subset of `data/benchmarks/`** (300/300 session overlap), still carries the legacy provenance defect (frozen, not rewritten) |
 | `data/real/dev/` | 46 | Traditional Automation only, 10 runners | Real browser captures, no anomalies found |
 | `data/real/test/` | 15 | Traditional Automation only, 10 runners | Frozen real captures |
 | `data/external/` | Balabit mouse CSVs, HF keystroke/Lumos | Human/agent reference data, opt-in training only (`--include-external`) |
@@ -78,7 +78,9 @@ the recorded `data_source` (`benchmark_<subtype>`), never guessed.
 Frozen `data/test` is excluded unless `--include-frozen-test` is passed
 (owner decision; regenerate `FROZEN_MANIFEST.json` afterwards). The
 600 benchmark files were not rewritten in PR18 to keep the PR
-reviewable; run `--apply` in a dedicated data PR. UA/duration anomalies
+reviewable; `--apply` was run in the dedicated data PR on 17 Dec 2026
+(only `is_synthetic` and `subtype` changed; frozen `data/test`
+untouched). UA/duration anomalies
 remain validator errors: they require regenerated synthetic data, not
 label edits. Real HUMAN/AGENTIC_AI traces still do not exist; the
 collection protocol above remains unexecuted.
