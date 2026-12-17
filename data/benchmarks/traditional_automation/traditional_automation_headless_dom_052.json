@@ -6,7 +6,7 @@
   "end_time": 1724903120289,
   "duration_ms": 289.0,
   "ground_truth_label": "TRADITIONAL_AUTOMATION",
-  "is_synthetic": false,
+  "is_synthetic": true,
   "data_source": "benchmark_headless_dom",
   "browser_signals": {
     "webdriver": true,
@@ -54,5 +54,6 @@
       "t": 160,
       "details": {}
     }
-  ]
+  ],
+  "subtype": "headless_dom"
 }
