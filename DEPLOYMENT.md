@@ -14,7 +14,15 @@ automatically.
    webhook flags, super-admin MFA enforcement off, non-HTTPS or local
    `PUBLIC_BASE_URL`, wildcard/placeholder/non-HTTPS CORS, default-site or
    extension origins, weak admin credentials, and invalid/out-of-range
-   numerics. It never prints secret values.
+   numerics. It never prints secret values. It also prints stable `error_codes`
+(e.g. `CFG_COOKIE_SECURE_DEPLOYMENT_APP_HONOURS_1`): platform log
+redactors such as Railway mask any line containing an env-var value,
+and common values (`true`/`false`/`production`) appear in the human
+messages, so read the codes in redacted logs. On Railway,
+`PUBLIC_BASE_URL` may be omitted when `RAILWAY_PUBLIC_DOMAIN` is
+injected (derived as `https://<domain>`), and `JWT_SECRET` is accepted
+as the `ADMIN_SESSION_SECRET` fallback; `COOKIE_SECURE=true`,
+`CORS_ORIGINS`, and a strong `ADMIN_API_KEY` must still be set.
 2. Required production env: strong `ADMIN_PASSWORD_HASH` (or strong
    `ADMIN_PASSWORD`) **and** `ADMIN_API_KEY` (≥32 chars, non-repeated),
    `ADMIN_SESSION_SECRET` (≥32 chars, explicit — do not rely on

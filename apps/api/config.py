@@ -26,6 +26,10 @@ def _default_cors_origins() -> list[str]:
             origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()
         ]
     pub = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if not pub:
+        domain = os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip().rstrip("/")
+        if domain:
+            pub = domain if domain.startswith("https://") else f"https://{domain}"
     if pub:
         return [pub]
     return ["http://localhost:8000", "http://127.0.0.1:8000"]
@@ -344,7 +348,15 @@ class Settings(BaseModel):
     # account-link requests on a non-local Host fail closed with 503
     # (before any token is created/invalidated) rather than minting
     # links from an attacker-controlled Host header.
-    PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    PUBLIC_BASE_URL: str = (
+        os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+        or (
+            "https://" + os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip().rstrip("/")
+            if os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip()
+            and not os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip().startswith("https://")
+            else os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip().rstrip("/")
+        )
+    )
 
     # External Agent configuration (optional — app works without these)
     AGENT_PROVIDER: str = os.getenv("AGENT_PROVIDER", "")
@@ -633,6 +645,25 @@ def _infer_production(env: dict) -> bool:
     return any(name in _PRODUCTION_NAMES for name in names if name)
 
 
+_CODE_STOPWORDS = frozenset({
+    "TRUE", "FALSE", "PRODUCTION", "HTTPS", "HTTP", "MUST", "BE", "IN",
+    "WHEN", "ONLY", "THE", "A", "AN", "IS", "ARE", "OR", "AND", "TO",
+    "OF", "FOR", "WITH", "WITHOUT", "SET", "EXPLICITLY",
+})
+
+
+def _config_error_code(message: str) -> str:
+    """Stable, value-free code for a validation message.
+
+    Messages never embed env values; codes additionally drop words that
+    commonly ARE env values (true/false/production/https) so platform
+    log redaction cannot mask the code line.
+    """
+    tokens = [t for t in re.split(r"[^A-Z0-9]+", message.upper())
+              if t and t not in _CODE_STOPWORDS]
+    return "CFG_" + "_".join(tokens[:6])
+
+
 def validate_deployment_config(env=None, *, production=None) -> dict:
     """Validate deployment env without echoing secret or origin values.
 
@@ -737,14 +768,16 @@ def validate_deployment_config(env=None, *, production=None) -> dict:
         if reason:
             fail(f"ADMIN_API_KEY {reason}")
 
-    session_secret = env.get("ADMIN_SESSION_SECRET", "").strip()
+    session_secret = (env.get("ADMIN_SESSION_SECRET", "").strip()
+                      or env.get("JWT_SECRET", "").strip())
     if not session_secret:
-        fail("ADMIN_SESSION_SECRET must be set explicitly in production")
+        fail("ADMIN_SESSION_SECRET must be set explicitly in production "
+             "(or JWT_SECRET as its fallback)")
     else:
         reason = _weak_secret_reason(
             session_secret, min_length=32, min_distinct=12)
         if reason:
-            fail(f"ADMIN_SESSION_SECRET {reason}")
+            fail(f"ADMIN_SESSION_SECRET/JWT_SECRET {reason}")
 
     mfa_key = env.get("MFA_ENCRYPTION_KEY", "").strip()
     if mfa_key:
@@ -859,6 +892,13 @@ def validate_deployment_config(env=None, *, production=None) -> dict:
     # --- origins / public URL: explicit, https, non-local, no wildcard -----
     public = env.get("PUBLIC_BASE_URL", "").strip()
     if not public:
+        # Railway injects RAILWAY_PUBLIC_DOMAIN for the generated domain;
+        # deriving the canonical origin from it is platform-provided,
+        # not user input, so it is safe and removes a manual step.
+        domain = env.get("RAILWAY_PUBLIC_DOMAIN", "").strip().rstrip("/")
+        if domain:
+            public = domain if domain.startswith("https://") else f"https://{domain}"
+    if not public:
         fail("PUBLIC_BASE_URL must be set explicitly in production "
              "(an https:// origin)")
     else:
@@ -909,8 +949,19 @@ def validate_deployment_config(env=None, *, production=None) -> dict:
         warnings.append(
             "REDIS_URL unset: rate limits/replay state are per-process; "
             "run a single worker or configure Redis")
+    # Dedupe (e.g. BREVO_API_KEY placeholder was reported twice) while
+    # preserving order, and attach stable mask-proof codes. Platform log
+    # redactors (Railway) mask any line containing an env-var *value*;
+    # common values such as "true"/"false"/"production" appear in the
+    # human messages, so whole error lines vanished from Railway logs.
+    # Codes contain only variable names and fixed words, never values,
+    # so they stay readable in redacted logs.
+    errors = list(dict.fromkeys(errors))
+    warnings = list(dict.fromkeys(warnings))
     return {"ok": not errors, "production": bool(production),
-            "errors": errors, "warnings": warnings}
+            "errors": errors, "warnings": warnings,
+            "error_codes": [_config_error_code(m) for m in errors],
+            "warning_codes": [_config_error_code(m) for m in warnings]}
 
 
 settings = Settings()
