@@ -415,7 +415,8 @@ def _session_signing_secret() -> Optional[bytes]:
     """
     Returns HMAC signing key for session cookies, or None if auth is completely unconfigured.
     """
-    explicit = os.getenv("ADMIN_SESSION_SECRET", "").strip()
+    explicit = (os.getenv("ADMIN_SESSION_SECRET", "").strip()
+                or os.getenv("JWT_SECRET", "").strip())
     if explicit:
         return explicit.encode("utf-8")
     api_key = _env_admin_api_key()
@@ -454,7 +455,8 @@ def password_login_configured() -> bool:
     """True when either env admin password OR active DB user accounts (with signing secret) exist."""
     if _env_password_configured():
         return True
-    if not os.getenv("ADMIN_SESSION_SECRET", "").strip():
+    if not (os.getenv("ADMIN_SESSION_SECRET", "").strip()
+            or os.getenv("JWT_SECRET", "").strip()):
         return False
     return _has_active_db_password_users()
 
