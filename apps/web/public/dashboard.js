@@ -522,7 +522,7 @@ function buildSiteSnippet(site, taskOverride) {
     return site.embed_snippet.replace(/async><\/script>$/, `data-task="${task}" data-require-consent="true" async></script>`);
   }
   const origin = window.location.origin.replace(/\/$/, "");
-  return `<script src="${origin}/sentinel.js?v=1.4.1" data-site-id="${site.site_id}" data-task="${task}" data-require-consent="true" async></script>`;
+  return `<script src="${origin}/sentinel.js?v=1.4.2" data-site-id="${site.site_id}" data-task="${task}" data-require-consent="true" async></script>`;
 }
 
 function updateInstallApiKeyDisplay() {
