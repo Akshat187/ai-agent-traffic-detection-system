@@ -212,7 +212,7 @@ def test_benchmark_report_template_stays_honest(tmp_path):
         threshold_acc={}, conflicts=0,
         provenance_label="Synthetic Simulator Benchmark",
         synth_count=3, real_count=0, md_path=out, split="dev")
-    for text in (out.read_text(), (BASE / "BENCHMARK.md").read_text()):
+    for text in (out.read_text(), (BASE / "docs" / "BENCHMARK.md").read_text()):
         for false_claim in ("all synthetic traces are strictly marked",
                             "analyst-reviewed", "Zero-Leakage",
                             "Held-out untouched", "zero leakage"):

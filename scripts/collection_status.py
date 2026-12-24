@@ -3,7 +3,7 @@ TRADITIONAL_AUTOMATION traces exist in data/real/, against plan targets.
 
 Read-only. Counts only traces with a ground_truth_label and
 is_synthetic=False; synthetic traces are reported separately and never
-count toward the real targets (see COLLECTION_PLAN.md).
+count toward the real targets (see docs/COLLECTION_PLAN.md).
 
 Usage: python scripts/collection_status.py [--json]
 """

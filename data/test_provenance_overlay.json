@@ -1,0 +1,2709 @@
+{
+  "entries": [
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_001.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0afa52fd147459e7ebf928584339e68fb3999df3867e6274c261d71e76c6683a",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_001",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_003.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "6ae76521c6f1108ed473d7f5b55044a9bd0af5d43ce094ededde9cef3049be0b",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_004",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_005.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3170425ee34e71f2f1fc1d78d3672b62050193c24b3229a63319c1d5e2f7f328",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_007",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_008.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "70aab8c809f3712d880c531f5d36154aae6c8aaecd12bf3f80de0e6b56407d59",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_010",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_009.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "6915944bd67618a72962163523b1475ca0d5940958518bbb63345572f65a0d73",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_013",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_011.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2d0b1540ab8ac7adbd691d08428f9c44314cbe3f911a80512aa69318e86bcaac",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_016",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_013.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "f31b65cd6e42bf5754b2f6b7002927143a674fce0d800cd585f18c43ac10ef25",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_019",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_015.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "c7d096ac012a1afb5afc1879bf1aa7c23f7f7a93426e84083c49ea35dd7b5180",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_025",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_020.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "c00e3a3c1c5a3e796fdfa53fdd995d1868c67e4292a4d47e2c16e5aaabf6177d",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_034",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_022.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "e59824a2983be0a25ee026bf9f73e5cd03755026fb27624c1d2d302148baa1db",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_040",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_024.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "5a8fa15466656a01909c8d6c56fd0b0031744dd2691fb11afa4a2cf5a8007e5f",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_043",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_030.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0d963fd6acbabd4fc7d5f0b4acc81380d88a92bed04ef304f3c1fd26cbd912cc",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_058",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_032.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0db75374b26ae4f26469ed01fb8a3fe039dc3c20be77462b50cbf9b6e1c64059",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_061",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_033.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "463351074db5ddf6ef7c2f6c041fca59c60c04ab337db361c7c619d57a5ca347",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_064",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_035.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "1e7a2ac76764290b8bab5153f9d6a804616298582fc0479ba3da27a8a8552410",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_067",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_038.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2925f4086a07685f76c235895961b17e1a59235479af239e2d9e233880764276",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_076",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_043.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "02860152a7f2866d3c912403b98397112852539189af43e9df6f5fa06d11cd79",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_085",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_046.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "141b6b8896dc917cf442483944ef6bfa82a3b0589f5f07287d2e8216e6401269",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_094",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_049.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "98d82d2233589b7ad93759dcd6a9a05cdccb33f0c3d51fcfa4b9995b2f98f5db",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_097",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_051.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "5b2a08d8697a448f6c1a76d2dfc3c8c3a457beda615115d4602c0c9f27a07623",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_103",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_054.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d62b4c1f8b3329ecc5122c6b34beb252734dd6141d39c1217ee3c1ab4a2b0d6d",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_106",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_056.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "14ed46e2a34383f91bbd088daeb5f449d1a7475d92164ea4663df29a445bd3d4",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_109",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_059.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "bb88abc572c822ba95349c237c6038a668b1b08f7fddd743be763f5ea091033e",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_112",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_063.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ddefc8744fd71c68cea3000c9b884d00aeb6df8e825aa8d2b45bc306a8d6349c",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_121",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_077.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d36d42baf7ed32e781b280551c9e3ed49d18c80c5373c7e3202d237ffd57bc0c",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_145",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_080.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "5662ab99a110dfd794695bd2acf999245cdb11becf4c67cb775c8759f8f20c80",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_154",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_082.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0db089a55808a92b97d4be97ae0d2f4093027776b43a10613d7d1c2f97f01558",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_157",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_084.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b2864ae915bacbe7616484ff565ee4193fc05480e2329dd985d9619cade4143d",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_163",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_085.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "85bb4a206423fc85e36497d86c90f446ae403e993632b9c138e9833fc06eb8a7",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_172",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_087.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "137205c07e3e52e06d7b9033232710dc31e54d70fd570d6676cc1ed31a342091",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_175",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_093.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0298051c3de9e0a99675567dc7ca574064eaa875aa063be3eb49f6175f9f12dd",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_187",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_095.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "54f727c4f134e4d67181fb465eb5666a7fd94f0d529aaa8d09415cf5f7d142de",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_190",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_dom_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_dom_agent_098.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "db2bc0ff3506d6ccc38e462e53b4fef16a39f8f7fd7c00ef6d915e8b5e8fe296",
+      "session_id": "bm_agentic_ai_dom_agent_shopping_196",
+      "subtype": "dom_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_006.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "dc82a41c60ee2cd7c84509b452b3edc8c40a9d2d9a48eb351ee8822fb303f1fb",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_008",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_010.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "00220abb94b38df48ef8b3570f38cc0cbbbcf5778534a9da55d6820e63724712",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_014",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_016.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9876dc10a697c298ef624fdbfb27c7b86590be39682bc990a7cd3d9574ace629",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_026",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_018.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "4ec5e7f5f86a380b48c589a1642fdf50f08f3ce569b568cbdde8f98c59338ca1",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_029",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_019.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9798b0e42df7c2e168ea6aa27300301126a22e8a04fc732d1e1087748eeb332d",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_032",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_021.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2d147c709ddc5b693e31eb4de86639f75208de68ead369507be51f71f4c74060",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_035",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_023.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "f93d80af3f983d1752ff33333b501ae6ec0b927b9e21e0b54700200385ad83b4",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_041",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_026.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9d81d889994abbdb679fc958915ee267610ac9a55ce32fe109882f78d9e1264e",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_053",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_028.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "760fb36ead18800f5743000e45fd93414f2ed3708befc2a77154acc7c264c16b",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_056",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_036.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "be26a4c01115518d08aee80442cb295f2ecf7e11a6914461933a91a7adb3e440",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_068",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_037.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ac2d151ea9c3286ac2d4683c8802e8c97049222e1fda17d584b69c20c99ac449",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_074",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_039.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "477230682d2eee3794b954e248f342966e85c8aa57a5c29d751281a6ed53a60c",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_077",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_040.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "e5f02d5127c601ac48d2e8917756fab942b50e9bf40f2c28c6efc2d032bf762c",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_080",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_042.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "abca25ac413b31b7dab164844b57f2ab420bc056825f8c4901c2487431b1107a",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_083",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_045.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "56d90b3cabea44fdd5e7950947b48fc2d5bb8cf6e81cf74d3e62f429267c8f18",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_092",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_047.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "25935c0fbe1c8d4817c9673af0b5101ca873c7b172466c7f142f243d571a3386",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_095",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_052.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "054bfacc7f7e160909641f0bb6d8b1dc6379a355c0533133bf22c6e06cca07ec",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_104",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_057.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "7a83e53878970158672fcb5362a1b962b941c3ce9396ff50e84734af2bea3c1a",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_110",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_060.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "16a12a928f9050ad5525f0114c4b0d50c2b09e86200ca16978de388a4d8828e9",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_113",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_061.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2e71bcdcad91d80228a8d777482f94f5111ec7afc7f140c140012e9efa623155",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_119",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_065.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8458e3fff09741f35ceef43ee4f71782a3c1b0da5f7a8386d08b58efca5b6262",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_125",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_066.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2d44323a5d0c66aa1a16dd865d043e6ba800d6a3aab701c784cb9df6fe46b20e",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_128",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_068.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "57ba119c443cf7e0a93dc5b0c5ffc84c809e611f1a787d45141f98f1c86c9911",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_131",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_070.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3ceb148dce27b7a297e73b248bd3c78edad07f4a48423d3ac765944dc00adc4f",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_134",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_072.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "f5ae6710cc268afa534e278eff1e49bb5b5e939296ab549faeb84b1e6e0b149f",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_137",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_074.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "007bcfcf38ef2be884a9a1c69010725fcc7a85af1eb917705b875676261a32f1",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_140",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_076.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "beecea30fd4ed68e132e8a3365a9159b8e97135c0fa81712f4c4b57727db1aff",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_143",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_078.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "04d2cbdc01b52eade90ce6ab3d7da7419ed7fe75b4e43627dc20395459a956eb",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_152",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_083.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "882e64b6763894b61880871dc34dc5d795cc5def74fa37115790e10f224b6433",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_158",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_088.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "15bad05c249cb0c977757652705ed81e6c21b15de126a012793374a90e31a770",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_176",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_090.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3488ddd000e1e98c68be63be310312c59239e3a864ab631b4b02f322a8a8a8d0",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_182",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_091.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "55a37745fb64927969d757a77da7e818460e567f6a7f90f51aa670444e428f1d",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_185",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_096.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "04bdc97eada0758fddb080c138d293782c6b0f27ed5890dacedfff6b3bd55132",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_194",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_hybrid_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_hybrid_agent_099.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "1a6c48bfe7e278c150fe5a5aee552824ccf5005278a288708e5335b1ae3b5e49",
+      "session_id": "bm_agentic_ai_hybrid_agent_travel_197",
+      "subtype": "hybrid_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_002.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "542323623911de166302c0a36ef97dbc04039f96c616bdf017eea37041197603",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_003",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_004.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "f864264d6de84f6d14414a85de215198ba8f5977b3ab26ceb09a78f1217d3c31",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_006",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_007.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "98935df3ec53a0f391202df448c3c47465216ce08d8079579f0f8173feb301f7",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_009",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_012.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "6dc9b43e35dff6a217e07535267234f674163dccab92ed50134512b9a1e652fd",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_018",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_014.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "6ae2681c98f660cb1b1d5f89bf50d795463dc9aad750d6cc9f5e80fe3fb661ba",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_021",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_017.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "72d94f10f11176d65d1058280f594cc136950301440210ec40f498fdfcb02858",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_027",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_025.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d40354728dc9517f78e20d85c37a4d5cd9ad199dd516ff021bd20d70430e87ed",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_048",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_027.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b27bccdc617f1b05f7c3bcdf226fa995f61ba14f9ba5295139b17a160c16acae",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_054",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_029.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "c75179fff5e76becd75d3f5beb5728888e1f63bc11c11e70bc35025da1df090f",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_057",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_031.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "dcb98e4bfe817fd670bcfb5d28e287a8d68451e4f1a28a9470f37b4e6137fa41",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_060",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_034.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "e1630a8cfbf238b6e66e946e2c03d3b46ec8736d6a1fc3fd12b57dd7fc5d2c90",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_066",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_041.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ab25aff76467cf733fe342b92698dbcd93905ddc6987e581a4b10fdb523b0f87",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_081",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_044.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "fdcbcc739e7e4bdaf76ec9a5fccc6054afbb10e1a156b34680cc575b0122fb42",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_090",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_048.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "4b0f6ac18ebd7aa512d8d17c4b180c6f43c05cdc5be7ef308615a3fb183de530",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_096",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_050.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "81677a76c0ccc30cc534a2b08023632b39ea93bec39a5b66e098eb2ff74e5abb",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_099",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_053.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ddc4452bacacd428a3cf9a5a594bdbc612bbb8801641e75417d58abe12e25295",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_105",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_055.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "7f0ae08d71a235fb2f148df9e7dd106f43800c92e82d4963c60d9d45d5c72920",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_108",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_058.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "70c7c8ec2d42c3bc80c00e138d8a6c573d23bc2ba502654614226adf18b885a6",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_111",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_062.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "342902768dd0e98c38c8c60a40f6ca7a86b0034effcfd1fd8c0e4ee9ef2251a3",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_120",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_064.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9561a4e0aa6c1baf9f775931ef420925fe1a119a39755e234fdae66856ce7b9a",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_123",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_067.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "791dfcce2bdf5feaa861d69760655d4a7d70f518a4d793d2315d3b1a8ba3641a",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_129",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_069.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "6d2517276b4351147e9d2c3a669fbdccbcf442133b3b995d202b49de33c2ba3f",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_132",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_071.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "94eb5fa79695434c9ec73d0cd36ed338220c3921176ca0529973d3a13a6d74fe",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_135",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_073.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "4c2af38cc8b0bfcb5f932f4a3b715021eb74878b74b582453c8f527b3838528b",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_138",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_075.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9fbb1f21d736fd684b1b99e35eb351f88fcc6db26ebdab255aea0319e3787942",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_141",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_079.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b9b0c30034667ccbf0fc2ceb974633006793925fe995d44ff03671dc78a52fb3",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_153",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_081.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ab45ddba1694fd092b7e9b492a71b4578c6fcb2c8afbf8c77d047d412ce707d4",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_156",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_086.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d92936883240856707ad62cb7c2737525f7c1cf5f56ec1ae13daecb5be736ed5",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_174",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_089.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0e29494e9308dedcae6410d2712a11d84bde311d94d522f686358abd7029a0b6",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_180",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_092.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "eb31ce5900897109c732db86929e5dcdfbe9fd44565f57dad7ae542aa5918511",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_186",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_094.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "98291e739af3cd2cc74e19e109aee678716c773c1026e0a482989e4ed7904865",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_189",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_097.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d4671ddcf8ed09954cfda2f4a6e83398a5e5d9e11dc180a4dea6889341f33d4c",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_195",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_trajectory_agent",
+      "is_synthetic": true,
+      "path": "agentic_ai/agentic_ai_trajectory_agent_100.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "be1b709229dda3b1f3a1a8d195e4a0bc8b0c7e27648a9341dcc8aafce93bb6a7",
+      "session_id": "bm_agentic_ai_trajectory_agent_forum_198",
+      "subtype": "trajectory_agent"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_103.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8ce72b2d7d9486d79f939f8b2c4d68c462b90350be551b9b197aeefd9ef2f4b1",
+      "session_id": "bm_human_copy_paste_filler_forum_006",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_107.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8940b13e681ffe16bf0aa5f402c530c9fbb1783aace2de5d9633f82c6af654a4",
+      "session_id": "bm_human_copy_paste_filler_shopping_013",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_115.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "df5fc4f796d5cd09ee7e6f51d15bac367420e825356bdbde642cfdc09dbf8636",
+      "session_id": "bm_human_copy_paste_filler_forum_027",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_128.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "61a87581ab7b0cbb2febd36323cfd12df82e574f3ff7026a8fcece8faa419147",
+      "session_id": "bm_human_copy_paste_filler_travel_062",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_130.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "7b3c0095f0e9cdd7db24e58310256c5e19eaae429012a3d88a70b9d11a9cb49e",
+      "session_id": "bm_human_copy_paste_filler_forum_069",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_136.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "57c3da68580eb292f99a50b39ea225c083e0e98ca0a76dc72d927e9a2f351afe",
+      "session_id": "bm_human_copy_paste_filler_travel_083",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_142.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "494cbea26bff6fff8d3fb4a7505735f7bdd2064a190c7cfa98ad576a2ebf9d0b",
+      "session_id": "bm_human_copy_paste_filler_forum_090",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_146.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9f42f899c350fa3961ce4eddafe0ac1b7ae4d3c520d5f2bf2da93e74205c977c",
+      "session_id": "bm_human_copy_paste_filler_shopping_097",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_153.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3016fa4a85946e9e427c08f647246a00d464ea90f5325a6b4b83a11ec4a11e36",
+      "session_id": "bm_human_copy_paste_filler_shopping_118",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_163.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ec614d1b30282e42ba1fd41203a1eed59571336bae81d5e095bf023fab033887",
+      "session_id": "bm_human_copy_paste_filler_forum_132",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_172.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2a84a1e1d2168995e468123634a44da23417f84ed5787053f4da69d4e4e7161e",
+      "session_id": "bm_human_copy_paste_filler_travel_146",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_179.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3c646039490ccfbe11bbcebdbc6fc545095af68bf513094bbf77946fe36c880e",
+      "session_id": "bm_human_copy_paste_filler_shopping_160",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_184.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "583492e4f87f0510fd684e4a2c28f8e8381b37ac111a8679dab04236e152e2bf",
+      "session_id": "bm_human_copy_paste_filler_travel_167",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_copy_paste_filler",
+      "is_synthetic": true,
+      "path": "human/human_copy_paste_filler_196.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "958af6a36fc31917f20e9fd41f8519321dc756f1eba036a1bcd878ce27aa8a61",
+      "session_id": "bm_human_copy_paste_filler_travel_188",
+      "subtype": "copy_paste_filler"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_119.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "c0dd281b257dcd2c26787a33162c830d37148f1be4de9bdf9cbebcb9eea79ece",
+      "session_id": "bm_human_fast_power_user_forum_039",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_124.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b38774c5bfe6dd15420c80c39ecf670fc4d8dc3861f083a83e30945c74e40a78",
+      "session_id": "bm_human_fast_power_user_travel_053",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_132.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "de0c586d583447cf94a8de8b347b14eb456ae6b61f8a1891e19da021b91cd26d",
+      "session_id": "bm_human_fast_power_user_travel_074",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_135.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "56b851c87e1b675facaf428fa74c6bedfcb0b1971ce0370635f2a65d25e072b0",
+      "session_id": "bm_human_fast_power_user_forum_081",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_141.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3841e25137a6c359795bcc5df3ebc61c01c387010c18047fd559235cea7f5b8e",
+      "session_id": "bm_human_fast_power_user_shopping_088",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_144.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "f567114c1f9ac1dc9b4158ec4a89959d4310c94462a33e0d2ac23c34bd4d381d",
+      "session_id": "bm_human_fast_power_user_travel_095",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_151.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "77d9cbf53a064d4b7cf7c889887eee4a7e9904b9c0dc7ea29c1748272601b26a",
+      "session_id": "bm_human_fast_power_user_shopping_109",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_156.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9c5b665deb1b0278f5c1a9b5071b657e079026bdb679e99e82cc4f40a006df6f",
+      "session_id": "bm_human_fast_power_user_forum_123",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_161.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "676bbebf5a9968a4dda9f01501227610852b5f8878770471fe624ffe42509628",
+      "session_id": "bm_human_fast_power_user_shopping_130",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_167.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "f426bc386fd343af2307097c0ee703fcf724a43a1fcededd9803ed138fb7c820",
+      "session_id": "bm_human_fast_power_user_travel_137",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_182.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "13db1abfef4d748524f787cb53a7ed4b17d4a841d78a38dd1ae1d64addddc71c",
+      "session_id": "bm_human_fast_power_user_forum_165",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_187.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2ed4bf7ab5326da26157960db7352f6b26319e0616dc185bfcd9c5e88b565f02",
+      "session_id": "bm_human_fast_power_user_shopping_172",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_198.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8ce633313cf635cf0877b1b5cf930f49d858a1d82b4b56f9126d7e30920f5e86",
+      "session_id": "bm_human_fast_power_user_shopping_193",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_fast_power_user",
+      "is_synthetic": true,
+      "path": "human/human_fast_power_user_200.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "fad6c4a0012304f10ab697d4300498052de790eb5ddbec5d1f80389e09c551f8",
+      "session_id": "bm_human_fast_power_user_travel_200",
+      "subtype": "fast_power_user"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_104.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "7cb5e32a17d6054e96b09c913b2f6b45a2cd9240d54d86366190a63d221e93df",
+      "session_id": "bm_human_keyboard_focused_forum_009",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_120.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "253afee72d7ea628b5c3bc08080c23fde04177c619449fcc12f6e53f0285521d",
+      "session_id": "bm_human_keyboard_focused_travel_044",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_122.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b288b0cfc2a78cc44dc2394eef878a4c8e6978de9b7ef5b25964c8572cd56c0c",
+      "session_id": "bm_human_keyboard_focused_forum_051",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_126.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8e8ea25b2eed5bb2f752ec0db7cf6fee036e058aaf3c8c41476ac3956b3376cb",
+      "session_id": "bm_human_keyboard_focused_shopping_058",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_133.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8ae5c2dc24e6850668794618022d87abae29ff4841dc60691675819cfe76efa0",
+      "session_id": "bm_human_keyboard_focused_shopping_079",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_139.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "132c2f435c7847625e5a33fbad363752d662d4e6b94df67dcc61e4d2d327a472",
+      "session_id": "bm_human_keyboard_focused_travel_086",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_159.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "c7b0db714ff0ebdebbde0b1c58fbb29952e1a258c298b3aa8deb8157292b6fd8",
+      "session_id": "bm_human_keyboard_focused_travel_128",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_166.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "a3ab15a68930eacfb4ffb2e2bd4b1bbc990f52daaba9e8e23644d18398d42ae3",
+      "session_id": "bm_human_keyboard_focused_forum_135",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_169.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9e7172722104c2bb0d24f8baf24dfa8859274a704d5424a163eb8128d8d0a757",
+      "session_id": "bm_human_keyboard_focused_shopping_142",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_173.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "62daf2302c71d3b7dde01bc61def7d927f24082aa9304590d3c3eba130f4318d",
+      "session_id": "bm_human_keyboard_focused_travel_149",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_176.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "dbd4d571772f2cfb09e1416415debbd044b01825b6d30d54a4a82c18fbc94290",
+      "session_id": "bm_human_keyboard_focused_forum_156",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_181.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9f05fabeca8e7520d6ebcc7574b06b9d94e373dfdb0ffa7a685c226eb6caaaa5",
+      "session_id": "bm_human_keyboard_focused_shopping_163",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_186.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "26c262025711ed2427ef311eb3dd2ff3fab5de38e90ee20b150938c4cdb47d86",
+      "session_id": "bm_human_keyboard_focused_travel_170",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_191.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ea7d164e9ed1db6546277fb0f2181c27b3fd94ed234641661476db958a470def",
+      "session_id": "bm_human_keyboard_focused_forum_177",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_keyboard_focused",
+      "is_synthetic": true,
+      "path": "human/human_keyboard_focused_193.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0e9af36f737a8bca1c679f0273ee872cbc6509abd1a1ef4989452940d87c268b",
+      "session_id": "bm_human_keyboard_focused_shopping_184",
+      "subtype": "keyboard_focused"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_102.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "efea395fd8e634bf91a4ed664726f8d680df26cc364ab2a769daf2f213f540fe",
+      "session_id": "bm_human_mobile_touch_travel_005",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_106.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d3db2f0094233316b3a494e925a9882dd488bd916b26711d21b2cd859373f882",
+      "session_id": "bm_human_mobile_touch_forum_012",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_110.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "657b31ec7584f716546a9f7b6459037d78121c30a16057fc3da1fe2037dd9c1b",
+      "session_id": "bm_human_mobile_touch_shopping_019",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_114.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0652890e9da871b460d826e4a35b692cf15f66cb0dfc63e980f4118537122729",
+      "session_id": "bm_human_mobile_touch_travel_026",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_117.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ed8770c1f611be434aa42eff48985cb376f10f2c2c5d23d677c0c5f407570631",
+      "session_id": "bm_human_mobile_touch_forum_033",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_121.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3abb564ab947256a383222b2cf1f76bdccc2fbd6dc5a2010012900bd5485d633",
+      "session_id": "bm_human_mobile_touch_travel_047",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_145.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "e56e2290e0345f22b83798a079560670f0aaa89db79335a0a68dc9d1c916edd3",
+      "session_id": "bm_human_mobile_touch_forum_096",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_157.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "990afed036a470ae4c9858dde6c59b874a3290b17a80ebd8d5742ab8c2540078",
+      "session_id": "bm_human_mobile_touch_shopping_124",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_162.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "51516949da704c45fcc862723cbced5ab780113b1ce56cf001f8c5f44e3fe6da",
+      "session_id": "bm_human_mobile_touch_travel_131",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_171.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "f4f780b0b1e3989d10bd62c849917b0e35f4af5eca0bb341bbffc9067be977d4",
+      "session_id": "bm_human_mobile_touch_shopping_145",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_178.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8bce4a9ea350bf27890ea2135b58bdcbfddbc37f956e93da6297d912aa0911be",
+      "session_id": "bm_human_mobile_touch_forum_159",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_183.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9cc8516dd239d5af69e10a5497950ed4fe819d881c8963390d8eff9eea1780a9",
+      "session_id": "bm_human_mobile_touch_shopping_166",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_188.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "daa8185e29a3a0d5b67103bdce11d2725d44f704d03b5868040a8e460df3ae36",
+      "session_id": "bm_human_mobile_touch_travel_173",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_mobile_touch",
+      "is_synthetic": true,
+      "path": "human/human_mobile_touch_195.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "52dd7ae9dbd0f9e77a1a6e0629a400707b50b9d81d95668f9667f26beb153ef0",
+      "session_id": "bm_human_mobile_touch_shopping_187",
+      "subtype": "mobile_touch"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_101.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "12ef5db5295467c4fdb1a5a8335e9f5ec783c5bf548a80d5b3a9a01167dc4b8e",
+      "session_id": "bm_human_organic_mouse_shopping_001",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_109.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "922ec828fefbb4b41ae0bd6181225869c93246fb22b4d93f7040e43ac81d4580",
+      "session_id": "bm_human_organic_mouse_forum_015",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_112.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "bb39a408dd14330f0f2e6a1ac9e4fce6093c12c8aa7bac9eaf84ac3c18eecc63",
+      "session_id": "bm_human_organic_mouse_shopping_022",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_116.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "5811ba13eb257744eaf77b1e8b194fe3a5228acdf68a9a9f4067d115998b91ad",
+      "session_id": "bm_human_organic_mouse_travel_029",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_118.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ec4b619e4cab11e3489fddecfb649965d2af4e229c31bb7b6e52a89ae5ccb95f",
+      "session_id": "bm_human_organic_mouse_forum_036",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_125.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "afef32d8a5aab05131d8c9e3723eec8b4d6c3b4cf6e300c03999acc6745c5698",
+      "session_id": "bm_human_organic_mouse_forum_057",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_138.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "55a71fcd778d005efcfff1afae59adb2f7630be88bc46025c916ebec2de906ec",
+      "session_id": "bm_human_organic_mouse_shopping_085",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_148.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "cbea8319319838c56ec0781355bded0259399919997555f01f8cfedfc9b65e69",
+      "session_id": "bm_human_organic_mouse_forum_099",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_152.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "f95f93ff783cba38271428caa785db163aeddda5104a46708c6c3ae3960a73f2",
+      "session_id": "bm_human_organic_mouse_travel_113",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_158.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "4989a1d163030f120629374d734a84c575f317ecfb36a8f70633717e30809138",
+      "session_id": "bm_human_organic_mouse_shopping_127",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_165.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ff6500ea284733084267148792e43df62fb7b8f5221ba463f989068bee6cd0fc",
+      "session_id": "bm_human_organic_mouse_travel_134",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_175.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "285e6251306f32ebcf3530810021a1fcd0ce34c698920a437050cf26b6241770",
+      "session_id": "bm_human_organic_mouse_travel_155",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_185.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "7c89672bef02593fb71def90b378f5ee60c826496496f2421b414448d4a7494b",
+      "session_id": "bm_human_organic_mouse_shopping_169",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_organic_mouse",
+      "is_synthetic": true,
+      "path": "human/human_organic_mouse_190.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "c5d5dbb5573aaf65bc43030228827ea7150f8d4f6e9d672ae115c26196fe4a0c",
+      "session_id": "bm_human_organic_mouse_travel_176",
+      "subtype": "organic_mouse"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_105.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9a98ea718532ba7c9f8a810316012876e91f1812846f3e2de6734648076978ac",
+      "session_id": "bm_human_prompt_typing_shopping_010",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_113.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b9030c4b9f9537acff3a2878f47dbff1b85caf1c6dbff7139c4e042a8cf1849a",
+      "session_id": "bm_human_prompt_typing_forum_024",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_123.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "dbf9407cfdfd5a3b920aba2379c71d0865328363b4314bce4802cfafac6c7950",
+      "session_id": "bm_human_prompt_typing_shopping_052",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_127.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d0e0e89bf5f659d5848f58c0c59990daf4115f69ea67de7847d11d823a84bef3",
+      "session_id": "bm_human_prompt_typing_travel_059",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_131.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "c4c509da1d55880d8dfa712f0a0cbfac5b2d2b438668726c0d90e48b701f95b5",
+      "session_id": "bm_human_prompt_typing_shopping_073",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_134.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2cebc924a7afa4fb265f3177c6942af98287793f19f3f2e4e92380b2d7759be1",
+      "session_id": "bm_human_prompt_typing_travel_080",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_140.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "5dc08040cd93cbcda7c38d5f46c56942394d8f2109116e7e191451f01489b6b7",
+      "session_id": "bm_human_prompt_typing_forum_087",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_150.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "647fc6f9078a3c2df677f2bfa60b0ff0589c5e96b32eb08d3e7183399c61ca31",
+      "session_id": "bm_human_prompt_typing_forum_108",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_155.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "edd26de6b4dfdcedbb5970732ad482a9f23acd4eda966fe854734b9016353a95",
+      "session_id": "bm_human_prompt_typing_travel_122",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_160.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "a49a8b8abd5ded784cd31fd2db8e53f59ec28155696e00fb16a1acf8bc17a270",
+      "session_id": "bm_human_prompt_typing_forum_129",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_170.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "60936a5dd17c62a1b72567ff49fd6d920258a52b1e662a44ee5e5990196b08de",
+      "session_id": "bm_human_prompt_typing_travel_143",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_177.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "7991d0a56ca8e9b6620ed1975016bc8d5a5d731e0e0560d835f1d5baa5a5e7ce",
+      "session_id": "bm_human_prompt_typing_shopping_157",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_192.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "bc3631e1944e86b0bee7c8dc839863f2f9b4397632b6dab4ea8868286209eafb",
+      "session_id": "bm_human_prompt_typing_shopping_178",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_194.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "4ea635e6cebe232ce00dc4c484f4dbc69befcf3bb3168212a0ba7fa9c35f6653",
+      "session_id": "bm_human_prompt_typing_travel_185",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_prompt_typing",
+      "is_synthetic": true,
+      "path": "human/human_prompt_typing_197.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8e34751c58bf44c20e8bbcd1503e958f9bc8e49099c4230ba1d2e072ff399d35",
+      "session_id": "bm_human_prompt_typing_forum_192",
+      "subtype": "prompt_typing"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_108.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "7b1a3be244dcabe88886552afbfa1fc76e210fb7cc6d9b4abf549c5fc3e705dd",
+      "session_id": "bm_human_slow_network_lag_travel_014",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_111.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b8db132c26c800715fbb83a3876ff9df741a1b0f1c9b574e7fb9de4e80cf7749",
+      "session_id": "bm_human_slow_network_lag_forum_021",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_129.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d199f0d8f162a4a14ad2aef8f1ad731a16c7c10dca6b6984e3ef786f33ba2197",
+      "session_id": "bm_human_slow_network_lag_forum_063",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_137.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d7277bc6f4b9cd7be738da2797e1d500aab2f97fbc746507730273e79ff4c445",
+      "session_id": "bm_human_slow_network_lag_forum_084",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_143.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "1d436eef8b23b97cb77643ad48c3932a6b475aba3acecc46c4eec4fd4d828572",
+      "session_id": "bm_human_slow_network_lag_shopping_091",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_147.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "188962f6846ab69b594b4a56775bc7f9ae540acff2ee07a2e5f0f11e37ac1df8",
+      "session_id": "bm_human_slow_network_lag_travel_098",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_149.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "7f02780eb4b2efb915e6d97682d26bfebb5168dccfabace3efe80de781ae9ca3",
+      "session_id": "bm_human_slow_network_lag_forum_105",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_154.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d6e8208bc92799be06f5fe0057e0635795a21ff15a02467ea7adf9b52e213e30",
+      "session_id": "bm_human_slow_network_lag_travel_119",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_164.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "42390f97f8674575aad24d448a115dbe255239b124b064c01551f74a5c72d23d",
+      "session_id": "bm_human_slow_network_lag_shopping_133",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_168.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "387a6e1f22e15c96192bac21242e066f7c5efcf1526654a2b63d597647931727",
+      "session_id": "bm_human_slow_network_lag_travel_140",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_174.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "65031ffff3579170008c413c9dfba44185b0dcb6f48116d2c423c3a9acfd8491",
+      "session_id": "bm_human_slow_network_lag_shopping_154",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_180.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "eb040869a6790380a79a27c609c6db5db8168d3e4e6e72530c2ec4d7ebd9e009",
+      "session_id": "bm_human_slow_network_lag_travel_161",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_189.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8168da10f314d81513e3619ce429e852a8d67e6f2595537ff6e41db32dd28c7b",
+      "session_id": "bm_human_slow_network_lag_shopping_175",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_slow_network_lag",
+      "is_synthetic": true,
+      "path": "human/human_slow_network_lag_199.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "a20a1725d4d9bd20a674822960f61bd384aa24225334cb4f3482e12639d65c5e",
+      "session_id": "bm_human_slow_network_lag_shopping_196",
+      "subtype": "slow_network_lag"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_201.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "43527a406993a822da6cf2773ef5c6ddd0bbcbd21346525ba9201d7035d2f1a1",
+      "session_id": "bm_traditional_automation_deterministic_shopping_001",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_206.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8712b8fec6c198f44959b8083a2d9d28ec1ac2e27d954a4aa1880f9850113bda",
+      "session_id": "bm_traditional_automation_deterministic_forum_009",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_213.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "799e37b1726d5a16fb01644b7f1d93264478ece13d81738d12ec23b91f92f128",
+      "session_id": "bm_traditional_automation_deterministic_shopping_025",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_216.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "81fcc81535d96b63f2b5d00150db8b00fb9ebf656b13238ec385fe7ac7187fae",
+      "session_id": "bm_traditional_automation_deterministic_travel_029",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_220.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "dc966f3b103e2b72dbe765e8a7b39f4a68f02cd83f15531efbbcefb482a085e5",
+      "session_id": "bm_traditional_automation_deterministic_shopping_037",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_222.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "e937f7f1a04bdd381dd1382e1bf0f596a6d4b6ff31155387fb8d853b1eb8e170",
+      "session_id": "bm_traditional_automation_deterministic_travel_041",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_225.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "72bf511b9d0ac16a5704cb8b2634bc4044886f1103b95ddd8c9adaae6c98fa73",
+      "session_id": "bm_traditional_automation_deterministic_forum_045",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_228.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "f2e6d482fb9f5e546cda6ee39e7caf12926f8f80b1147f06c057d8b3d76b54df",
+      "session_id": "bm_traditional_automation_deterministic_forum_057",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_231.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3f1b3fb9f2cca2fd68a91bd50efc75bc75fac8dbbe76829f5672aef08f534425",
+      "session_id": "bm_traditional_automation_deterministic_shopping_061",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_234.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "941197a69a0477957d72a13b102cd184bf96f03cfe8fc256229cca1a6225e687",
+      "session_id": "bm_traditional_automation_deterministic_travel_065",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_249.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "fe9f043e80360784d83c60f1c5877d2326064ba6da2935c50b947146de55a406",
+      "session_id": "bm_traditional_automation_deterministic_shopping_097",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_252.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d66aa1fd0a7cf5f0fc174739314757d3805c4f57398f24ad8d3264dd40f4b0e6",
+      "session_id": "bm_traditional_automation_deterministic_travel_101",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_258.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "e579d4e6b6f5723de77689e597aa47e40a93375f3adda14f10ca418cac66df4a",
+      "session_id": "bm_traditional_automation_deterministic_shopping_109",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_262.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "749ebe43277cedb951c9eec67221c192132f0dad50fb384ed691f5531401f2f4",
+      "session_id": "bm_traditional_automation_deterministic_travel_113",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_265.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "25aa6c8596691ca2f6f0577e46d341bd0994be792447273d38680788d552c7b7",
+      "session_id": "bm_traditional_automation_deterministic_forum_117",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_268.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "fbde0cf3c4b8e5a03ea52096642abf00eecf62f45e1a968b4f0ca58b445fd292",
+      "session_id": "bm_traditional_automation_deterministic_travel_125",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_269.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "938eda6bc95c7991cbe056a0a3fa9a4416a483599815e28abc988b8cbb2fd7ed",
+      "session_id": "bm_traditional_automation_deterministic_forum_129",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_271.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b15ab01b6526d825123caf9fe87aaeeb0a5e68e1768fa0b2f06acb580fae72da",
+      "session_id": "bm_traditional_automation_deterministic_shopping_133",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_274.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3d3c84d1ba079d6a14b81d1bf23fed507774cb4b40cc3116462daa597791243b",
+      "session_id": "bm_traditional_automation_deterministic_travel_137",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_280.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2c455c1fef91b537c872844245473ba698952785acb5cebb65e425dcf6bdd4be",
+      "session_id": "bm_traditional_automation_deterministic_travel_149",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_282.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0ecf7aaeb098f729971531fd1d4e9f7f4b312611c699abda3ac9d44c6c6d555e",
+      "session_id": "bm_traditional_automation_deterministic_forum_153",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_289.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "1beb3685bb56f4ce62edcc6fb845f226d4d4ad6db6e0f75f14435cb3c76f34a1",
+      "session_id": "bm_traditional_automation_deterministic_forum_177",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_293.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "4ddf0877e13a67729e72ebf05bcde379b68abca244ade5358a8e951d4ac10420",
+      "session_id": "bm_traditional_automation_deterministic_forum_189",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_296.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "a6fd0aa5815ac723c674063181e0e08ddf4a33d5da9f64dc7ea9f3715b52f380",
+      "session_id": "bm_traditional_automation_deterministic_shopping_193",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_deterministic",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_deterministic_298.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "97853b96dcea490f2f8012726ad9b65b5e69ce560d70fce76492c4294993af3a",
+      "session_id": "bm_traditional_automation_deterministic_travel_197",
+      "subtype": "deterministic"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_203.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "9f6fc6df2cb3de22471fbb02e61da1b06b008c190346181c6fdb54b4ddde01f3",
+      "session_id": "bm_traditional_automation_evasive_forum_003",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_205.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b84c7c345792cdc7a070ae90b74401ceef2084471bfbe9c00c4fc725188d5356",
+      "session_id": "bm_traditional_automation_evasive_shopping_007",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_211.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "e5d319d142b274c6ffc6e563256784df15b2d3388dadc7b74e27f5f93d9c2895",
+      "session_id": "bm_traditional_automation_evasive_shopping_019",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_215.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "29743dd636d608b3ea98899a2049ee34dfdc9aa0ab3e683d4ca6ec3fdc674ce5",
+      "session_id": "bm_traditional_automation_evasive_forum_027",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_217.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "14f473252a25491b47025138916082a647697b26fa3d9688e2a8be22d2a9a25f",
+      "session_id": "bm_traditional_automation_evasive_shopping_031",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_218.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ffad06ae7b882415aef2d8400eb77dd7db244c59208d98fe14fac175b253bfff",
+      "session_id": "bm_traditional_automation_evasive_travel_035",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_230.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "870a25f65f516af4a4083bc76dcf893e77ab0eb663fe7772ba88d91c7e1b74bf",
+      "session_id": "bm_traditional_automation_evasive_travel_059",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_233.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "08f496323a75a5ff1e90038ea54b188926ff350622a51bb7fa389dfdadc3c71f",
+      "session_id": "bm_traditional_automation_evasive_forum_063",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_238.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "314a02d2cecda9a3c6b258cb1d4c50ef8336d5376f5e029ae60e4d8dbd10bf6d",
+      "session_id": "bm_traditional_automation_evasive_forum_075",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_240.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8fb890d3e5aaeff5ce8c8fb9e6390d811469b24b19e3d8e7424bfbd0a1e14f23",
+      "session_id": "bm_traditional_automation_evasive_shopping_079",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_242.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "320acadd8c8a3ed26d7b4c4e2155ba940a51b56562a5a1e1e48b04d865d421c8",
+      "session_id": "bm_traditional_automation_evasive_travel_083",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_243.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8b75c7160e8fd8631c6d085fd99d4100dc8b907907d89939accb404e2a0a7393",
+      "session_id": "bm_traditional_automation_evasive_forum_087",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_247.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "867b403b821831310b1254d9fffc2613f91fbb35a5c9d4550bdb81987519d049",
+      "session_id": "bm_traditional_automation_evasive_travel_095",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_251.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "c27a10856ad83b75f7723647d1bdfb0f6b6af3c4e344d40e96258485c48be682",
+      "session_id": "bm_traditional_automation_evasive_forum_099",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_253.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0f7cca2455e32c5df370e536928be60b838f40bba379e99b44ad720f253eebdc",
+      "session_id": "bm_traditional_automation_evasive_shopping_103",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_256.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "42c26896ad714bbed6986ac120424ed20c7b2bfa825c88d2e869b47058dec0ae",
+      "session_id": "bm_traditional_automation_evasive_travel_107",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_260.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "f907b9f6d5a9e2621ce326644ad56602332b03ace1c0b66f9a77f4d2e215865f",
+      "session_id": "bm_traditional_automation_evasive_forum_111",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_263.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d85888ffa6c5b0e46154c1334c8a83c02aff2a82f43dba9d201786bda416f327",
+      "session_id": "bm_traditional_automation_evasive_shopping_115",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_276.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "53f9402d1386306af98eec0e454f0e782f0422e577fb767f474d343512748882",
+      "session_id": "bm_traditional_automation_evasive_shopping_139",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_278.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "5e5acf5f4509a63d29769a25b9f638d0c0f581212516d08b4533dac02d76dc2a",
+      "session_id": "bm_traditional_automation_evasive_travel_143",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_281.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "18e551f59b23e725eea21b605bcdfa6d09a28caffe216db504609018423c6760",
+      "session_id": "bm_traditional_automation_evasive_shopping_151",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_284.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "7bb35bb9ed2411575bb1b266e39e0f1d53679306b5d07dd47590c7d92f442df5",
+      "session_id": "bm_traditional_automation_evasive_travel_167",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_286.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d425e1c194263a10ad8d3b0dd2053169662aea7b81a18c1f571bd3ab7d670c16",
+      "session_id": "bm_traditional_automation_evasive_forum_171",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_291.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "45f8a73d72b93366887b39f2799e8e2ac98abc46b858e75422802b5c5912b57d",
+      "session_id": "bm_traditional_automation_evasive_travel_179",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_evasive",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_evasive_299.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3f91163c303cb728e95e2656ce7c0bf6522c1c067ebd717da39fc660776c53a2",
+      "session_id": "bm_traditional_automation_evasive_shopping_199",
+      "subtype": "evasive"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_209.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "87c01205bfc39652b8d197e4707431de2b54542da3e4f1ab969dc9f33ed08a8d",
+      "session_id": "bm_traditional_automation_headless_dom_shopping_016",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_219.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "fe5516d05f99cf95f6952e3b23ade97b2bda8cabd0e5802209cbf55c68101421",
+      "session_id": "bm_traditional_automation_headless_dom_forum_036",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_221.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "fd64bae56938c042ba297d9e0aa1cf3dcccc1826784f1921fd5d05dd90dbeef8",
+      "session_id": "bm_traditional_automation_headless_dom_shopping_040",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_224.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3a57babd671a6d22c1e4ec20c7ca9f59740b88ca0f291eecaa1b0051e1a1591a",
+      "session_id": "bm_traditional_automation_headless_dom_travel_044",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_226.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "5a92e4c22e8daa40759e2f3311af2c7ca956d094f5d52399f40af69493af4704",
+      "session_id": "bm_traditional_automation_headless_dom_forum_048",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_236.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "85f8555b1d1d8c531bc5c253d81fcea7bb5408d97a2b2a70f4410730ad1f7c7a",
+      "session_id": "bm_traditional_automation_headless_dom_travel_068",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_239.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b7646b78b30e2d23d8e0903450b73c0474bb8afce542f10c615bb83299355e34",
+      "session_id": "bm_traditional_automation_headless_dom_shopping_076",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_241.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "004fca45caa946ebcdf1602532fe7d13f74bbfcc686b3ffb018044e2bb0b42ea",
+      "session_id": "bm_traditional_automation_headless_dom_travel_080",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_244.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "98529fce4b72b7c7f1a81311d480374ef68e19946785052e42f5610e41006561",
+      "session_id": "bm_traditional_automation_headless_dom_shopping_088",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_248.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "c8d1135d7e47f9ffaabebe31070f7841b059855782ecca501acc833bda649e36",
+      "session_id": "bm_traditional_automation_headless_dom_forum_096",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_254.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "53b8bb8640e3008a1aefd8a24d1b1794155e361db58803724b3ccf13b74f607e",
+      "session_id": "bm_traditional_automation_headless_dom_travel_104",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_257.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "15bf50ade2d2dd8a9f07bfb997f9470d5511af7c3ab421c4b93885ce5116d6e8",
+      "session_id": "bm_traditional_automation_headless_dom_forum_108",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_261.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "601914b92a5ec925ff92ad1ebde7b00bb409fb6c62da97f5000d4c7b1057d2f1",
+      "session_id": "bm_traditional_automation_headless_dom_shopping_112",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_264.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "fdb08846d8bcf374fcec391049bb44df9d6c8306f6e80030f99bb53a8744f70d",
+      "session_id": "bm_traditional_automation_headless_dom_travel_116",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_266.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8def4314acfd07f224809ae7f3a48a6c1c42d141f2593dacbd7badad90a7e8de",
+      "session_id": "bm_traditional_automation_headless_dom_forum_120",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_267.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ef14cfddc18d6773943f52e95218e92120ce96f89e24ee68b9a2be1e483e2e89",
+      "session_id": "bm_traditional_automation_headless_dom_shopping_124",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_273.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d2c4e5757d2ce3990237c44b281071bebc6bace8fd844aaa74cfed493f3b50df",
+      "session_id": "bm_traditional_automation_headless_dom_shopping_136",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_277.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "ad1b7ec02a723b3a3bd1da7788e93032e375573c377e8c9cdf5e8e29acce3eb5",
+      "session_id": "bm_traditional_automation_headless_dom_travel_140",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_279.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "4ace8eb8db71b9ffebf93c97dda4e65fe854b175c7d1f45773b004562a09e8e6",
+      "session_id": "bm_traditional_automation_headless_dom_forum_144",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_283.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "a68f7fc3acc9866cb54b5c19e8fa9cd38254081ef4298e7e57fe844ac3b893a3",
+      "session_id": "bm_traditional_automation_headless_dom_travel_164",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_285.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "19acd9f05dfed111041805003e81009ae1a4b98a9ae8f39f51cc7dfc68fcc12b",
+      "session_id": "bm_traditional_automation_headless_dom_forum_168",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_288.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "6bea58bb99c8ff186e0d45af5431330823061358c8cd5bb041e9416b280909bb",
+      "session_id": "bm_traditional_automation_headless_dom_travel_176",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_295.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "daa1422e6ccd34843adf79d97679ca9818b330fb93981d53249d522cf1aea2b1",
+      "session_id": "bm_traditional_automation_headless_dom_forum_192",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_297.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "e59931452e2d84845375af807e97fc9b00bc5d07971b563237df5635bd9b16f4",
+      "session_id": "bm_traditional_automation_headless_dom_shopping_196",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_headless_dom",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_headless_dom_300.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2898d984daa5f53db637f9aa6d1f8cbbdc118977d63c2786571858b666e516b4",
+      "session_id": "bm_traditional_automation_headless_dom_travel_200",
+      "subtype": "headless_dom"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_202.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "8c61d26f53f579ddbeae07daafaa6629df58c83e2fc045b31cc2d548d8158606",
+      "session_id": "bm_traditional_automation_randomized_travel_002",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_204.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "cb31dc1ccccfd1b71c08cbda9d04a2022e4dc918592d4e11c222f210342406c2",
+      "session_id": "bm_traditional_automation_randomized_forum_006",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_207.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "966bfd2976dc6226f363e88c76063fd059a874fc2f55c2051e532ec5bd0969be",
+      "session_id": "bm_traditional_automation_randomized_shopping_010",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_208.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "df5620c883ff59b02cd08c912c53f3fe1b5cb6df72b591e971e3934b527f734d",
+      "session_id": "bm_traditional_automation_randomized_travel_014",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_210.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "49727e1030541ab880184cca804da2f93423f341755fedc7da6b01447c09e654",
+      "session_id": "bm_traditional_automation_randomized_forum_018",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_212.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "15df23eac6c938c278abbe842c68ac989542462e6984ffec4edca57e6fa694d8",
+      "session_id": "bm_traditional_automation_randomized_shopping_022",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_214.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "69b43a66642a834bf2f64d571d996261fef68a89b6a791c7f57595ca77934e1c",
+      "session_id": "bm_traditional_automation_randomized_travel_026",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_223.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "1b06b2f7a14b5e8eff38c2bc6ced68db507c241d4284f4f789b254d2a9eaed16",
+      "session_id": "bm_traditional_automation_randomized_forum_042",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_227.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "158c4ad3728b92244a17127e93e0d5578f9c16fcb6ba412d4944437c6f952eb8",
+      "session_id": "bm_traditional_automation_randomized_forum_054",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_229.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "a480bfe805197a41c45b0de82b777851db14692ae9d7bc64d508fa6de52b99dd",
+      "session_id": "bm_traditional_automation_randomized_shopping_058",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_232.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "b30ac6e14f16840fcef3a85bdcae8d8a1372ec8628d21e0dc816b6c85ce3511b",
+      "session_id": "bm_traditional_automation_randomized_travel_062",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_235.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "68a5fa3f4bc5c19777a8d25f785eeee7bd73d32754cfa67f0f233c616cc902f5",
+      "session_id": "bm_traditional_automation_randomized_forum_066",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_237.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "32950b8a70fac275524152b9b6f24dc50cf27b96a351435102c1e11bb88e02d3",
+      "session_id": "bm_traditional_automation_randomized_travel_074",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_245.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "25b2f47189399e32d5267817fe6503f982e430e0a78c07f517e31beee35bacab",
+      "session_id": "bm_traditional_automation_randomized_forum_090",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_246.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "3508efb97c76f539e11d2e569df352fbcd75a1142017389fb3efde749c8fa08f",
+      "session_id": "bm_traditional_automation_randomized_shopping_094",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_250.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "adef316b02a77a1bc07f2e05918165f3f9ba9379dd6156144e90b874458cdbf2",
+      "session_id": "bm_traditional_automation_randomized_travel_098",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_255.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "04f2420bb7200c45c668774e3f517a2c1303c0bf7869857916a9d3d0f50a48aa",
+      "session_id": "bm_traditional_automation_randomized_shopping_106",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_259.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "2d316883f30969c6448c9b3cd9395d69451867f7b79f195a74847d5f1a6322e0",
+      "session_id": "bm_traditional_automation_randomized_travel_110",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_270.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "0cf04ab4768152782c28f7525c3bba004692e585e2bbea9170edeee297b1c2c8",
+      "session_id": "bm_traditional_automation_randomized_shopping_130",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_272.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "010a35acd4a5f71bc2fc083337f6c0d350e9965c9c66c59439c156f4bb6f1dd0",
+      "session_id": "bm_traditional_automation_randomized_travel_134",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_275.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "c242ed1477cc3fbd58dbdc538f5aa0b347478c2b9dc12652c709d84a05676806",
+      "session_id": "bm_traditional_automation_randomized_forum_138",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_287.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "02005474cd3e981c0a414d0cf18fd932269adb8b397467524f710f2ed5b8a870",
+      "session_id": "bm_traditional_automation_randomized_forum_174",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_290.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "d776a489de94ac21f917494d0b6064bb0e6b5d7e64326bb5cca5ad4e33f7c744",
+      "session_id": "bm_traditional_automation_randomized_shopping_178",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_292.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "a4244e715dc1fb9e2426f86f63a250ee63e51c693e87a7f02fd4fced3c30f173",
+      "session_id": "bm_traditional_automation_randomized_travel_182",
+      "subtype": "randomized"
+    },
+    {
+      "basis": "data_source=benchmark_randomized",
+      "is_synthetic": true,
+      "path": "traditional_automation/traditional_automation_randomized_294.json",
+      "raw_is_synthetic": false,
+      "raw_sha256": "e344b0dd3c87651e0c460ae314b181597980e7e2b044a0b36748adca16821f8e",
+      "session_id": "bm_traditional_automation_randomized_shopping_190",
+      "subtype": "randomized"
+    }
+  ],
+  "entry_count": 300,
+  "generated": "2026-12-24",
+  "reason": "Frozen simulator traces retain legacy is_synthetic=False/no subtype; correct effective provenance without rewriting frozen raw files or manifest.",
+  "schema_version": 1,
+  "split": "test"
+}

@@ -512,7 +512,7 @@ def _print_split_comparison(name: str, summary: Dict[str, Any]) -> None:
 
 
 def generate_research_markdown(report: Dict[str, Any], md_path: Path) -> None:
-    """Renders computed research metrics into RESEARCH_EVALUATION.md without hardcoded values."""
+    """Renders computed research metrics into docs/RESEARCH_EVALUATION.md without hardcoded values."""
     lines: List[str] = [
         "# SentinelTrace — Research-Grade Evaluation Report",
         "",
@@ -628,7 +628,7 @@ def run_full_research_evaluation(
     include_test: bool = True,
     loso_all_subtypes: bool = True,
     output_path: Optional[Path] = BASE_DIR / "data" / "research_evaluation_report.json",
-    markdown_path: Optional[Path] = BASE_DIR / "RESEARCH_EVALUATION.md",
+    markdown_path: Optional[Path] = BASE_DIR / "docs" / "RESEARCH_EVALUATION.md",
 ) -> Dict[str, Any]:
     """Executes all 4 research evaluation tracks without mutating frozen test splits."""
     if include_test:
@@ -703,7 +703,7 @@ def main() -> None:
     parser.add_argument("--dev-only", action="store_true", help="Skip frozen data/test and data/real/test.")
     parser.add_argument("--quick-loso", action="store_true", help="Run default 3 LOSO subtypes instead of all dev subtypes.")
     parser.add_argument("--output", type=Path, default=BASE_DIR / "data" / "research_evaluation_report.json")
-    parser.add_argument("--markdown", type=Path, default=BASE_DIR / "RESEARCH_EVALUATION.md")
+    parser.add_argument("--markdown", type=Path, default=BASE_DIR / "docs" / "RESEARCH_EVALUATION.md")
     args = parser.parse_args()
 
     run_full_research_evaluation(
