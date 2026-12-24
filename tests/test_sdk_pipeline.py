@@ -82,7 +82,7 @@ def test_site_registration_lifecycle(client, monkeypatch):
     get_data = get_resp.json()
     assert get_data["site_id"] == site_id
     assert get_data["api_key"] is None
-    assert 'src="https://detect.example.com/sentinel.js?v=1.4.1"' in get_data["embed_snippet"]
+    assert 'src="https://detect.example.com/sentinel.js?v=1.4.2"' in get_data["embed_snippet"]
 
 
 def test_dashboard_includes_site_registration_and_snippet_panel(client):

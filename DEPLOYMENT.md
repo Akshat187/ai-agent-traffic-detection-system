@@ -75,6 +75,19 @@ Still dashboard/owner steps config as code cannot do:
 4. First deploy only: enrol super-admin MFA promptly —
    `ENFORCE_SUPER_ADMIN_MFA=true` blocks dashboard access until done.
 
+## Self-hosted Docker / VM (Compose)
+
+Use `docker/docker-compose.production.yml` (app + PostgreSQL + Redis).
+The spool rule is the same as Railway: `WS_DB_SPOOL_DIR=/data/spool`
+**plus** a persistent volume mounted at `/data` **plus** the entrypoint
+ownership bootstrap (the Compose file sets `user: "0:0"` so
+`scripts/docker_entrypoint.sh` chowns only `/data/spool` and
+`/data/backups`, then drops to `appuser`). Setting the env var without
+the volume is the known failure mode: `/data` is unwritable by
+`appuser`, the spool falls back to ephemeral temp storage, and
+`/readyz` reports `spool: degraded` forever. After `up -d`, verify
+`checks.spool` is `"healthy"` in `/readyz` before calling it deployed.
+
 ## Deploy / rollback
 
 - Image: `docker build -t sentineltrace:<git-sha> -f docker/Dockerfile .`

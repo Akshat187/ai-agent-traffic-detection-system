@@ -91,7 +91,7 @@ def build_embed_snippet(site_id: str, origin: str, task: str = "general") -> str
     safe_site_id = html.escape(site_id, quote=True)
     safe_task = html.escape(task or "general", quote=True)
     return (
-        f'<script src="{safe_origin}/sentinel.js?v=1.4.1" '
+        f'<script src="{safe_origin}/sentinel.js?v=1.4.2" '
         f'data-site-id="{safe_site_id}" '
         f'data-task="{safe_task}" data-require-consent="true" async></script>'
     )
