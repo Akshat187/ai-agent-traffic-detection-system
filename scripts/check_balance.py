@@ -9,7 +9,7 @@ dataset splits. Exits non-zero when:
   - any disk split is empty/missing, missing a class, has invalid
     labels, or its class ratio exceeds --threshold (the real splits
     are automation-only today, so this currently FAILs -- that gap is
-    real, see DATASET.md, and must not be hidden behind a PASS);
+    real, see docs/DATASET.md, and must not be hidden behind a PASS);
   - the session DB errors for any reason other than a fresh clone
     (missing sessions table / no rows), which falls back to the
     disk-split check alone and exits with that check's verdict.
