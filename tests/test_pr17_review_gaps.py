@@ -104,7 +104,7 @@ def test_dockerignore_excludes_eval_corpora():
 
 
 def test_operations_ack_permission_doc_matches_code():
-    ops = (ROOT / "OPERATIONS.md").read_text()
+    ops = (ROOT / "docs" / "OPERATIONS.md").read_text()
     ack_line = [l for l in ops.splitlines() if "acknowledge" in l][0]
     assert "system.health.write" in ack_line
 
