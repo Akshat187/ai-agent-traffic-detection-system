@@ -653,3 +653,17 @@ body{background:radial-gradient(900px 420px at 80% -10%,rgba(255,255,255,.05),tr
 .filter-pill.active{background:#f4f4f5;color:#09090b}
 @media(max-width:900px){.soc-hero-grid{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.tilt-card{transform:none!important;transition:none!important}}
+
+/* Loading skeleton + Safari paint cost (expo fix).
+   forest.css loads after this sheet and puts backdrop-filter:blur(14px) on
+   every .soc-card plus blur(12px) on the sticky topbar, all over a fixed
+   animated canvas — WebKit recomposites those blurs every frame. The
+   body-prefixed selectors below outrank forest.css for the dashboard only;
+   backgrounds go near-opaque so the look is unchanged without the blur. */
+body .soc-card,body .saas-card{-webkit-backdrop-filter:none;backdrop-filter:none}
+body .soc-topbar{background:rgba(16,12,38,.96)!important;-webkit-backdrop-filter:none;backdrop-filter:none}
+html.light body .soc-topbar{background:rgba(255,255,255,.96)!important}
+.tilt-card{will-change:auto} /* was permanent will-change:transform layers */
+@keyframes overviewSkeletonPulse{0%,100%{opacity:.35}50%{opacity:.75}}
+#tab-overview.is-loading [data-loading-value]{animation:overviewSkeletonPulse 1.2s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){#tab-overview.is-loading [data-loading-value]{animation:none;opacity:.6}}

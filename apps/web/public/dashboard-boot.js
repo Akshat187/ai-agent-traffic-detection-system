@@ -1,6 +1,6 @@
 /* Dashboard boot helpers (theme, command palette, SOC UI). External file
    so /dashboard can serve script-src 'self' without 'unsafe-inline'. */
-if (window.lucide) window.lucide.createIcons();
+try { if (window.lucide) window.lucide.createIcons(); } catch (_) { /* icons are decorative; never block boot */ }
 
 // Light / Dark Mode Toggle with Chart.js sync
 function applyTheme(mode) {
@@ -53,27 +53,38 @@ function toggleThemeMode() {
 // Card Spotlight Glow + Live Cursor Sensor Pill
 (function () {
   const velEl = document.getElementById('hud-velocity');
+  const cards = document.querySelectorAll('.soc-card, .saas-card');
   let lastPt = null;
+  let pending = null;
+  let frameQueued = false;
   document.addEventListener('mousemove', function (e) {
-    const cards = document.querySelectorAll('.soc-card, .saas-card');
-    for (let i = 0; i < cards.length; i++) {
-      const card = cards[i];
-      const rect = card.getBoundingClientRect();
-      if (e.clientX >= rect.left - 60 && e.clientX <= rect.right + 60 &&
-          e.clientY >= rect.top - 60 && e.clientY <= rect.bottom + 60) {
-        card.style.setProperty('--mouse-x', (e.clientX - rect.left) + 'px');
-        card.style.setProperty('--mouse-y', (e.clientY - rect.top) + 'px');
+    pending = { x: e.clientX, y: e.clientY };
+    if (frameQueued) return;
+    frameQueued = true;
+    requestAnimationFrame(function () {
+      frameQueued = false;
+      const pt = pending;
+      if (!pt) return;
+      for (let i = 0; i < cards.length; i++) {
+        const card = cards[i];
+        const rect = card.getBoundingClientRect();
+        if (!rect.width) continue; // hidden tab panel
+        if (pt.x >= rect.left - 60 && pt.x <= rect.right + 60 &&
+            pt.y >= rect.top - 60 && pt.y <= rect.bottom + 60) {
+          card.style.setProperty('--mouse-x', (pt.x - rect.left) + 'px');
+          card.style.setProperty('--mouse-y', (pt.y - rect.top) + 'px');
+        }
       }
-    }
-    if (velEl) {
-      const now = performance.now();
-      if (lastPt) {
-        const dt = Math.max(1, now - lastPt.t) / 1000;
-        const dist = Math.hypot(e.clientX - lastPt.x, e.clientY - lastPt.y);
-        velEl.textContent = Math.min(4500, Math.round(dist / dt)) + ' px/s';
+      if (velEl) {
+        const now = performance.now();
+        if (lastPt) {
+          const dt = Math.max(1, now - lastPt.t) / 1000;
+          const dist = Math.hypot(pt.x - lastPt.x, pt.y - lastPt.y);
+          velEl.textContent = Math.min(4500, Math.round(dist / dt)) + ' px/s';
+        }
+        lastPt = { x: pt.x, y: pt.y, t: now };
       }
-      lastPt = { x: e.clientX, y: e.clientY, t: now };
-    }
+    });
   }, { passive: true });
 })();
 
@@ -87,13 +98,16 @@ function toggleThemeMode() {
   let w = 0, h = 0;
   const nodes = [];
   const bursts = [];
-  let meshActive = true;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let meshActive = !reducedMotion;
+  if (reducedMotion && swBtn) swBtn.setAttribute('aria-pressed', 'false');
   let mouse = { x: -9999, y: -9999 };
   function resize() { w = canvas.width = window.innerWidth; h = canvas.height = window.innerHeight; }
   resize();
   window.addEventListener('resize', resize, { passive: true });
   window.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; }, { passive: true });
-  for (let i = 0; i < 42; i++) {
+  const nodeCount = Math.min(42, Math.max(18, Math.round((w * h) / 45000)));
+  for (let i = 0; i < nodeCount; i++) {
     nodes.push({ x: Math.random() * w, y: Math.random() * h, vx: (Math.random() - 0.5) * 0.35, vy: (Math.random() - 0.5) * 0.35, r: 1.1 + Math.random() * 1.2 });
   }
 
@@ -121,7 +135,12 @@ function toggleThemeMode() {
     });
   }
 
-  function draw() {
+  let rafId = null;
+  let lastFrameAt = 0;
+  function draw(now) {
+    rafId = null;
+    if (now - lastFrameAt < 33) { rafId = requestAnimationFrame(draw); return; } // ~30fps is plenty for a backdrop
+    lastFrameAt = now;
     if (!document.hidden) {
       ctx.clearRect(0, 0, w, h);
       const isLight = document.documentElement.classList.contains('light');
@@ -174,9 +193,21 @@ function toggleThemeMode() {
         }
       }
     }
-    requestAnimationFrame(draw);
+    if (!reducedMotion) rafId = requestAnimationFrame(draw);
   }
-  requestAnimationFrame(draw);
+  function startConstellation() {
+    if (rafId === null && !document.hidden) rafId = requestAnimationFrame(draw);
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+    } else {
+      startConstellation();
+    }
+  });
+  // Let the dashboard paint and load its data first; the backdrop is decorative.
+  if (window.requestIdleCallback) requestIdleCallback(startConstellation, { timeout: 1500 });
+  else setTimeout(startConstellation, 0);
 })();
 
 // Command Palette (Ctrl+K / ⌘K)

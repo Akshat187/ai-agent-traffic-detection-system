@@ -7,9 +7,9 @@
   
   <!-- CSS, Fonts & Icons -->
   <link rel="stylesheet" href="/static/vendor/tailwind.css?v=3.4.17">
-  <script src="/static/vendor/chart.umd.min.js?v=4.4.0" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="/static/vendor/lucide.min.js?v=0.468.0" integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <link rel="stylesheet" href="/static/dashboard.css?v=20261217a">
+  <script defer src="/static/vendor/chart.umd.min.js?v=4.4.0" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script defer src="/static/vendor/lucide.min.js?v=0.468.0" integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <link rel="stylesheet" href="/static/dashboard.css?v=20261227c">
   <link rel="stylesheet" href="/static/forest.css?v=8">
 </head>
 <body class="min-h-screen flex bg-[#101827] text-slate-100 antialiased selection:bg-blue-500 selection:text-white relative">
@@ -266,7 +266,7 @@
       <!-- =============================================================== -->
       <!-- TAB 1: OVERVIEW DASHBOARD -->
       <!-- =============================================================== -->
-      <section id="tab-overview" class="tab-content space-y-6">
+      <section id="tab-overview" class="tab-content space-y-6 is-loading" aria-busy="true">
 
         <!-- Page Header & Time Range Controls -->
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -299,8 +299,8 @@
         <div class="attention-strip" role="status" aria-live="polite" aria-label="Analyst attention summary">
           <span class="attention-item"><i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i><span>Engine</span><strong id="attn-engine">Checking…</strong></span>
           <span class="attention-item"><i data-lucide="radio" class="w-4 h-4 text-blue-400"></i><span>Live stream</span><strong id="attn-ws">Connecting…</strong></span>
-          <button type="button" class="attention-item attention-action" data-action="clickTarget" data-args="[&quot;[data-target='tab-sessions']&quot;]"><i data-lucide="shield-alert" class="w-4 h-4 text-red-400"></i><span>High-risk</span><strong id="attn-highrisk">—</strong></button>
-          <button type="button" class="attention-item attention-action" data-action="clickTarget" data-args="[&quot;[data-target='tab-sessions']&quot;]"><i data-lucide="help-circle" class="w-4 h-4 text-slate-300"></i><span>Needs review (uncertain)</span><strong id="attn-uncertain">—</strong></button>
+          <button type="button" class="attention-item attention-action" data-action="clickTarget" data-args="[&quot;[data-target='tab-sessions']&quot;]"><i data-lucide="shield-alert" class="w-4 h-4 text-red-400"></i><span>High-risk</span><strong id="attn-highrisk" data-loading-value>—</strong></button>
+          <button type="button" class="attention-item attention-action" data-action="clickTarget" data-args="[&quot;[data-target='tab-sessions']&quot;]"><i data-lucide="help-circle" class="w-4 h-4 text-slate-300"></i><span>Needs review (uncertain)</span><strong id="attn-uncertain" data-loading-value>—</strong></button>
         </div>
 
         <!-- KPI Cards with Sparklines & Tooltips -->
@@ -313,8 +313,8 @@
             </div>
             <div class="flex items-end justify-between gap-2">
               <div>
-                <div class="text-2xl font-bold text-white font-mono tracking-tight" id="stat-total">0</div>
-                <div class="text-[11px] text-emerald-400 mt-1 font-medium" id="stat-total-delta">Live stream active</div>
+                <div class="text-2xl font-bold text-white font-mono tracking-tight" id="stat-total" data-loading-value>—</div>
+                <div class="text-[11px] text-emerald-400 mt-1 font-medium" id="stat-total-delta">Loading sessions…</div>
               </div>
             </div>
           </div>
@@ -333,7 +333,7 @@
             </div>
             <div class="flex items-end justify-between gap-2">
               <div>
-                <div class="text-2xl font-bold text-amber-400 font-mono tracking-tight" id="stat-agent">0 (0%)</div>
+                <div class="text-2xl font-bold text-amber-400 font-mono tracking-tight" id="stat-agent" data-loading-value>—</div>
                 <div class="text-[11px] text-slate-400 mt-1">Planning-pause cadence</div>
               </div>
             </div>
@@ -353,7 +353,7 @@
             </div>
             <div class="flex items-end justify-between gap-2">
               <div>
-                <div class="text-2xl font-bold text-red-400 font-mono tracking-tight" id="stat-bot">0 (0%)</div>
+                <div class="text-2xl font-bold text-red-400 font-mono tracking-tight" id="stat-bot" data-loading-value>—</div>
                 <div class="text-[11px] text-slate-400 mt-1">Needs investigation</div>
               </div>
             </div>
@@ -361,7 +361,7 @@
 
           <div class="soc-card kpi-card kpi-uncertain tilt-card p-5 space-y-3">
             <div class="flex items-center justify-between"><span class="text-xs font-medium text-slate-400">Uncertain — needs review</span><i data-lucide="help-circle" class="w-4 h-4 text-slate-300"></i></div>
-            <div><div class="text-2xl font-bold text-slate-200 font-mono tracking-tight" id="stat-uncertain">0 (0%)</div>
+            <div><div class="text-2xl font-bold text-slate-200 font-mono tracking-tight" id="stat-uncertain" data-loading-value>—</div>
             <div class="text-[11px] text-slate-400 mt-1">Weak or conflicting signals</div></div>
           </div>
           <!-- KPI 5: Detection Confidence -->
@@ -400,7 +400,7 @@
                 <button type="button" id="topology-list-btn" class="filter-pill" data-action="topologyView" data-args='["list"]' aria-pressed="false">List</button>
               </div>
             </div>
-            <div id="topology-map" class="topology-map" role="group" aria-label="Isometric logical topology map"></div>
+            <div id="topology-map" class="topology-map" role="group" aria-label="Isometric logical topology map"><div class="topology-empty">Loading sessions…</div></div>
             <div id="topology-list" class="topology-list hidden"></div>
             <div class="severity-legend" aria-label="Severity legend">
               <span><b class="sev sev-critical" aria-hidden="true">▲</b> Critical ≥85</span>
@@ -417,7 +417,7 @@
               </div>
               <button type="button" id="incident-new-pill" class="incident-new-pill hidden" data-action="applyPendingIncidents" data-args="[]"></button>
             </div>
-            <div id="incident-queue" class="incident-queue" tabindex="0" aria-label="Incident queue"></div>
+            <div id="incident-queue" class="incident-queue" tabindex="0" aria-label="Incident queue"><div class="incident-empty">Loading sessions…</div></div>
           </section>
         </div>
 
@@ -433,7 +433,7 @@
               <button type="button" class="filter-pill" data-traffic-filter="UNCERTAIN">Uncertain</button>
             </div>
             <div class="text-xs text-slate-400 font-mono">
-              Human: <span id="stat-human" class="text-emerald-400 font-semibold">0 (0%)</span>
+              Human: <span id="stat-human" data-loading-value class="text-emerald-400 font-semibold">—</span>
             </div>
           </div>
 
@@ -469,7 +469,7 @@
                 <canvas id="chart-distribution" role="img" aria-label="Traffic breakdown by verdict class chart"></canvas>
                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                   <span class="text-[10px] font-mono uppercase text-slate-400">Total</span>
-                  <span id="donut-total-count" class="text-lg font-bold font-mono text-white">0</span>
+                  <span id="donut-total-count" data-loading-value class="text-lg font-bold font-mono text-white">—</span>
                 </div>
               </div>
               <!-- Proportional Stacked Bar -->
@@ -482,23 +482,23 @@
               </div>
               <div class="pt-2 border-t border-slate-700/50 grid grid-cols-5 gap-2 text-center text-xs">
                 <div>
-                  <div class="text-emerald-400 font-bold font-mono" id="dist-human-val">0%</div>
+                  <div class="text-emerald-400 font-bold font-mono" id="dist-human-val" data-loading-value>—</div>
                   <div class="text-slate-400 text-[10px]">Human</div>
                 </div>
                 <div>
-                  <div class="text-red-400 font-bold font-mono" id="dist-bot-val">0%</div>
+                  <div class="text-red-400 font-bold font-mono" id="dist-bot-val" data-loading-value>—</div>
                   <div class="text-slate-400 text-[10px]">Bots</div>
                 </div>
                 <div>
-                  <div class="text-amber-400 font-bold font-mono" id="dist-agent-val">0%</div>
+                  <div class="text-amber-400 font-bold font-mono" id="dist-agent-val" data-loading-value>—</div>
                   <div class="text-slate-400 text-[10px]">AI Agents</div>
                 </div>
                 <div>
-                  <div class="text-slate-300 font-bold font-mono" id="dist-uncertain-val">0%</div>
+                  <div class="text-slate-300 font-bold font-mono" id="dist-uncertain-val" data-loading-value>—</div>
                   <div class="text-slate-400 text-[10px]">Uncertain</div>
                 </div>
                 <div>
-                  <div class="text-violet-300 font-bold font-mono" id="dist-other-val">0%</div>
+                  <div class="text-violet-300 font-bold font-mono" id="dist-other-val" data-loading-value>—</div>
                   <div class="text-slate-400 text-[10px]">Other</div>
                 </div>
               </div>
@@ -639,7 +639,7 @@
                 </tr>
               </thead>
               <tbody id="sessions-table-tbody" class="divide-y divide-slate-800/70 text-slate-300">
-                <tr><td colspan="8" class="py-8 text-center text-slate-500">No session telemetry found.</td></tr>
+                <tr><td colspan="8" class="py-8 text-center text-slate-500">Loading sessions…</td></tr>
               </tbody>
             </table>
           </div>
@@ -2034,9 +2034,9 @@
   </div>
 
   <!-- SOC UI Helpers + Theme Toggle + Constellation + Card Glow + Command Palette -->
-  <script src="/static/dashboard-boot.js?v=3"></script>
+  <script defer src="/static/dashboard-boot.js?v=4"></script>
 
   <!-- Dashboard JavaScript -->
-  <script src="/static/dashboard.js?v=20261227b"></script>
+  <script defer src="/static/dashboard.js?v=20261227c"></script>
 </body>
 </html>

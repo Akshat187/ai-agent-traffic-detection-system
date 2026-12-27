@@ -1476,7 +1476,6 @@ class MetricsRegistry:
             or stale_workers > 0
             or warning_workers > 0
             or spool_util_pct >= float(settings.SPOOL_CRITICAL_PCT)
-            or spool_dropped > 0
             or delivery_lag_seconds >= float(settings.WS_DELIVERY_LAG_CRITICAL_SECONDS)
         ):
             realtime_state = (
@@ -1532,7 +1531,7 @@ class MetricsRegistry:
                 if (workers_count == 0 or not worker_requirement_met)
                 else "warning"
             )
-        elif warning_workers > 0 or worker_summary["processing_failures_total"] > 0:
+        elif warning_workers > 0:
             workers_health_level = "warning"
         elif workers_count > 0:
             workers_health_level = "healthy"
@@ -1542,9 +1541,6 @@ class MetricsRegistry:
         if (
             not spool_write_healthy
             or spool_util_pct >= float(settings.SPOOL_CRITICAL_PCT)
-            or spool_dropped > 0
-            or spool_overflows > 0
-            or spool_write_failures > 0
         ):
             spool_health_level = "critical"
         elif (
@@ -1691,6 +1687,13 @@ class MetricsRegistry:
             "raw_counters": counters,
         }
 
+    _cumulative_alert_seen: Dict[str, int] = {}
+
+    def _cumulative_increased(self, key: str, total: int) -> bool:
+        previous = self._cumulative_alert_seen.get(key)
+        self._cumulative_alert_seen[key] = total
+        return previous is not None and total > previous
+
     def evaluate_operational_conditions(
         self,
         snapshot: Optional[Dict[str, Any]] = None,
@@ -1777,7 +1780,10 @@ class MetricsRegistry:
         else:
             alert_manager.resolve_alert("worker:stale")
 
-        if int(snap.get("worker_processing_failures_total", 0)) > 0:
+        if self._cumulative_increased(
+            "worker:processing_failure",
+            int(snap.get("worker_processing_failures_total", 0)),
+        ):
             alert_manager.emit_alert(
                 alert_key="worker:processing_failure",
                 severity="warning",
@@ -1790,6 +1796,9 @@ class MetricsRegistry:
                     )
                 },
             )
+
+        else:
+            alert_manager.resolve_alert("worker:processing_failure")
 
         # 4. Spool utilization & overflow
         spool_pct = float(rt_info.get("spool_utilization_pct", 0.0))
@@ -1845,6 +1854,8 @@ class MetricsRegistry:
                     ),
                 },
             )
+        else:
+            alert_manager.resolve_alert("spool:write_failure")
         if bool(rt_info.get("spool_persistent_required", False)) and not bool(
             rt_info.get("spool_persistent_configured", False)
         ):
@@ -1867,9 +1878,11 @@ class MetricsRegistry:
         else:
             alert_manager.resolve_alert("spool:ephemeral_storage")
 
-        if int(rt_info.get("spool_dropped", 0)) > 0 or int(
-            rt_info.get("spool_overflow_count", 0)
-        ) > 0:
+        if self._cumulative_increased(
+            "spool:overflow",
+            int(rt_info.get("spool_dropped", 0))
+            + int(rt_info.get("spool_overflow_count", 0)),
+        ):
             alert_manager.emit_alert(
                 alert_key="spool:overflow",
                 severity="critical",
@@ -1884,6 +1897,9 @@ class MetricsRegistry:
                     "spool_capacity": int(rt_info.get("spool_capacity", 0)),
                 },
             )
+
+        else:
+            alert_manager.resolve_alert("spool:overflow")
 
         # 5. WebSocket delivery lag
         lag_sec = float(rt_info.get("delivery_lag_seconds", 0.0))
