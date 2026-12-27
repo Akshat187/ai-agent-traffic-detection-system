@@ -16,11 +16,11 @@ Exit behaviour (no silent OK):
   --strict.
 - "OK" is printed only when there are no errors and no warnings.
 
-Known legacy state: frozen data/test still carries
-is_synthetic=False and no subtype field (data/benchmarks provenance
-was repaired 17 Dec 2026), and the synthetic splits contain
-UA/platform and duration anomalies, so this validator exits 1
-on the current dataset. Frozen data is never modified by this script.
+Frozen data/test raw files retain legacy labels; the versioned
+data/test_provenance_overlay.json corrects effective provenance in
+this validator and dataset loaders without modifying frozen files.
+Synthetic splits still contain UA/platform and duration anomalies,
+so this validator exits 1 on the current dataset.
 
 Usage:
     python scripts/validate_dataset.py [--data-dir DIR] [--json] [--strict]
@@ -36,9 +36,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
 from packages.detection.dataset_splits import (
+    apply_provenance_overlay,
     CLASS_DIRS,
     CLASSES,
     extract_subtype,
+    load_provenance_overlay,
     normalize_class_label,
     provenance_errors,
 )
@@ -50,7 +52,7 @@ DEFAULT_SPLITS = ["benchmarks", "dev", "test", "real/dev", "real/test"]
 EXPECTED_OVERLAP = {frozenset(("benchmarks", "test"))}
 # Split-level provenance expectation: synthetic splits must contain only
 # is_synthetic=True traces, real splits only is_synthetic=False traces
-# (human data, when collected, belongs under data/real/ per DATASET.md).
+# (human data, when collected, belongs under data/real/ per docs/DATASET.md).
 EXPECTED_SYNTHETIC = {
     "benchmarks": True, "dev": True, "test": True,
     "real/dev": False, "real/test": False,
@@ -131,6 +133,7 @@ def _load_split(split_dir):
         files = [f for f in sorted(split_dir.rglob("*.json"))
                  if f.name not in _SKIP_FILES]
     traces, errors = [], []
+    overlay = load_provenance_overlay(split_dir)
     for path in files:
         try:
             with open(path, "r", encoding="utf-8") as fp:
@@ -141,7 +144,7 @@ def _load_split(split_dir):
         if not isinstance(data, dict):
             errors.append(f"{path.name}: trace JSON is not an object")
             continue
-        traces.append(data)
+        traces.append(apply_provenance_overlay(data, split_dir, path, overlay))
     return traces, errors
 
 

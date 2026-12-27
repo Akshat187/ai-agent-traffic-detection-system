@@ -6,7 +6,7 @@ typing timing in your browser and asks SentinelTrace for a verdict. It does
 not read passwords.
 
 > Website owners who want to protect their own site still use the hosted
-> `sentinel.js` script tag (see `../EMBED.md`), because visitors will not
+> `sentinel.js` script tag (see `../docs/EMBED.md`), because visitors will not
 > install an extension. This extension is for testing and demos.
 
 ## Install (2 minutes)

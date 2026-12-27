@@ -10,7 +10,7 @@ on `main` (`fde0e94`).
 | :--- | ---: | :--- | :--- |
 | `data/benchmarks/` | 600 | 200/class | Simulator-generated; provenance repaired 17 Dec 2026 (`is_synthetic=True`, `subtype` derived from recorded `data_source`) |
 | `data/dev/` | 360 | 120/class, 18 subtypes | Simulator, correctly marked `is_synthetic=True` |
-| `data/test/` | 300 | 100/class | Frozen (SHA-256 manifest, 301 files incl. metadata); **subset of `data/benchmarks/`** (300/300 session overlap), still carries the legacy provenance defect (frozen, not rewritten) |
+| `data/test/` | 300 | 100/class | Frozen (SHA-256 manifest, 301 files incl. metadata); **subset of `data/benchmarks/`** (300/300 session overlap), raw files retain legacy labels; effective provenance corrected by `data/test_provenance_overlay.json` (frozen files/hashes not rewritten) |
 | `data/real/dev/` | 46 | Traditional Automation only, 10 runners | Real browser captures, no anomalies found |
 | `data/real/test/` | 15 | Traditional Automation only, 10 runners | Frozen real captures |
 | `data/external/` | Balabit mouse CSVs, HF keystroke/Lumos | Human/agent reference data, opt-in training only (`--include-external`) |
@@ -25,8 +25,9 @@ session/visitor overlap — reporting benchmarks↔test as expected, not
 as independent-holdout evidence — and the training corpus against
 every eval split, including benchmarks, for visitor and exact
 feature-vector overlap. Empty/missing splits fail that audit, and
-`scripts/validate_dataset.py` currently exits 1 on the legacy
-provenance defects and synthetic-split anomalies above.
+`scripts/validate_dataset.py` currently exits 1 on the
+synthetic-split anomalies above; effective test provenance is corrected
+by the overlay described below.
 
 ## Honest limits
 
@@ -84,3 +85,16 @@ untouched). UA/duration anomalies
 remain validator errors: they require regenerated synthetic data, not
 label edits. Real HUMAN/AGENTIC_AI traces still do not exist; the
 collection protocol above remains unexecuted.
+
+## Frozen-test provenance overlay
+
+`data/test_provenance_overlay.json` (schema version 1) records, for every
+frozen synthetic test trace, its relative path, session ID, raw SHA-256,
+effective `is_synthetic=True`, and subtype derived from the recorded
+`data_source` (`benchmark_<subtype>`). It lives outside `data/test/` so the
+frozen manifest and all 301 raw files remain byte-for-byte unchanged.
+`load_traces_from_dir()` and `scripts/validate_dataset.py` apply it only
+when path, session ID, synthetic `data_source`, and legacy raw flag match;
+the loaded trace keeps `_raw_is_synthetic=False` and
+`_provenance_overlay` metadata for auditability. Directly reading a raw
+JSON file still shows the legacy field, so consumers must use the loader.

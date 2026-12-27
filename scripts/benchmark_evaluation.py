@@ -254,7 +254,7 @@ def generate_markdown_report(
     total, accuracy, ml_accuracy, macro_f1, ece, brier, lat_mean, lat_p95,
     per_class, confusion, profile_results, threshold_acc, conflicts,
     provenance_label, synth_count, real_count,
-    md_path: Path = BASE_DIR / "BENCHMARK.md",
+    md_path: Path = BASE_DIR / "docs" / "BENCHMARK.md",
     split: str = "dev",
 ):
     conf_table = "| True \\ Pred | " + " | ".join(CLASSES) + " |\n"
@@ -323,19 +323,19 @@ def generate_markdown_report(
             pass
 
     # Honest per-split framing: regeneration must not restore claims the
-    # Phase 6 audit disproved (see DATASET.md).
+    # Phase 6 audit disproved (see docs/DATASET.md).
     split_note = {
         "dev": "training seeds excluded; same simulator family as training — not a real-world holdout",
         "test": "frozen; subset of the data/benchmarks pool — not an independent holdout",
         "benchmarks": "legacy simulator pool containing the frozen test subset — not an independent holdout",
         "real_dev": "real browser automation only; no verified real-human traces",
         "real_test": "frozen real browser automation only; no verified real-human traces",
-    }.get(split, "see DATASET.md for split provenance and limits")
+    }.get(split, "see docs/DATASET.md for split provenance and limits")
     if split in ("real_dev", "real_test"):
         provenance_paragraph = (
             "Real traces are browser automation captures "
             "(`TRADITIONAL_AUTOMATION` only); no verified real-human or "
-            "live agentic-AI traces exist yet (see `DATASET.md`).")
+            "live agentic-AI traces exist yet (see `docs/DATASET.md`).")
     else:
         provenance_paragraph = (
             "Dev-split and `data/benchmarks/` synthetic traces are marked "
@@ -400,7 +400,7 @@ This report records SentinelTrace performance on the `{split}` split (`{provenan
 
 ## 4. Leakage Audit Progression & Real-World Validation Summary
 
-- **Bug #1 & #2 (Data Leakage & Synthetic Labeling)**: `_bootstrap_ml()`, `train_model.py`, and `retrain_model.py` no longer ingest benchmark/dev/test splits during training. Dev-split and `data/benchmarks/` synthetic traces are marked `is_synthetic=True` with a recorded `subtype` (benchmarks provenance repaired 17 Dec 2026); frozen `data/test/` traces are simulator-generated but still carry `is_synthetic=False` and no `subtype` field (known provenance defect, Phase 6 — frozen data is not rewritten; `scripts/validate_dataset.py` still fails on it and on synthetic-split anomalies), and frozen `data/test/` is SHA-256 locked (`301` files).
+- **Bug #1 & #2 (Data Leakage & Synthetic Labeling)**: `_bootstrap_ml()`, `train_model.py`, and `retrain_model.py` no longer ingest benchmark/dev/test splits during training. Dev-split and `data/benchmarks/` synthetic traces are marked `is_synthetic=True` with a recorded `subtype` (benchmarks provenance repaired 17 Dec 2026); frozen `data/test/` traces (raw files) retain legacy labels, while `data/test_provenance_overlay.json` corrects effective provenance in loaders/validators without rewriting frozen files; `scripts/validate_dataset.py` still fails on synthetic-split anomalies, and frozen `data/test/` is SHA-256 locked (`301` files).
 - **Bug #3 & #4 (Real-World Alignment & Feature Validation)**: Vetted `50`-feature `ExtraTrees` classifier with normalized kinematics, browser-realistic `>=20ms` cursor sampling bounds, exponential `key_uniformity_score = exp(-3 * CV)`, `effective_key_hold_ms`, `scroll_velocity_cv`, and trust/presence flags.
 
 | Audit Milestone / Split | Layer-2 ML Acc | 5-Layer Engine Acc | Notes |
@@ -410,7 +410,7 @@ This report records SentinelTrace performance on the `{split}` split (`{provenan
 | Frozen real bots (`data/real/test`) | **{real_test_str}** | **{real_test_str}** | SHA-256 frozen split across all 10 automation runners (`TRADITIONAL_AUTOMATION` only, small n) |
 | {loso_label} (`data/loso_report.json`) | **{loso_ml_str}** | **{loso_eng_str}** | Evaluated strictly holding out each behavioral subtype during training |
 
-> **Honest Dataset Limitation**: Persistent `data/real/dev/` (`46` traces) and frozen `data/real/test/` (`15` traces) contain verified real browser automation (`TRADITIONAL_AUTOMATION`) captures across 10 frameworks. No verified real-human traces exist yet, so human false-positive rates are unmeasured; IRB/study-consented `/visitor/study` human volunteers (`VERIFIED`) and live third-party `AGENTIC_AI` browser captures (requiring external LLM API keys) remain open collection tracks. See `DATASET.md`.
+> **Honest Dataset Limitation**: Persistent `data/real/dev/` (`46` traces) and frozen `data/real/test/` (`15` traces) contain verified real browser automation (`TRADITIONAL_AUTOMATION`) captures across 10 frameworks. No verified real-human traces exist yet, so human false-positive rates are unmeasured; IRB/study-consented `/visitor/study` human volunteers (`VERIFIED`) and live third-party `AGENTIC_AI` browser captures (requiring external LLM API keys) remain open collection tracks. See `docs/DATASET.md`.
 
 ---
 
@@ -420,7 +420,7 @@ This report records SentinelTrace performance on the `{split}` split (`{provenan
 # Check leakage & class/task/subtype balance
 python scripts/check_leakage.py
 python scripts/check_balance.py
-python scripts/validate_dataset.py  # currently exits 1: legacy provenance/anomaly defects (see DATASET.md)
+python scripts/validate_dataset.py  # currently exits 1: synthetic-split anomalies (see docs/DATASET.md)
 
 # Evaluate synthetic dev split, frozen synthetic test split, real browser traces & full research suite
 python scripts/benchmark_evaluation.py --split dev
@@ -447,7 +447,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--report",
         type=Path,
-        default=BASE_DIR / "BENCHMARK.md",
+        default=BASE_DIR / "docs" / "BENCHMARK.md",
         help="Destination markdown report path.",
     )
     parser.add_argument("--no-report", action="store_true", help="Print stdout metrics only.")

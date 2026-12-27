@@ -49,7 +49,7 @@ def test_verify_email_shows_all_ownership_methods():
 
 
 def test_docs_match_code():
-    api = (ROOT / "API.md").read_text()
+    api = (ROOT / "docs" / "API.md").read_text()
     readme = (ROOT / "README.md").read_text()
     ack = [line for line in api.splitlines() if "/acknowledge" in line]
     assert ack and "system.health.write" in ack[0]

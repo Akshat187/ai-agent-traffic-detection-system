@@ -42,7 +42,7 @@ def test_production_compose_mounts_data_volume_with_bootstrap():
 
 
 def test_deployment_docs_name_the_spool_failure_mode():
-    docs = (ROOT / "DEPLOYMENT.md").read_text()
+    docs = (ROOT / "docs" / "DEPLOYMENT.md").read_text()
     assert "docker-compose.production.yml" in docs
     assert "spool: degraded" in docs
 
