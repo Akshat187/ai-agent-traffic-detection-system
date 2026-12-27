@@ -424,6 +424,88 @@ def _merge_chunks(chunks: List[TelemetryChunk]) -> Tuple[Dict[str, List], Dict[s
     return merged, browser_signals
 
 
+def _journey_evaluation_events(
+    db: DBSession,
+    rec: SessionRecord,
+    current_events: Dict[str, List],
+) -> Tuple[Dict[str, List], int, float, float]:
+    """Merge prior page visits from the same tab journey for classification.
+
+    A session row remains one page visit. Navigation/reload deliberately
+    creates a new session_id, but judging each short page alone loses the
+    planning/scroll evidence accumulated earlier in the same visit to the
+    site. Only exact site + visitor + journey matches are used; when the
+    current tab is known, prior rows must carry the same tab_id. This keeps
+    tenant, visitor, and duplicate-tab isolation intact and needs no schema
+    or API change. Raw telemetry storage remains page-visit-only.
+    """
+    if (not rec.journey_id or not rec.visitor_id or not rec.start_time
+            or not rec.previous_visit_id):
+        return current_events, 1, float(rec.start_time or 0), float(rec.active_ms or 0)
+
+    # Follow only the explicit previous-visit chain. A reused/stale
+    # journey_id alone must never merge unrelated page visits.
+    # SDK timestamps are epoch milliseconds; tolerate legacy epoch seconds.
+    window = 30 * 60 * 1000 if float(rec.start_time) > 10_000_000_000 else 30 * 60
+    prior_visits = []
+    seen = {rec.session_id}
+    next_id = rec.previous_visit_id
+    while next_id and next_id not in seen and len(prior_visits) < 12:
+        seen.add(next_id)
+        visit = db.query(SessionRecord).filter(
+            SessionRecord.session_id == next_id,
+            SessionRecord.site_id == rec.site_id,
+            SessionRecord.visitor_id == rec.visitor_id,
+            SessionRecord.journey_id == rec.journey_id,
+            SessionRecord.start_time.isnot(None),
+            SessionRecord.start_time <= rec.start_time,
+            SessionRecord.start_time >= float(rec.start_time) - window,
+        ).first()
+        if visit is None or (rec.tab_id and visit.tab_id != rec.tab_id):
+            break
+        prior_visits.append(visit)
+        next_id = visit.previous_visit_id
+    if not prior_visits:
+        return current_events, 1, float(rec.start_time), float(rec.active_ms or 0)
+
+    prior_visits = list(reversed(prior_visits))
+    earliest_start = min(float(v.start_time) for v in prior_visits)
+    merged: Dict[str, List] = {k: [] for k in _EVENT_KEYS}
+    active_ms = float(rec.active_ms or 0)
+
+    for visit in prior_visits:
+        chunks = (
+            db.query(TelemetryChunk)
+            .filter(TelemetryChunk.session_id == visit.session_id)
+            .order_by(TelemetryChunk.seq)
+            .all()
+        )
+        visit_events, _signals = _merge_chunks(chunks[-60:])
+        offset = float(visit.start_time) - earliest_start
+        # Event t values are page-relative milliseconds. Legacy start_time
+        # in seconds needs the offset converted to milliseconds.
+        if float(rec.start_time) <= 10_000_000_000:
+            offset *= 1000
+        for key in _EVENT_KEYS:
+            for event in visit_events[key]:
+                copied = dict(event)
+                copied["t"] = float(copied.get("t", 0) or 0) + offset
+                merged[key].append(copied)
+        active_ms += float(visit.active_ms or 0)
+
+    current_offset = float(rec.start_time) - earliest_start
+    if float(rec.start_time) <= 10_000_000_000:
+        current_offset *= 1000
+    for key in _EVENT_KEYS:
+        for event in current_events[key]:
+            copied = dict(event)
+            copied["t"] = float(copied.get("t", 0) or 0) + current_offset
+            merged[key].append(copied)
+        merged[key].sort(key=lambda e: float(e.get("t", 0) or 0))
+
+    return merged, len(prior_visits) + 1, earliest_start, active_ms
+
+
 def _response_from_record(rec: SessionRecord, **flags) -> Dict[str, Any]:
     v = rec.verdict
     return dict(
@@ -616,23 +698,37 @@ def ingest_chunk(
     # Bound evaluation chunks to keep ingest time low for long sessions (P9 fix)
     eval_chunks = chunks[-60:] if len(chunks) > 60 else chunks
     merged, browser_signals = _merge_chunks(eval_chunks)
+    # Classification is journey-aware; stored raw telemetry below remains
+    # this page visit only, so detail/replay data is not duplicated.
+    eval_events, journey_visit_count, journey_start, journey_active_ms = (
+        _journey_evaluation_events(db, rec, merged)
+    )
+    journey_duration_ms = rec.duration_ms
+    if rec.end_time and journey_start:
+        scale = 1 if float(rec.end_time) > 10_000_000_000 else 1000
+        journey_duration_ms = max(
+            float(rec.duration_ms or 0),
+            (float(rec.end_time) - journey_start) * scale,
+        )
 
     max_eval_mouse = 2000
-    eval_mouse = merged["mouse_events"][-max_eval_mouse:] if len(merged["mouse_events"]) > max_eval_mouse else merged["mouse_events"]
+    eval_mouse = eval_events["mouse_events"][-max_eval_mouse:] if len(eval_events["mouse_events"]) > max_eval_mouse else eval_events["mouse_events"]
 
     session_dict: Dict[str, Any] = dict(
         session_id=sid,
+        journey_id=rec.journey_id,
+        journey_visit_count=journey_visit_count,
         task=rec.task,
-        start_time=rec.start_time,
+        start_time=journey_start or rec.start_time,
         end_time=rec.end_time,
-        duration_ms=rec.duration_ms,
-        active_duration_ms=rec.active_ms,
+        duration_ms=journey_duration_ms,
+        active_duration_ms=journey_active_ms,
         browser_signals=browser_signals,
         mouse_events=eval_mouse,
-        keyboard_events=merged["keyboard_events"][-1000:],
-        scroll_events=merged["scroll_events"][-1000:],
-        click_events=merged["click_events"][-500:],
-        task_actions=merged["task_actions"][-500:],
+        keyboard_events=eval_events["keyboard_events"][-1000:],
+        scroll_events=eval_events["scroll_events"][-1000:],
+        click_events=eval_events["click_events"][-500:],
+        task_actions=eval_events["task_actions"][-500:],
     )
     features = extract_all_features(session_dict)
 
@@ -697,7 +793,7 @@ def ingest_chunk(
     rec.risk_score = verdict["risk_score"]
     rec.model_version = verdict.get("model_version", MODEL_VERSION)
     rec.feature_schema_version = FEATURE_SCHEMA_VERSION
-    rec.data_quality = _data_quality(merged, payload.is_synthetic)
+    rec.data_quality = _data_quality(eval_events, payload.is_synthetic)
 
     _insert_ignore(db, VerdictHistory, dict(
         session_id=sid,
@@ -705,8 +801,9 @@ def ingest_chunk(
         label=verdict["final_verdict"],
         confidence=verdict["confidence"],
         risk_score=verdict["risk_score"],
-        event_count=sum(len(v) for v in merged.values()),
+        event_count=sum(len(v) for v in eval_events.values()),
         evidence={
+            "journey_visit_count": journey_visit_count,
             "contributing": verdict.get("contributing_signals", []),
             "counter": verdict.get("counter_signals", []),
             "l5_status": verdict.get("l5_status"),
@@ -740,6 +837,7 @@ def ingest_chunk(
         human_explanation=verdict.get("human_explanation", ""),
         model_version=verdict.get("model_version", MODEL_VERSION),
         active_duration_ms=rec.active_ms,
+        journey_visit_count=journey_visit_count,
         seq=seq,
         last_seq=rec.last_seq,
         gap=bool(gap),
