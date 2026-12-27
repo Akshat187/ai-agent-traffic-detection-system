@@ -156,10 +156,59 @@ def assert_not_frozen_test(path: Path, action: str = "access") -> None:
         )
 
 
+def provenance_overlay_path(split_dir: Path) -> Path:
+    """Overlay lives beside (never inside) a frozen split directory."""
+    return split_dir.parent / f"{split_dir.name}_provenance_overlay.json"
+
+
+def load_provenance_overlay(split_dir: Path) -> Dict[str, Dict[str, Any]]:
+    path = provenance_overlay_path(split_dir)
+    if not path.is_file():
+        return {}
+    with open(path, "r", encoding="utf-8") as fp:
+        overlay = json.load(fp)
+    if overlay.get("schema_version") != 1:
+        raise ValueError(f"Unsupported provenance overlay schema: {path}")
+    return {entry["path"]: entry for entry in overlay.get("entries", [])}
+
+
+def apply_provenance_overlay(
+    trace: Dict[str, Any], split_dir: Path, trace_path: Path,
+    overlay: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Correct effective provenance without modifying a frozen raw trace.
+
+    Applies only on an exact path/session/source/legacy-flag match, so an
+    overlay can never relabel an unrelated or real trace.
+    """
+    entries = load_provenance_overlay(split_dir) if overlay is None else overlay
+    try:
+        rel = trace_path.resolve().relative_to(split_dir.resolve()).as_posix()
+    except ValueError:
+        return trace
+    entry = entries.get(rel)
+    if not entry:
+        return trace
+    if (
+        entry.get("session_id") != trace.get("session_id")
+        or entry.get("raw_is_synthetic") is not trace.get("is_synthetic")
+        or classify_data_source(trace.get("data_source")) != "synthetic"
+        or entry.get("is_synthetic") is not True
+    ):
+        return trace
+    corrected = dict(trace)
+    corrected["_raw_is_synthetic"] = trace.get("is_synthetic")
+    corrected["is_synthetic"] = True
+    corrected["subtype"] = entry.get("subtype") or extract_subtype(trace)
+    corrected["_provenance_overlay"] = "schema_version=1"
+    return corrected
+
+
 def load_traces_from_dir(split_dir: Path) -> List[Dict[str, Any]]:
     """Loads all session JSON traces from class subdirectories (or recursive JSON traces)."""
     if not split_dir.exists():
         return []
+    overlay = load_provenance_overlay(split_dir)
 
     traces: List[Dict[str, Any]] = []
     seen_paths = set()
@@ -172,6 +221,7 @@ def load_traces_from_dir(split_dir: Path) -> List[Dict[str, Any]]:
             seen_paths.add(f.resolve())
             with open(f, "r", encoding="utf-8") as fp:
                 data = json.load(fp)
+            data = apply_provenance_overlay(data, split_dir, f, overlay)
             data.setdefault("_source_path", str(f))
             traces.append(data)
 
@@ -185,6 +235,7 @@ def load_traces_from_dir(split_dir: Path) -> List[Dict[str, Any]]:
             with open(f, "r", encoding="utf-8") as fp:
                 data = json.load(fp)
             if isinstance(data, dict) and "session_id" in data:
+                data = apply_provenance_overlay(data, split_dir, f, overlay)
                 data.setdefault("_source_path", str(f))
                 traces.append(data)
 

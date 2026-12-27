@@ -925,7 +925,7 @@ def validate_deployment_config(env=None, *, production=None) -> dict:
     if production and database_url.startswith("sqlite"):
         warnings.append(
             "DATABASE_URL is SQLite in production: only acceptable on a "
-            "persistent volume with scheduled backups (see DEPLOYMENT.md)")
+            "persistent volume with scheduled backups (see docs/DEPLOYMENT.md)")
     if production:
         from urllib.parse import urlsplit as _urlsplit
         _db = env.get("DATABASE_URL", "").strip()

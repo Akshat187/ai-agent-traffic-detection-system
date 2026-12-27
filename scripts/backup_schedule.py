@@ -2,7 +2,7 @@
 
 Designed to be invoked by an external scheduler (Railway cron service,
 systemd timer, or cron) -- it does not daemonise or schedule itself.
-See DEPLOYMENT.md "Backup schedule" for wiring examples.
+See docs/DEPLOYMENT.md "Backup schedule" for wiring examples.
 
 Safety properties:
   - Refuses to run without BACKUP_DIR set (never guesses a location).
