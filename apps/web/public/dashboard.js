@@ -16,6 +16,7 @@ let selectedSite = "ALL";
 let selectedSource = "ALL";
 let selectedRange = "24h";
 let overviewFetchToken = 0;
+let overviewLoadedScope = null; // scope key of last painted stats; null = nothing loaded yet
 let liveFeedPaused = false;
 let sessionsFetchToken = 0;
 function refreshAll(){ if(typeof fetchOverviewStats==="function") fetchOverviewStats(); if(typeof fetchSessions==="function") fetchSessions(); }
@@ -1082,17 +1083,70 @@ function setOverviewStale(message) {
   el.classList.toggle("hidden", !message);
 }
 
+// Overview loading state: until stats for the *current* site/source/range
+// scope have loaded, show an em dash + skeleton pulse — never a fabricated
+// 0 (a real empty result still paints 0 after a successful fetch). Polls for
+// the same scope keep the last values instead of flickering back to loading.
+const OVERVIEW_VALUE_IDS = ["stat-total", "stat-agent", "stat-bot", "stat-uncertain",
+  "stat-human", "donut-total-count", "dist-human-val", "dist-bot-val",
+  "dist-agent-val", "dist-uncertain-val", "dist-other-val",
+  "attn-highrisk", "attn-uncertain"];
+function overviewScopeKey() { return `${selectedSite}|${selectedSource}|${selectedRange}`; }
+function setOverviewLoading(loading, clearValues = false) {
+  const section = document.getElementById("tab-overview");
+  if (section) {
+    section.classList.toggle("is-loading", loading);
+    section.setAttribute("aria-busy", loading ? "true" : "false");
+  }
+  if (!clearValues) return;
+  for (const id of OVERVIEW_VALUE_IDS) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = "—";
+  }
+  const delta = document.getElementById("stat-total-delta");
+  if (delta) { delta.textContent = "Loading sessions…"; delta.className = "text-[11px] text-slate-400 mt-1 font-medium"; }
+  for (const id of ["prop-bar-human", "prop-bar-bot", "prop-bar-agent", "prop-bar-uncertain", "prop-bar-other"]) {
+    const bar = document.getElementById(id);
+    if (bar) bar.style.width = "0%";
+  }
+  const map = document.getElementById("topology-map");
+  if (map) map.innerHTML = '<div class="topology-empty">Loading sessions…</div>';
+  const queue = document.getElementById("incident-queue");
+  if (queue) queue.innerHTML = '<div class="incident-empty">Loading sessions…</div>';
+  const tbody = document.getElementById("overview-recent-tbody");
+  if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-500">Loading incoming telemetry...</td></tr>';
+  // Drop the previous scope's chart series so they are not read as current.
+  if (distributionChart) { distributionChart.data.datasets[0].data = [0, 0, 0, 0, 0]; distributionChart.update("none"); }
+  if (timelineChart) { timelineChart.data.labels = []; timelineChart.data.datasets.forEach(d => { d.data = []; }); timelineChart.update("none"); }
+}
+function setOverviewLoadFailed(scopeKey, message) {
+  setOverviewLoading(false);
+  if (overviewLoadedScope === scopeKey) {
+    setOverviewStale(`${message} — showing last loaded values`);
+  } else {
+    // Nothing valid for this scope yet: keep the em dashes, do not claim
+    // last-loaded values exist. The 15s poll retries automatically.
+    setOverviewStale(`${message} — retrying automatically`);
+    const delta = document.getElementById("stat-total-delta");
+    if (delta) { delta.textContent = "Stats unavailable — retrying…"; delta.className = "text-[11px] text-amber-400 mt-1 font-medium"; }
+  }
+}
+
 // Fetch Overview Stats
 async function fetchOverviewStats() {
   const token = ++overviewFetchToken;
+  const scopeKey = overviewScopeKey();
+  if (scopeKey !== overviewLoadedScope) setOverviewLoading(true, true);
   try {
     const url = `/api/v1/stats/overview${buildFilterQuery({ range: selectedRange })}`;
 
     const res = await apiFetch(url);
     if (token !== overviewFetchToken) return; // superseded by a newer request
-    if (!res.ok) { setOverviewStale(`Stats unavailable (HTTP ${res.status}) — showing last loaded values`); return; }
+    if (!res.ok) { setOverviewLoadFailed(scopeKey, `Stats unavailable (HTTP ${res.status})`); return; }
     const data = await res.json();
     if (token !== overviewFetchToken) return;
+    overviewLoadedScope = scopeKey;
+    setOverviewLoading(false);
     setOverviewStale("");
 
     document.getElementById("stat-total").textContent = data.total_sessions || 0;
@@ -1197,7 +1251,7 @@ async function fetchOverviewStats() {
     fetchFeedbackStats();
   } catch (err) {
     console.warn("Failed to fetch stats:", err);
-    if (token === overviewFetchToken) setOverviewStale("Stats refresh failed — showing last loaded values");
+    if (token === overviewFetchToken) setOverviewLoadFailed(scopeKey, "Stats refresh failed");
   }
 }
 
@@ -1934,6 +1988,7 @@ window.addEventListener("popstate", function (event) {
 
 // Chart Initializations
 function initCharts() {
+  if (typeof Chart === "undefined") return; // vendor failed: stats still paint
   const isLight = document.documentElement.classList.contains("light");
   const gridColor = isLight ? "rgba(15, 23, 42, 0.07)" : "rgba(148, 163, 184, 0.08)";
   const tickColor = isLight ? "#475569" : "#94A3B8";
@@ -1963,6 +2018,8 @@ function initCharts() {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: false,
+        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
         interaction: { mode: "index", intersect: false },
         plugins: { 
           legend: { 
@@ -1999,6 +2056,8 @@ function initCharts() {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: false,
+        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
         plugins: { legend: { display: false } },
         cutout: "74%"
       }
@@ -2022,6 +2081,8 @@ function initCharts() {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: false,
+        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
         plugins: { legend: { display: false } },
         scales: {
           x: { grid: { display: false }, ticks: { color: tickColor, font: { family: "'JetBrains Mono', monospace", size: 10 } } },

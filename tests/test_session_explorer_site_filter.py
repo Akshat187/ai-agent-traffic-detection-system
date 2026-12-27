@@ -115,4 +115,4 @@ def test_explorer_detail_header_shows_site():
     assert 'id="explorer-session-site"' in HTML
     assert "explorerSiteLabel(detail.session.site_id)" in JS
     # Cache-bust so browsers pick up the fixed dashboard.js after deploy.
-    assert "dashboard.js?v=20261227b" in HTML
+    assert "dashboard.js?v=20261227c" in HTML
