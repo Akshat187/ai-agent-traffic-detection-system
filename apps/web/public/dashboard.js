@@ -422,12 +422,50 @@ function buildFilterQuery(extra = {}) {
   return qs ? `?${qs}` : "";
 }
 
+// Session Explorer must never show a session outside the site filter.
+// Pure helpers (also exercised directly by regression tests).
+function sessionMatchesSiteFilter(session, siteFilter) {
+  if (!siteFilter || siteFilter === "ALL") return true;
+  return !!session && session.site_id === siteFilter;
+}
+
+function explorerSessionsForSite(sessions, siteFilter) {
+  return (sessions || []).filter(s => sessionMatchesSiteFilter(s, siteFilter));
+}
+
+function resolveExplorerSelection(sessions, currentId, siteFilter) {
+  if (!currentId) return "";
+  const visible = explorerSessionsForSite(sessions, siteFilter);
+  return visible.some(s => s.session_id === currentId) ? currentId : "";
+}
+
+function clearExplorerIfOutsideSiteFilter() {
+  const selected = selectedSession?.session || null;
+  if (selected && !sessionMatchesSiteFilter(selected, selectedSite)) {
+    resetExplorerView();
+    return true;
+  }
+  if (pendingExplorerSessionId) {
+    const pending = allSessions.find(s => s.session_id === pendingExplorerSessionId);
+    // Unknown pending session: its site cannot be proven to match the new
+    // filter, and an in-flight load could land after the filter change.
+    // Clear it (reset also invalidates the load token) rather than risk
+    // showing another site's session under this filter.
+    if (!pending || !sessionMatchesSiteFilter(pending, selectedSite)) {
+      resetExplorerView();
+      return true;
+    }
+  }
+  return false;
+}
+
 function setSiteFilter(value) {
   selectedSite = value || "ALL";
   const globalSel = document.getElementById("global-site-select");
   const sessionSel = document.getElementById("session-filter-site");
   if (globalSel && globalSel.value !== selectedSite) globalSel.value = selectedSite;
   if (sessionSel && sessionSel.value !== selectedSite) sessionSel.value = selectedSite;
+  clearExplorerIfOutsideSiteFilter();
   invalidateFeedbackStats();
   fetchOverviewStats();
   fetchSessions();
@@ -1676,6 +1714,8 @@ function resetExplorerView() {
 
   const idEl = document.getElementById("explorer-session-id");
   if (idEl) { idEl.textContent = "No session selected"; idEl.title = ""; }
+  const siteEl = document.getElementById("explorer-session-site");
+  if (siteEl) { siteEl.textContent = ""; siteEl.title = ""; siteEl.classList.add("hidden"); }
   document.getElementById("explorer-synthetic-badge")?.classList.add("hidden");
   const fbError = document.getElementById("explorer-fb-error");
   if (fbError) { fbError.textContent = ""; fbError.classList.add("hidden"); }
@@ -2085,20 +2125,50 @@ function ensureExplorerOption(select, sessionId) {
   }
 }
 
+function explorerSiteLabel(siteId) {
+  if (!siteId) return "";
+  const site = registeredSites.find(s => s.site_id === siteId);
+  return site?.name ? `${site.name} (${siteId})` : siteId;
+}
+
 function updateExplorerDropdown(sessions) {
   const select = document.getElementById("explorer-session-select");
   if (!select) return;
+  const visibleSessions = explorerSessionsForSite(sessions, selectedSite);
   const curr = select.value || pendingExplorerSessionId || selectedSession?.session?.session_id || "";
-  select.innerHTML = '<option value="">Choose session to explore...</option>' +
-    sessions.map(s => {
+  const resolved = resolveExplorerSelection(visibleSessions, curr, selectedSite);
+  if (curr && !resolved) {
+    // A known selected session outside the filter must not stay in the
+    // detail pane or be re-added to the dropdown. A pending deep-link
+    // session that is simply not in the fetched list yet is preserved
+    // until its detail loads (loadSessionDetails re-checks its site).
+    const knownOutside = selectedSession?.session?.session_id === curr
+      && !sessionMatchesSiteFilter(selectedSession.session, selectedSite);
+    if (knownOutside) {
+      resetExplorerView();
+    } else if (pendingExplorerSessionId !== curr) {
+      select.value = "";
+    }
+  }
+  const placeholder = visibleSessions.length
+    ? "Choose session to explore..."
+    : (selectedSite && selectedSite !== "ALL"
+      ? "No sessions for selected site"
+      : "Choose session to explore...");
+  select.innerHTML = `<option value="">${escapeHTML(placeholder)}</option>` +
+    visibleSessions.map(s => {
       const shortId = displaySessionId(s.session_id);
       const when = s.created_at ? formatActivityTimestamp(s.created_at, { short: true }) : "";
-      const meta = [isDemoSession(s) ? "SYNTHETIC/DEMO" : null, s.predicted_label, s.task, when].filter(Boolean).join(" · ");
+      const meta = [explorerSiteLabel(s.site_id), isDemoSession(s) ? "SYNTHETIC/DEMO" : null, s.predicted_label, s.task, when].filter(Boolean).join(" · ");
       return `<option value="${escapeHTML(s.session_id)}">${escapeHTML(shortId)}${meta ? ` — ${escapeHTML(meta)}` : ""}</option>`;
     }).join("");
-  if (curr) {
+  if (resolved) {
+    select.value = resolved;
+  } else if (curr && pendingExplorerSessionId === curr && !selectedSession) {
     ensureExplorerOption(select, curr);
     select.value = curr;
+  } else {
+    select.value = "";
   }
 }
 
@@ -2131,6 +2201,13 @@ async function loadSessionDetails(sessionId) {
     }
     const detail = await res.json();
     if (requestToken !== explorerLoadToken) return;
+    if (!sessionMatchesSiteFilter(detail.session, selectedSite)) {
+      // Filter changed (or deep link is for another site): never render
+      // this session's detail under the current site filter.
+      resetExplorerView();
+      updateExplorerDropdown(allSessions);
+      return;
+    }
     selectedSession = detail;
     pendingExplorerSessionId = null;
 
@@ -2143,6 +2220,13 @@ async function loadSessionDetails(sessionId) {
     const explorerIdEl = document.getElementById("explorer-session-id");
     explorerIdEl.textContent = detail.session.session_id;
     explorerIdEl.title = detail.session.session_id;
+    const explorerSiteEl = document.getElementById("explorer-session-site");
+    if (explorerSiteEl) {
+      const siteLabel = explorerSiteLabel(detail.session.site_id);
+      explorerSiteEl.textContent = siteLabel;
+      explorerSiteEl.title = siteLabel;
+      explorerSiteEl.classList.toggle("hidden", !siteLabel);
+    }
     document.getElementById("explorer-synthetic-badge")?.classList.toggle("hidden", !isDemoSession(detail.session));
     renderClientContext(detail.session);
     const badge = document.getElementById("explorer-verdict-badge");
