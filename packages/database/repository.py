@@ -116,7 +116,7 @@ def apply_source_filter(query, source: Optional[str], *, exclude_synthetic_when_
     return query.filter(SessionRecord.data_source == source)
 
 
-def build_session_summary(s: SessionRecord) -> SessionSummary:
+def build_session_summary(s: SessionRecord, journey_visit_count: int = 1) -> SessionSummary:
     explanation = s.verdict.human_explanation if s.verdict else "Analysis pending"
     wf = s.features.webdriver_flag if s.features else False
     latest_fb = s.feedbacks[0] if getattr(s, "feedbacks", None) else None
@@ -149,6 +149,7 @@ def build_session_summary(s: SessionRecord) -> SessionSummary:
         page_visit_id=s.session_id,
         journey_id=s.journey_id,
         previous_visit_id=s.previous_visit_id,
+        journey_visit_count=max(1, int(journey_visit_count or 1)),
         page_url=s.page_url,
         custom_task=s.custom_task,
         last_seq=s.last_seq or 0,
@@ -424,28 +425,16 @@ def _merge_chunks(chunks: List[TelemetryChunk]) -> Tuple[Dict[str, List], Dict[s
     return merged, browser_signals
 
 
-def _journey_evaluation_events(
-    db: DBSession,
-    rec: SessionRecord,
-    current_events: Dict[str, List],
-) -> Tuple[Dict[str, List], int, float, float]:
-    """Merge prior page visits from the same tab journey for classification.
+def _journey_chain(db: DBSession, rec: SessionRecord) -> List[SessionRecord]:
+    """Prior page visits in the explicit previous-visit chain, chronological.
 
-    A session row remains one page visit. Navigation/reload deliberately
-    creates a new session_id, but judging each short page alone loses the
-    planning/scroll evidence accumulated earlier in the same visit to the
-    site. Only exact site + visitor + journey matches are used; when the
-    current tab is known, prior rows must carry the same tab_id. This keeps
-    tenant, visitor, and duplicate-tab isolation intact and needs no schema
-    or API change. Raw telemetry storage remains page-visit-only.
+    Exact site + visitor + journey match; same tab when current tab is
+    known; max 12 prior visits within 30 minutes. A reused/stale
+    journey_id alone never merges unrelated visits.
     """
     if (not rec.journey_id or not rec.visitor_id or not rec.start_time
             or not rec.previous_visit_id):
-        return current_events, 1, float(rec.start_time or 0), float(rec.active_ms or 0)
-
-    # Follow only the explicit previous-visit chain. A reused/stale
-    # journey_id alone must never merge unrelated page visits.
-    # SDK timestamps are epoch milliseconds; tolerate legacy epoch seconds.
+        return []
     window = 30 * 60 * 1000 if float(rec.start_time) > 10_000_000_000 else 30 * 60
     prior_visits = []
     seen = {rec.session_id}
@@ -465,10 +454,46 @@ def _journey_evaluation_events(
             break
         prior_visits.append(visit)
         next_id = visit.previous_visit_id
-    if not prior_visits:
-        return current_events, 1, float(rec.start_time), float(rec.active_ms or 0)
+    return list(reversed(prior_visits))
 
-    prior_visits = list(reversed(prior_visits))
+
+def journey_visit_count(db: DBSession, rec: SessionRecord) -> int:
+    """Page visits in this tab journey up to and including ``rec``."""
+    return len(_journey_chain(db, rec)) + 1
+
+
+def _journey_prior_risk(prior_visits: List[SessionRecord]) -> bool:
+    """True when an earlier journey page was flagged automation/agent,
+    or UNCERTAIN with risk >= 35 (the demotion floor)."""
+    for visit in prior_visits:
+        label = (visit.predicted_label or "").upper()
+        if label in ("TRADITIONAL_AUTOMATION", "AGENTIC_AI"):
+            return True
+        if label == "UNCERTAIN" and float(visit.risk_score or 0) >= 35.0:
+            return True
+    return False
+
+
+def _journey_evaluation_events(
+    db: DBSession,
+    rec: SessionRecord,
+    current_events: Dict[str, List],
+) -> Tuple[Dict[str, List], int, float, float, List[SessionRecord]]:
+    """Merge prior page visits from the same tab journey for classification.
+
+    A session row remains one page visit. Navigation/reload deliberately
+    creates a new session_id, but judging each short page alone loses the
+    planning/scroll evidence accumulated earlier in the same visit to the
+    site. Only exact site + visitor + journey matches are used; when the
+    current tab is known, prior rows must carry the same tab_id. This keeps
+    tenant, visitor, and duplicate-tab isolation intact and needs no schema
+    or API change. Raw telemetry storage remains page-visit-only.
+    """
+    prior_visits = _journey_chain(db, rec)
+    if not prior_visits:
+        return (current_events, 1, float(rec.start_time or 0),
+                float(rec.active_ms or 0), [])
+
     earliest_start = min(float(v.start_time) for v in prior_visits)
     merged: Dict[str, List] = {k: [] for k in _EVENT_KEYS}
     active_ms = float(rec.active_ms or 0)
@@ -503,7 +528,7 @@ def _journey_evaluation_events(
             merged[key].append(copied)
         merged[key].sort(key=lambda e: float(e.get("t", 0) or 0))
 
-    return merged, len(prior_visits) + 1, earliest_start, active_ms
+    return merged, len(prior_visits) + 1, earliest_start, active_ms, prior_visits
 
 
 def _response_from_record(rec: SessionRecord, **flags) -> Dict[str, Any]:
@@ -528,6 +553,216 @@ def _response_from_record(rec: SessionRecord, **flags) -> Dict[str, Any]:
         last_seq=rec.last_seq or 0,
         **flags,
     )
+
+
+def _classify_record(
+    db: DBSession,
+    rec: SessionRecord,
+    engine,
+    *,
+    history_seq: int,
+    now: datetime,
+    register_replay: bool = False,
+    update_latest_history: bool = False,
+) -> Tuple[Dict[str, Any], int, int]:
+    """Rebuild features/verdict for one page visit from stored chunks.
+
+    Classification is journey-aware; stored raw telemetry remains this
+    page visit only. Returns (verdict, journey_visit_count, n_chunks).
+    """
+    sid = rec.session_id
+    chunks = (
+        db.query(TelemetryChunk)
+        .filter(TelemetryChunk.session_id == sid)
+        .order_by(TelemetryChunk.seq)
+        .all()
+    )
+    eval_chunks = chunks[-60:] if len(chunks) > 60 else chunks
+    merged, browser_signals = _merge_chunks(eval_chunks)
+    (eval_events, visit_count, journey_start, journey_active_ms,
+     prior_visits) = _journey_evaluation_events(db, rec, merged)
+    journey_duration_ms = rec.duration_ms
+    if rec.end_time and journey_start:
+        scale = 1 if float(rec.end_time) > 10_000_000_000 else 1000
+        journey_duration_ms = max(
+            float(rec.duration_ms or 0),
+            (float(rec.end_time) - journey_start) * scale,
+        )
+
+    max_eval_mouse = 2000
+    eval_mouse = (
+        eval_events["mouse_events"][-max_eval_mouse:]
+        if len(eval_events["mouse_events"]) > max_eval_mouse
+        else eval_events["mouse_events"]
+    )
+    session_dict: Dict[str, Any] = dict(
+        session_id=sid,
+        journey_id=rec.journey_id,
+        journey_visit_count=visit_count,
+        journey_prior_risk=_journey_prior_risk(prior_visits),
+        task=rec.task,
+        start_time=journey_start or rec.start_time,
+        end_time=rec.end_time,
+        duration_ms=journey_duration_ms,
+        active_duration_ms=journey_active_ms,
+        browser_signals=browser_signals,
+        mouse_events=eval_mouse,
+        keyboard_events=eval_events["keyboard_events"][-1000:],
+        scroll_events=eval_events["scroll_events"][-1000:],
+        click_events=eval_events["click_events"][-500:],
+        task_actions=eval_events["task_actions"][-500:],
+    )
+    features = extract_all_features(session_dict)
+    verdict = engine.evaluate_session(
+        session_id=sid,
+        task=rec.task,
+        session_data=session_dict,
+        features=features,
+        register_replay=bool(register_replay) or len(eval_mouse) >= 15,
+        replay_scope=rec.site_id or "global",
+        db=db,
+    )
+
+    telem = rec.telemetry
+    if telem is None:
+        telem = RawTelemetry(session_id=sid)
+        db.add(telem)
+    max_store_events = 3000
+    telem.mouse_events = merged["mouse_events"][-max_store_events:]
+    telem.keyboard_events = _sanitize_keyboard(merged["keyboard_events"][-1000:])
+    telem.scroll_events = merged["scroll_events"][-1000:]
+    telem.click_events = merged["click_events"][-500:]
+    telem.task_actions = merged["task_actions"][-500:]
+    telem.browser_signals = browser_signals
+    for field in ("mouse_events", "keyboard_events", "scroll_events",
+                  "click_events", "task_actions", "browser_signals"):
+        flag_modified(telem, field)
+    db.add(telem)
+
+    feat = rec.features
+    if feat is None:
+        db.add(_build_feature_record(sid, features))
+    else:
+        for k, v in _feature_fields(features).items():
+            setattr(feat, k, v)
+        flag_modified(feat, "all_features_json")
+        db.add(feat)
+
+    det = rec.verdict
+    if det is None:
+        db.add(_build_verdict_record(sid, verdict))
+    else:
+        for k, v in _verdict_fields(verdict).items():
+            setattr(det, k, v)
+        db.add(det)
+
+    rec.predicted_label = verdict["final_verdict"]
+    rec.confidence = verdict["confidence"]
+    rec.risk_score = verdict["risk_score"]
+    rec.model_version = verdict.get("model_version", MODEL_VERSION)
+    rec.feature_schema_version = FEATURE_SCHEMA_VERSION
+    rec.data_quality = _data_quality(eval_events, bool(rec.is_synthetic))
+    rec.updated_at = now
+
+    evidence = {
+        "journey_visit_count": visit_count,
+        "journey_prior_risk": session_dict["journey_prior_risk"],
+        "contributing": verdict.get("contributing_signals", []),
+        "counter": verdict.get("counter_signals", []),
+        "l5_status": verdict.get("l5_status"),
+        "explanation": verdict.get("explanation"),
+        "layer_evidence": verdict.get("layer_evidence"),
+        "conflict_analysis": verdict.get("conflict_analysis"),
+    }
+    if update_latest_history:
+        latest = (
+            db.query(VerdictHistory)
+            .filter(VerdictHistory.session_id == sid)
+            .order_by(VerdictHistory.seq.desc())
+            .first()
+        )
+        if latest is not None:
+            latest.label = verdict["final_verdict"]
+            latest.confidence = verdict["confidence"]
+            latest.risk_score = verdict["risk_score"]
+            latest.event_count = sum(len(v) for v in eval_events.values())
+            latest.evidence = evidence
+            latest.model_version = verdict.get("model_version", MODEL_VERSION)
+            flag_modified(latest, "evidence")
+            db.add(latest)
+        else:
+            update_latest_history = False
+    if not update_latest_history:
+        _insert_ignore(db, VerdictHistory, dict(
+            session_id=sid,
+            seq=history_seq,
+            label=verdict["final_verdict"],
+            confidence=verdict["confidence"],
+            risk_score=verdict["risk_score"],
+            event_count=sum(len(v) for v in eval_events.values()),
+            evidence=evidence,
+            model_version=verdict.get("model_version", MODEL_VERSION),
+            created_at=now,
+        ))
+    return verdict, visit_count, len(chunks)
+
+
+def _recompute_journey_descendants(
+    db: DBSession, rec: SessionRecord, engine, now: datetime
+) -> int:
+    """Reclassify later journey pages after a prior page arrives late.
+
+    Beacon ordering is not guaranteed: page N+1 can be ingested before
+    page N, judged with journey count 1, and never revisited. When a
+    final/late chunk for page N lands, walk the explicit descendant
+    chain (exact site + visitor + journey, same tab when known, 30-min
+    window, max 12 recomputes, visited set prevents loops) and rebuild
+    each descendant verdict. Returns number recomputed.
+    """
+    if not rec.journey_id or not rec.visitor_id or not rec.start_time:
+        return 0
+    window = 30 * 60 * 1000 if float(rec.start_time) > 10_000_000_000 else 30 * 60
+    visited = {rec.session_id}
+    queue = [rec]
+    recomputed = 0
+    while queue and recomputed < 12:
+        current = queue.pop(0)
+        children = (
+            db.query(SessionRecord)
+            .filter(
+                SessionRecord.previous_visit_id == current.session_id,
+                SessionRecord.site_id == rec.site_id,
+                SessionRecord.visitor_id == rec.visitor_id,
+                SessionRecord.journey_id == rec.journey_id,
+                SessionRecord.start_time.isnot(None),
+                SessionRecord.start_time >= current.start_time,
+                SessionRecord.start_time <= float(rec.start_time) + window,
+            )
+            .order_by(SessionRecord.start_time)
+            .all()
+        )
+        for child in children:
+            if child.session_id in visited or recomputed >= 12:
+                continue
+            if rec.tab_id and child.tab_id and child.tab_id != rec.tab_id:
+                continue
+            if current.tab_id and child.tab_id and child.tab_id != current.tab_id:
+                continue
+            visited.add(child.session_id)
+            _classify_record(
+                db, child, engine,
+                history_seq=child.last_seq or 1,
+                now=now,
+                update_latest_history=True,
+            )
+            recomputed += 1
+            queue.append(child)
+    if recomputed:
+        logger.info(
+            "journey_descendants_recomputed session_id=%s count=%s",
+            rec.session_id, recomputed,
+        )
+    return recomputed
 
 
 def ingest_chunk(
@@ -688,136 +923,23 @@ def ingest_chunk(
         apply_client_context(rec, {"client_context": ctx})
     rec.updated_at = now
 
-    # 6. Rebuild the visit from stored chunks (bounded to a rolling window for long visits)
-    chunks = (
-        db.query(TelemetryChunk)
-        .filter(TelemetryChunk.session_id == sid)
-        .order_by(TelemetryChunk.seq)
-        .all()
-    )
-    # Bound evaluation chunks to keep ingest time low for long sessions (P9 fix)
-    eval_chunks = chunks[-60:] if len(chunks) > 60 else chunks
-    merged, browser_signals = _merge_chunks(eval_chunks)
-    # Classification is journey-aware; stored raw telemetry below remains
-    # this page visit only, so detail/replay data is not duplicated.
-    eval_events, journey_visit_count, journey_start, journey_active_ms = (
-        _journey_evaluation_events(db, rec, merged)
-    )
-    journey_duration_ms = rec.duration_ms
-    if rec.end_time and journey_start:
-        scale = 1 if float(rec.end_time) > 10_000_000_000 else 1000
-        journey_duration_ms = max(
-            float(rec.duration_ms or 0),
-            (float(rec.end_time) - journey_start) * scale,
-        )
-
-    max_eval_mouse = 2000
-    eval_mouse = eval_events["mouse_events"][-max_eval_mouse:] if len(eval_events["mouse_events"]) > max_eval_mouse else eval_events["mouse_events"]
-
-    session_dict: Dict[str, Any] = dict(
-        session_id=sid,
-        journey_id=rec.journey_id,
-        journey_visit_count=journey_visit_count,
-        task=rec.task,
-        start_time=journey_start or rec.start_time,
-        end_time=rec.end_time,
-        duration_ms=journey_duration_ms,
-        active_duration_ms=journey_active_ms,
-        browser_signals=browser_signals,
-        mouse_events=eval_mouse,
-        keyboard_events=eval_events["keyboard_events"][-1000:],
-        scroll_events=eval_events["scroll_events"][-1000:],
-        click_events=eval_events["click_events"][-500:],
-        task_actions=eval_events["task_actions"][-500:],
-    )
-    features = extract_all_features(session_dict)
-
-    # P8 Fix: Register trajectory for replay comparison when final, snapshot, or once
-    # sufficient trajectory is present (>= 15 mouse events). ReplayDetector deduplicates by session_id.
-    should_register_replay = (
-        bool(payload.final)
-        or kind == "snapshot"
-        or len(eval_mouse) >= 15
-    )
-    verdict = engine.evaluate_session(
-        session_id=sid,
-        task=rec.task,
-        session_data=session_dict,
-        features=features,
-        register_replay=should_register_replay,
-        replay_scope=site_id or "global",
-        db=db,
+    # 6. Rebuild features/verdict from stored chunks (journey-aware).
+    verdict, journey_visit_count, n_chunks = _classify_record(
+        db, rec, engine,
+        history_seq=seq,
+        now=now,
+        register_replay=bool(payload.final) or kind == "snapshot",
     )
 
-    # 7. Upsert the three 1:1 child rows so they always reflect the same data.
-    telem = rec.telemetry
-    if telem is None:
-        telem = RawTelemetry(session_id=sid)
-        db.add(telem)
-    max_store_events = 3000
-    telem.mouse_events = merged["mouse_events"][-max_store_events:]
-    telem.keyboard_events = _sanitize_keyboard(merged["keyboard_events"][-1000:])
-    telem.scroll_events = merged["scroll_events"][-1000:]
-    telem.click_events = merged["click_events"][-500:]
-    telem.task_actions = merged["task_actions"][-500:]
-    telem.browser_signals = browser_signals
-    flag_modified(telem, "mouse_events")
-    flag_modified(telem, "keyboard_events")
-    flag_modified(telem, "scroll_events")
-    flag_modified(telem, "click_events")
-    flag_modified(telem, "task_actions")
-    flag_modified(telem, "browser_signals")
-    db.add(telem)
-
-    feat = rec.features
-    if feat is None:
-        feat = _build_feature_record(sid, features)
-        db.add(feat)
-    else:
-        for k, v in _feature_fields(features).items():
-            setattr(feat, k, v)
-        flag_modified(feat, "all_features_json")
-        db.add(feat)
-
-    det = rec.verdict
-    if det is None:
-        det = _build_verdict_record(sid, verdict)
-        db.add(det)
-    else:
-        for k, v in _verdict_fields(verdict).items():
-            setattr(det, k, v)
-        db.add(det)
-
-    rec.predicted_label = verdict["final_verdict"]
-    rec.confidence = verdict["confidence"]
-    rec.risk_score = verdict["risk_score"]
-    rec.model_version = verdict.get("model_version", MODEL_VERSION)
-    rec.feature_schema_version = FEATURE_SCHEMA_VERSION
-    rec.data_quality = _data_quality(eval_events, payload.is_synthetic)
-
-    _insert_ignore(db, VerdictHistory, dict(
-        session_id=sid,
-        seq=seq,
-        label=verdict["final_verdict"],
-        confidence=verdict["confidence"],
-        risk_score=verdict["risk_score"],
-        event_count=sum(len(v) for v in eval_events.values()),
-        evidence={
-            "journey_visit_count": journey_visit_count,
-            "contributing": verdict.get("contributing_signals", []),
-            "counter": verdict.get("counter_signals", []),
-            "l5_status": verdict.get("l5_status"),
-            "explanation": verdict.get("explanation"),
-            "layer_evidence": verdict.get("layer_evidence"),
-            "conflict_analysis": verdict.get("conflict_analysis"),
-        },
-        model_version=verdict.get("model_version", MODEL_VERSION),
-        created_at=now,
-    ))
+    # 7. A final/late chunk may be the prior page a descendant was
+    # waiting for (out-of-order beacons): reclassify descendants so
+    # their verdicts include this page instead of staying count=1.
+    if payload.final or is_late:
+        _recompute_journey_descendants(db, rec, engine, now)
 
     logger.info(
         "ingest_ok session_id=%s seq=%s kind=%s last_seq=%s late=%s gap=%s final=%s chunks=%s label=%s",
-        sid, seq, kind, rec.last_seq, is_late, gap, payload.final, len(chunks), verdict["final_verdict"],
+        sid, seq, kind, rec.last_seq, is_late, gap, payload.final, n_chunks, verdict["final_verdict"],
     )
 
     return dict(
