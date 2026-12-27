@@ -1216,6 +1216,39 @@ class DecisionEngine:
             and features.get("micro_corrections", 0) <= 8 * journey_visit_count
         )
 
+        # Strong-ML agentic pacing (live retest 27 Dec 2026): journey
+        # pages stayed HUMAN, so journey_prior_risk never started and
+        # the floor never applied. Escapes were diluted below the
+        # scroll-heavy gates (fewer than 40 scrolls, or >2 clicks/page)
+        # while planning ratio stayed >=0.90. Strong ML is a veto only
+        # when pacing evidence is ordinary; with extreme planning
+        # pauses, segmented navigation, adaptation, anomaly outlier and
+        # sparse micro-corrections together, confident HUMAN overstates
+        # the evidence. Demote to UNCERTAIN/risk>=35 only -- that also
+        # seeds journey_prior_risk for later pages -- never AGENTIC_AI
+        # on pacing alone. Strong-organic/touch/keyboard/organic-typing
+        # humans exempt; slow-reader guard profile (planning ~0.86)
+        # stays HUMAN. Real-human FP rate remains unmeasured.
+        strong_ml_agentic_pacing = (
+            ml_pred == "HUMAN"
+            and strong_human_ml
+            and not strong_organic_human
+            and not is_touch_human
+            and not is_keyboard_human
+            and not has_organic_typing
+            and not features.get("webdriver_flag")
+            and planning_pause_ratio >= 0.90
+            and "PLANNING_PAUSE_DELIBERATION_PATTERN" in rule_flags
+            and is_anom
+            and nav_segments >= 3
+            and adaptation_score >= 0.60
+            and features.get("mouse_event_count", 0) >= 35
+            and features.get("micro_corrections", 0) <= max(
+                8 * journey_visit_count,
+                0.15 * features.get("mouse_event_count", 0),
+            )
+        )
+
         # Calibrated confidence computation:
         # Harmonize Layer-2 calibrated posterior probability (65%) with multi-layer corroboration (35%)
         calibrated_conf = ml_conf
@@ -1360,6 +1393,22 @@ class DecisionEngine:
                 "evidence for confident human classification"
             )
 
+        elif strong_ml_agentic_pacing:
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "strong_ml_agentic_pacing"
+            contributing_signals.append(
+                "Extreme agentic pacing despite strong HUMAN ML "
+                f"(planning pauses {planning_pause_ratio:.0%}, "
+                f"{nav_segments} nav segments, adaptation "
+                f"{adaptation_score:.2f}, "
+                f"{features.get('micro_corrections', 0)} "
+                "micro-corrections, anomaly outlier) — insufficient "
+                "evidence for confident human classification"
+            )
+
         elif (
             session_data.get("journey_prior_risk")
             and ml_pred == "HUMAN"
@@ -1421,7 +1470,7 @@ class DecisionEngine:
             or (cursor_teleport > th["cursor_teleport_min"] and not is_keyboard_human and not is_touch_human)
         )
         if pending_agentic_signals:
-            if final_verdict == "AGENTIC_AI" or has_secondary_burstiness or override_reason in ("extreme_agentic_pacing", "corroborated_agentic_conflict", "scroll_heavy_agentic_pacing"):
+            if final_verdict == "AGENTIC_AI" or has_secondary_burstiness or override_reason in ("extreme_agentic_pacing", "corroborated_agentic_conflict", "scroll_heavy_agentic_pacing", "strong_ml_agentic_pacing"):
                 contributing_signals.extend(pending_agentic_signals)
             else:
                 counter_signals.append(

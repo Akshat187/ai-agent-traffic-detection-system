@@ -619,8 +619,15 @@
     // an empty seq=1 payload and appear as a duplicate session next to
     // the real one. A visit that already sent chunks (seq > 1) still
     // sends its empty final marker so the server can close it.
+    // Fast-bot exception: consent already granted and the browser
+    // itself reports webdriver automation, but the visit navigated
+    // away with zero interaction. Sending the empty final chunk (with
+    // browser signals) makes that visit visible as UNCERTAIN instead
+    // of invisible. Non-webdriver zero-interaction visits stay
+    // suppressed (human bounce / duplicate-session guard), and no
+    // collection happens before consent either way.
     if (isFinal && !visit.inFlight && visit.transmissionSeq === 1 &&
-        !hasInteractionToSend(visit)) return null;
+        !hasInteractionToSend(visit) && !navigator.webdriver) return null;
     if (!hasInteractionToSend(visit) && !isFinal && !visit.inFlight) return null;
     if (visit.isSending) return null;
 
