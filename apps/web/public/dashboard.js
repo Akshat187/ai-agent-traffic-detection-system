@@ -1716,6 +1716,8 @@ function resetExplorerView() {
   if (idEl) { idEl.textContent = "No session selected"; idEl.title = ""; }
   const siteEl = document.getElementById("explorer-session-site");
   if (siteEl) { siteEl.textContent = ""; siteEl.title = ""; siteEl.classList.add("hidden"); }
+  const journeyEl = document.getElementById("explorer-session-journey");
+  if (journeyEl) { journeyEl.textContent = ""; journeyEl.title = ""; journeyEl.classList.add("hidden"); }
   document.getElementById("explorer-synthetic-badge")?.classList.add("hidden");
   const fbError = document.getElementById("explorer-fb-error");
   if (fbError) { fbError.textContent = ""; fbError.classList.add("hidden"); }
@@ -2228,6 +2230,18 @@ async function loadSessionDetails(sessionId) {
       explorerSiteEl.classList.toggle("hidden", !siteLabel);
     }
     document.getElementById("explorer-synthetic-badge")?.classList.toggle("hidden", !isDemoSession(detail.session));
+    const explorerJourneyEl = document.getElementById("explorer-session-journey");
+    if (explorerJourneyEl) {
+      const jc = detail.session.journey_visit_count;
+      const journeyLabel = jc != null
+        ? `journey_visit_count=${jc}` +
+          (detail.session.journey_id ? ` · journey_id=${detail.session.journey_id}` : "") +
+          (detail.session.previous_visit_id ? ` · previous_visit_id=${detail.session.previous_visit_id}` : "")
+        : "";
+      explorerJourneyEl.textContent = journeyLabel;
+      explorerJourneyEl.title = journeyLabel;
+      explorerJourneyEl.classList.toggle("hidden", !journeyLabel);
+    }
     renderClientContext(detail.session);
     const badge = document.getElementById("explorer-verdict-badge");
     if (badge) {

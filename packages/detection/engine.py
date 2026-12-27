@@ -1189,6 +1189,13 @@ class DecisionEngine:
         has_organic_typing = (
             key_count >= 4 and key_cv >= 0.18 and not has_robotic_hold
         )
+        # Journey-merged evaluation: per-page caps must scale with the
+        # number of page visits, otherwise one click / a few micro-
+        # corrections per page dilutes the gate away (live 27 Dec 2026).
+        try:
+            journey_visit_count = max(1, int(session_data.get("journey_visit_count") or 1))
+        except (TypeError, ValueError):
+            journey_visit_count = 1
         scroll_heavy_agentic_pacing = (
             ml_pred == "HUMAN"
             and not strong_organic_human
@@ -1204,9 +1211,9 @@ class DecisionEngine:
             and adaptation_score >= 0.60
             and features.get("scroll_to_click_ratio", 0.0) >= 25.0
             and features.get("scroll_event_count", 0) >= 40
-            and features.get("click_count", 0) <= 2
+            and features.get("click_count", 0) <= 2 * journey_visit_count
             and features.get("mouse_event_count", 0) >= 35
-            and features.get("micro_corrections", 0) <= 8
+            and features.get("micro_corrections", 0) <= 8 * journey_visit_count
         )
 
         # Calibrated confidence computation:
@@ -1351,6 +1358,33 @@ class DecisionEngine:
                 f"{llm_gap_ratio:.0%}, {nav_segments} nav segments, anomaly "
                 f"outlier, ML HUMAN only {ml_conf:.0f}%) — insufficient "
                 "evidence for confident human classification"
+            )
+
+        elif (
+            session_data.get("journey_prior_risk")
+            and ml_pred == "HUMAN"
+            and not strong_organic_human
+            and not is_touch_human
+            and not is_keyboard_human
+            and not has_organic_typing
+            and not features.get("webdriver_flag")
+        ):
+            # Journey verdict floor: an earlier page in this same tab
+            # journey was AUTOMATION / AGENTIC / UNCERTAIN risk>=35.
+            # A later short page must not reset that to confident HUMAN
+            # (live 27 Dec 2026: Automation page -> Human pages).
+            # Strong-organic / touch / keyboard / organic-typing humans
+            # are exempt; this is UNCERTAIN/challenge only, never a
+            # hard automation/agent assertion.
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "journey_prior_risk_floor"
+            contributing_signals.append(
+                "Earlier page in this tab journey was flagged "
+                "automation/agent/uncertain-risk — later page cannot "
+                "return confident HUMAN on short-page evidence alone"
             )
 
         elif (

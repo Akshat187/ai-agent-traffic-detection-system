@@ -369,6 +369,7 @@ class SessionSummary(BaseModel):
     page_visit_id: Optional[str] = None
     journey_id: Optional[str] = None
     previous_visit_id: Optional[str] = None
+    journey_visit_count: int = 1
     page_url: Optional[str] = None
     custom_task: Optional[str] = None
     last_seq: int = 0

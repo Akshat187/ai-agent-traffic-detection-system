@@ -60,7 +60,7 @@ from apps.api.webhooks import (
     dispatch_specific_delivery,
     enqueue_webhook_delivery,
 )
-from packages.database.repository import build_session_summary, ingest_chunk, IngestError, apply_source_filter
+from packages.database.repository import build_session_summary, ingest_chunk, IngestError, apply_source_filter, journey_visit_count
 from packages.detection.explainability import (
     build_legacy_explanation,
     legacy_layer_evidence_and_conflict,
@@ -816,7 +816,7 @@ def _build_session_detail_response(
         session.risk_score or 0.0,
         session.site_id or "-",
     )
-    summary = build_session_summary(session)
+    summary = build_session_summary(session, journey_visit_count=journey_visit_count(db, session))
 
     feat_dict = session.features.all_features_json if session.features and session.features.all_features_json else {}
     
