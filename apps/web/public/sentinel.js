@@ -1,5 +1,5 @@
 /**
- * Sentinel Behavioral Intelligence SDK — v1.4.1
+ * Sentinel Behavioral Intelligence SDK — v1.4.2
  * Unified, zero-dependency embeddable telemetry collector for AI agent and bot detection.
  *
  * Architecture:
@@ -25,10 +25,17 @@
 (function (window, document) {
   'use strict';
 
-  const SDK_VERSION = '1.4.1';
+  const SDK_VERSION = '1.4.2';
 
   // Guard 1: Only run in top-level context (never in iframes)
   if (window.top !== window.self) return;
+
+  // Guard 2a: Single SDK load. Ownership (Guard 2) is only claimed after
+  // consent, so without this a page that embeds the snippet twice created
+  // two SDK instances before consent: two consent banners, two page-visit
+  // session_ids, and duplicate session records for one visit.
+  if (window.__SENTINEL_SDK_LOADED__) return;
+  window.__SENTINEL_SDK_LOADED__ = true;
 
   // Guard 2: Single collector lock.
   // Prevent multiple SDK instances on the same page while allowing SDK to override extension.
@@ -606,6 +613,14 @@
 
   async function flushTelemetry(visit, isFinal) {
     if (!consentGranted || !visit) return null;
+    // Never create a server session for a visit with zero interaction:
+    // a final flush (pagehide / SPA transition / bfcache) of a visit that
+    // never sent a chunk and has nothing pending would otherwise ingest
+    // an empty seq=1 payload and appear as a duplicate session next to
+    // the real one. A visit that already sent chunks (seq > 1) still
+    // sends its empty final marker so the server can close it.
+    if (isFinal && !visit.inFlight && visit.transmissionSeq === 1 &&
+        !hasInteractionToSend(visit)) return null;
     if (!hasInteractionToSend(visit) && !isFinal && !visit.inFlight) return null;
     if (visit.isSending) return null;
 

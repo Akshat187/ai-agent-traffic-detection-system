@@ -1,0 +1,69 @@
+# Production Docker Compose stack (single VM / self-hosted).
+#
+# Why this file exists: setting WS_DB_SPOOL_DIR=/data/spool alone is NOT
+# enough. Without a volume mounted at /data the spool directory is either
+# unwritable by the non-root appuser (/readyz: spool degraded, ephemeral
+# temp fallback) or lives in the container layer and is lost on recreate.
+# This stack mounts a named volume at /data and starts the app container
+# as root ONLY so scripts/docker_entrypoint.sh can chown the spool/backup
+# dirs on the volume, then drop to appuser before serving (the server
+# itself never runs as root). This is the Compose equivalent of Railway's
+# RAILWAY_RUN_UID=0 (see DEPLOYMENT.md).
+#
+# Usage:
+#   1. Create ../.env from ../.env.example with real production values.
+#      DATABASE_URL must point at the db service, e.g.
+#      postgresql+psycopg://sentinel:<POSTGRES_PASSWORD>@db:5432/sentineltrace
+#      and POSTGRES_PASSWORD in the shell/.env must match it.
+#   2. docker compose -f docker/docker-compose.production.yml up -d --build
+#   3. Verify: curl -s http://127.0.0.1:8000/readyz
+#      -> checks.spool must be "healthy", not "degraded".
+# Put a TLS reverse proxy (e.g. Caddy) in front; the app port is loopback
+# only on purpose.
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    # Root only for the entrypoint ownership bootstrap; it execs the
+    # server as appuser via setpriv and fails closed if it cannot drop.
+    user: "0:0"
+    env_file:
+      - ../.env
+    environment:
+      ENVIRONMENT: production
+      WS_DB_SPOOL_DIR: /data/spool
+      BACKUP_DIR: /data/backups
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - sentinel_data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8000:8000"
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sentinel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${POSTGRES_DB:-sentineltrace}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-sentinel} -d $${POSTGRES_DB:-sentineltrace}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "48mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+
+volumes:
+  sentinel_data:
+  pgdata:

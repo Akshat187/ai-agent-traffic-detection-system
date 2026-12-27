@@ -30,8 +30,8 @@ def test_spool_fallback_on_windows_filenotfound(tmp_path, monkeypatch):
 def test_sdk_version_single_source():
     js = (ROOT / "apps/web/public/sentinel.js").read_text()
     versions = set(re.findall(r"1\.4\.\d+", js))
-    assert versions == {"1.4.1"}, versions
-    assert "const SDK_VERSION = '1.4.1';" in js
+    assert versions == {"1.4.2"}, versions
+    assert "const SDK_VERSION = '1.4.2';" in js
     assert "sdk_version: 'sentinel-' + SDK_VERSION" in js
     assert "version: SDK_VERSION" in js
 

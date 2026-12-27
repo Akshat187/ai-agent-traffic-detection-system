@@ -815,7 +815,7 @@ def public_signup(
             "site_id": site_id,
             "site_name": website_name,
             "embed_snippet": (
-                f'<script src="{origin.rstrip("/")}/sentinel.js?v=1.4.1" '
+                f'<script src="{origin.rstrip("/")}/sentinel.js?v=1.4.2" '
                 f'data-site-id="{site_id}" data-task="general" '
                 'data-require-consent="true" async></script>'
             ),
@@ -936,7 +936,7 @@ def verify_email(
                 "site_id": site.site_id,
                 "site_name": site.name,
                 "embed_snippet": (
-                    f'<script src="{origin.rstrip("/")}/sentinel.js?v=1.4.1" '
+                    f'<script src="{origin.rstrip("/")}/sentinel.js?v=1.4.2" '
                     f'data-site-id="{site.site_id}" data-task="general" '
                     'data-require-consent="true" async></script>'
                 ),

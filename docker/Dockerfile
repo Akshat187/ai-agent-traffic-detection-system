@@ -27,11 +27,13 @@ RUN pip install --no-cache-dir -r requirements.lock
 COPY . .
 
 RUN useradd --system --no-create-home appuser \
-    && mkdir -p /app/data /app/.sentineltrace_spool \
-    && chown -R appuser:appuser /app/data /app/.sentineltrace_spool
+    && mkdir -p /app/data /app/.sentineltrace_spool /data/spool /data/backups \
+    && chown -R appuser:appuser /app/data /app/.sentineltrace_spool /data
 USER appuser
 
-# Volume ownership bootstrap: on Railway the /data volume mounts as root,
+# /data/spool + /data/backups are pre-created appuser-owned so a fresh
+# named volume mounted at /data inherits writable ownership. Volume
+# ownership bootstrap: on Railway the /data volume mounts as root,
 # so set RAILWAY_RUN_UID=0 and this entrypoint chowns only the spool/backup
 # dirs, then drops to appuser before exec'ing the server (never serves as
 # root). Without that variable it runs as appuser and is a no-op pass-through.

@@ -96,6 +96,9 @@ make format-check
 python scripts/validate_dataset.py
 ```
 
+Full test suite: **883 passed, 10 skipped** (verified 27 December 2026;
+skipped tests need PostgreSQL/Redis/Docker).
+
 The validator currently reports synthetic-split anomalies; do not hide that
 result behind a pass claim.
 

@@ -1133,6 +1133,89 @@ class DecisionEngine:
             and nav_segments >= 6
         )
 
+        # Corroborated agentic conflict (live miss 27 Dec 2026, session
+        # st_my5c1s3n_wq9t29w): an explicit AI-agent visit across 7+
+        # sections was classified HUMAN 75% / risk 5. Planning-pause and
+        # inference-gap flags both fired but score 0 rule points by
+        # design (rules.py), natural-mouse/dwell mitigations cancelled
+        # the planning/segmented/anomaly risk points, ML said HUMAN at
+        # only 65% (below the 75% strong-human threshold), and the
+        # anomaly layer said OUTLIER. No single signal proves an agent --
+        # a human reading with pauses can fire either flag alone -- but
+        # when both agentic cadence flags, segmented navigation and an
+        # anomaly outlier co-occur while ML itself is not confident, a
+        # confident HUMAN verdict overstates the evidence. Demote to
+        # UNCERTAIN (challenge, risk floor 35), never AGENTIC_AI on this
+        # combination alone. Strong-ML / strong-organic / touch /
+        # keyboard humans are exempt, so ordinary human-like sessions
+        # with confident ML stay HUMAN; real-human false-positive rate
+        # remains unmeasured.
+        corroborated_agentic_conflict = (
+            ml_pred == "HUMAN"
+            and not strong_human_ml
+            and not strong_organic_human
+            and not is_touch_human
+            and not is_keyboard_human
+            and not features.get("webdriver_flag")
+            and "PLANNING_PAUSE_DELIBERATION_PATTERN" in rule_flags
+            and "LLM_TOKEN_INFERENCE_DELIBERATION_CADENCE" in rule_flags
+            and nav_segments >= 3
+            and is_anom
+        )
+
+        # Scroll-heavy agentic pacing (live misses 27 Dec 2026 on
+        # FogRescue): agent sessions were HUMAN 96-97% / risk 0-5 with
+        # planning_pause_ratio 0.93-0.98, both agentic cadence flags,
+        # anomaly outlier and ML HUMAN 97-98%, but only 4-8
+        # micro-corrections over 63-82 trajectory points and
+        # scroll_to_click_ratio 56-63. They escaped both demotions
+        # above: corroborated_agentic_conflict exempts strong ML, and
+        # extreme_agentic_pacing inherits scripted_agency_pattern's
+        # click_count >= 3 / mouse_event_count >= 50 gates, which a
+        # scroll-heavy, sparse-click agent visit does not meet. This
+        # narrower scroll-heavy combination therefore demotes even
+        # strong-ML HUMAN to UNCERTAIN (challenge, risk floor 35),
+        # never AGENTIC_AI. It requires every corroborator at once --
+        # extreme planning ratio, both cadence flags, anomaly outlier,
+        # segmented navigation, adaptation, very high scroll-to-click
+        # ratio with many scrolls and at most 2 clicks, and sparse
+        # micro-corrections -- so ordinary reading/scrolling (more
+        # clicks, denser organic mouse, lower pause ratio) is not
+        # flipped. Touch, keyboard-only, strong-organic and
+        # organic-typing humans are exempt. A slow real reader who
+        # barely clicks and barely moves the mouse could still match;
+        # that is why this is UNCERTAIN/challenge only and the
+        # real-human false-positive rate remains unmeasured.
+        has_organic_typing = (
+            key_count >= 4 and key_cv >= 0.18 and not has_robotic_hold
+        )
+        # Journey-merged evaluation: per-page caps must scale with the
+        # number of page visits, otherwise one click / a few micro-
+        # corrections per page dilutes the gate away (live 27 Dec 2026).
+        try:
+            journey_visit_count = max(1, int(session_data.get("journey_visit_count") or 1))
+        except (TypeError, ValueError):
+            journey_visit_count = 1
+        scroll_heavy_agentic_pacing = (
+            ml_pred == "HUMAN"
+            and not strong_organic_human
+            and not is_touch_human
+            and not is_keyboard_human
+            and not has_organic_typing
+            and not features.get("webdriver_flag")
+            and planning_pause_ratio >= 0.90
+            and "PLANNING_PAUSE_DELIBERATION_PATTERN" in rule_flags
+            and "LLM_TOKEN_INFERENCE_DELIBERATION_CADENCE" in rule_flags
+            and is_anom
+            and nav_segments >= 3
+            and adaptation_score >= 0.60
+            and features.get("scroll_to_click_ratio", 0.0) >= 25.0
+            and features.get("scroll_event_count", 0) >= 40
+            and features.get("click_count", 0) <= 2 * journey_visit_count
+            and features.get("mouse_event_count", 0) >= 35
+            and features.get("micro_corrections", 0) <= 8 * journey_visit_count
+        )
+
         # Calibrated confidence computation:
         # Harmonize Layer-2 calibrated posterior probability (65%) with multi-layer corroboration (35%)
         calibrated_conf = ml_conf
@@ -1240,6 +1323,70 @@ class DecisionEngine:
                 "insufficient evidence for confident human classification"
             )
 
+        elif scroll_heavy_agentic_pacing:
+            # See definition above: scroll-heavy extreme pacing must
+            # not be confident HUMAN just because ML is strong and
+            # there were too few clicks for the scripted pattern.
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "scroll_heavy_agentic_pacing"
+            contributing_signals.append(
+                "Scroll-heavy agentic task pacing "
+                f"(planning pauses {planning_pause_ratio:.0%}, "
+                f"{nav_segments} nav segments, adaptation "
+                f"{adaptation_score:.2f}, scroll-to-click ratio "
+                f"{features.get('scroll_to_click_ratio', 0.0):.0f}, "
+                f"{features.get('micro_corrections', 0)} "
+                "micro-corrections, anomaly outlier) — insufficient "
+                "evidence for confident human classification"
+            )
+
+        elif corroborated_agentic_conflict:
+            # See definition above: corroborated agentic cadence plus an
+            # anomaly outlier against unconfident HUMAN ML is mixed
+            # evidence, not confident human.
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "corroborated_agentic_conflict"
+            contributing_signals.append(
+                "Corroborated agentic cadence conflict "
+                f"(planning pauses {planning_pause_ratio:.0%}, LLM gap ratio "
+                f"{llm_gap_ratio:.0%}, {nav_segments} nav segments, anomaly "
+                f"outlier, ML HUMAN only {ml_conf:.0f}%) — insufficient "
+                "evidence for confident human classification"
+            )
+
+        elif (
+            session_data.get("journey_prior_risk")
+            and ml_pred == "HUMAN"
+            and not strong_organic_human
+            and not is_touch_human
+            and not is_keyboard_human
+            and not has_organic_typing
+            and not features.get("webdriver_flag")
+        ):
+            # Journey verdict floor: an earlier page in this same tab
+            # journey was AUTOMATION / AGENTIC / UNCERTAIN risk>=35.
+            # A later short page must not reset that to confident HUMAN
+            # (live 27 Dec 2026: Automation page -> Human pages).
+            # Strong-organic / touch / keyboard / organic-typing humans
+            # are exempt; this is UNCERTAIN/challenge only, never a
+            # hard automation/agent assertion.
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "journey_prior_risk_floor"
+            contributing_signals.append(
+                "Earlier page in this tab journey was flagged "
+                "automation/agent/uncertain-risk — later page cannot "
+                "return confident HUMAN on short-page evidence alone"
+            )
+
         elif (
             strong_human_ml
             or (risk_score <= th["human_max_risk_score"] and rule_score < th["human_max_rule_score"] and ml_pred == "HUMAN")
@@ -1274,7 +1421,7 @@ class DecisionEngine:
             or (cursor_teleport > th["cursor_teleport_min"] and not is_keyboard_human and not is_touch_human)
         )
         if pending_agentic_signals:
-            if final_verdict == "AGENTIC_AI" or has_secondary_burstiness or override_reason == "extreme_agentic_pacing":
+            if final_verdict == "AGENTIC_AI" or has_secondary_burstiness or override_reason in ("extreme_agentic_pacing", "corroborated_agentic_conflict", "scroll_heavy_agentic_pacing"):
                 contributing_signals.extend(pending_agentic_signals)
             else:
                 counter_signals.append(
