@@ -331,6 +331,7 @@ class ClassificationResponse(BaseModel):
     active_duration_ms: Optional[float] = None
     # Ingest protocol outcome
     page_visit_id: Optional[str] = None
+    journey_visit_count: int = 1
     seq: Optional[int] = None
     last_seq: int = 0
     duplicate: bool = False   # this seq was already stored; nothing was written
