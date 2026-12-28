@@ -1019,7 +1019,21 @@ def readiness_check(request: Request):
     db_healthy = db_info["status"] == "healthy"
     worker_ok = bool(snap.get("worker_requirement_met", True))
 
+    ml_health = detection_engine.ml_health_status()
+    model_degraded = ml_health.get("status") == "degraded"
+    if model_degraded:
+        alert_manager.emit_alert(
+            alert_key="model:health_degraded", severity="warning",
+            component="model", event_type="model_health_degraded",
+            message="Detection model health is degraded; verdicts may use fallback.",
+            details={"init_status": ml_health.get("init_status"),
+                     "integrity_failure": bool(ml_health.get("integrity_failure"))},
+        )
+    else:
+        alert_manager.resolve_alert("model:health_degraded")
     condition = snap["condition"]
+    if model_degraded and condition == "healthy":
+        condition = "degraded"
     if not db_healthy or not worker_ok:
         ready_status = "unavailable"
         http_code = 503
@@ -1070,6 +1084,7 @@ def readiness_check(request: Request):
                 "redis": redis_check_status,
                 "workers": worker_check_status,
                 "spool": spool_check_status,
+                "model": "degraded" if model_degraded else "healthy",
             },
         }
         return JSONResponse(status_code=http_code, content=public_payload)
@@ -1095,7 +1110,6 @@ def readiness_check(request: Request):
         "error_count": int(redis_info.get("error_count", 0)),
     }
     comps["redis"] = safe_redis
-    ml_health = detection_engine.ml_health_status()
     comps["ml_engine"] = {
         "status": ml_health["status"],
         "model_trained": ml_health["model_trained"],
@@ -1115,6 +1129,7 @@ def readiness_check(request: Request):
             "redis": redis_check_status,
             "workers": worker_check_status,
             "spool": spool_check_status,
+            "model": "degraded" if model_degraded else "healthy",
         },
         "worker_id": snap["worker_id"],
         "workers_active": snap["workers_active"],
@@ -1270,7 +1285,12 @@ def observability_summary(
             None if all_sites else
             "Site-scoped health view: platform-global quantities are withheld and shown as unavailable, not measured zeroes."
         ),
-        "condition": snap["condition"],
+        "condition": (
+            "degraded"
+            if snap["condition"] == "healthy"
+            and detection_engine.ml_health_status().get("status") == "degraded"
+            else snap["condition"]
+        ),
         "health_indicators": snap.get("health_indicators", {}),
         "worker_id": snap["worker_id"] if all_sites else "scoped",
         "workers_active": snap["workers_active"] if all_sites else 0,

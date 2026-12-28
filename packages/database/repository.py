@@ -292,6 +292,7 @@ def create_session(
         ground_truth_label=ground_truth_label,
         is_synthetic=is_synthetic,
         data_source=data_source,
+        trusted_source=True,
     )
     session_rec = SessionRecord(
         session_id=session_dict["session_id"],
@@ -307,7 +308,7 @@ def create_session(
         label_provenance=gt_meta["label_provenance"],
         label_confidence=gt_meta["label_confidence"],
         label_verified_at=now if gt_meta["label_trust"] == "SYNTHETIC" else None,
-        is_synthetic=is_synthetic,
+        is_synthetic=bool(gt_meta.get("is_synthetic", is_synthetic)),
         predicted_label=verdict["final_verdict"],
         confidence=verdict["confidence"],
         risk_score=verdict["risk_score"],
@@ -812,7 +813,7 @@ def ingest_chunk(
         label_trust=gt_meta["label_trust"],
         label_provenance=gt_meta["label_provenance"],
         label_confidence=gt_meta["label_confidence"],
-        is_synthetic=payload.is_synthetic,
+        is_synthetic=bool(gt_meta.get("is_synthetic", False)),
         journey_id=payload.journey_id,
         previous_visit_id=payload.previous_visit_id,
         predicted_label="UNCERTAIN",

@@ -692,12 +692,14 @@ def test_prune_never_deletes_unverified_or_unrelated_files(tmp_path):
     assert paths[1].exists()
 
 
-def test_prune_refuses_when_newest_fails_verification(tmp_path):
+def test_prune_retention_not_blocked_when_newest_fails_verification(tmp_path):
     paths = _backup_series(tmp_path, 3)
     _tamper_manifest(paths[2], model_sha256="0" * 64)
-    with pytest.raises((ValueError, RuntimeError)):
-        prune_backups(tmp_path / "backups", keep=1)
-    assert all(p.exists() for p in paths)
+    removed = prune_backups(tmp_path / "backups", keep=1)
+    # Corrupt newest untouched, one verified survivor kept, oldest pruned.
+    assert paths[2].exists() and paths[1].exists()
+    assert not paths[0].exists()
+    assert [Path(p).name for p in removed] == [paths[0].name]
 
 
 def test_prune_skips_symlink_and_hardlink_candidates(tmp_path):

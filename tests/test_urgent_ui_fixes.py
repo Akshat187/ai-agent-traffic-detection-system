@@ -29,7 +29,7 @@ def test_security_forms_give_visible_feedback():
     assert "dashboard.js?v=20261227c" in DASH
 
 
-def test_signup_link_visible_when_disabled(client, monkeypatch):
+def test_signup_invite_only_when_disabled(client, monkeypatch):
     from apps.api.config import settings
     monkeypatch.setattr(settings, "PUBLIC_SIGNUP_ENABLED", False)
     login = client.get("/login", follow_redirects=False)
@@ -38,7 +38,8 @@ def test_signup_link_visible_when_disabled(client, monkeypatch):
     assert "Public sign-up is currently disabled" in login.text
     landing = client.get("/", follow_redirects=False)
     assert landing.status_code == 200
-    assert 'href="/signup"' in landing.text
+    assert 'href="/signup"' not in landing.text
+    assert "Invite-only access" in landing.text
     signup = client.get("/signup", follow_redirects=False)
     assert signup.status_code == 200
     assert "Public sign-up is disabled" in signup.text

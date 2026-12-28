@@ -62,12 +62,24 @@ def resolve_ingest_ground_truth_metadata(
     ground_truth_label: Optional[str],
     is_synthetic: bool,
     data_source: Optional[str],
+    trusted_source: bool = False,
 ) -> Dict[str, Any]:
     """
     Computes server-assigned ground-truth trust metadata at ingest/seeding time.
 
-    Public ingest payloads cannot self-certify as VERIFIED or real_human_consent.
+    Public ingest is untrusted: a client cannot set is_synthetic,
+    data_source, or ground_truth_label. Only internal seeding
+    (trusted_source=True) may assert synthetic provenance/labels.
     """
+    if not trusted_source:
+        return {
+            "data_source": "realtime_sdk",
+            "ground_truth_label": None,
+            "label_trust": LABEL_TRUST_UNVERIFIED,
+            "label_provenance": "unlabeled",
+            "label_confidence": 0.0,
+            "is_synthetic": False,
+        }
     src = (data_source or "realtime_sdk").strip()
     is_synth = bool(is_synthetic) or src.lower().startswith("synthetic")
 
@@ -83,6 +95,7 @@ def resolve_ingest_ground_truth_metadata(
                 "label_trust": LABEL_TRUST_SYNTHETIC,
                 "label_provenance": "synthetic_generator",
                 "label_confidence": 1.0,
+                "is_synthetic": True,
             }
         return {
             "data_source": src,
@@ -100,6 +113,7 @@ def resolve_ingest_ground_truth_metadata(
             "label_trust": LABEL_TRUST_UNVERIFIED,
             "label_provenance": "client_asserted",
             "label_confidence": 0.25,
+            "is_synthetic": False,
         }
 
     return {
@@ -108,6 +122,7 @@ def resolve_ingest_ground_truth_metadata(
         "label_trust": LABEL_TRUST_UNVERIFIED,
         "label_provenance": "unlabeled",
         "label_confidence": 0.0,
+        "is_synthetic": False,
     }
 
 

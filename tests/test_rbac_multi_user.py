@@ -283,6 +283,11 @@ def test_role_permissions_matrix_and_dynamic_role_toggles(db_session):
                     },
                 )
                 assert res_ing.status_code == 200, res_ing.text
+                from packages.database.models import SessionRecord as _SR
+                _rec = db_session.query(_SR).filter_by(session_id=payload["session_id"]).one()
+                _rec.is_synthetic = True; _rec.data_source = "synthetic_demo"
+                _rec.ground_truth_label = cls; _rec.label_trust = "SYNTHETIC"
+                db_session.commit()
                 created_sessions.append(payload["session_id"])
     target_sid = created_sessions[0]
 
