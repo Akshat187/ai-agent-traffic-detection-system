@@ -612,8 +612,12 @@ class DecisionEngine:
             )
             from apps.api.observability import metrics_registry
             metrics_registry.record_detection_latency((time.perf_counter() - t_eval_start) * 1000.0)
+            low_risk = round(min(30.0, max(0.0, float(rule_score))), 1)  # capped: sparse data must not seed journey floor alone
+            low_verdict = "TRADITIONAL_AUTOMATION" if (features.get("webdriver_flag",0.0)==1.0 and rule_score>=60.0) else "UNCERTAIN"
+            low_conf = 70.0 if low_verdict!="UNCERTAIN" else 50.0
             low_signal_signals = [
-                f"Low-signal telemetry: {reason}. Classified as UNCERTAIN to prevent false positive attribution on sparse interaction data."
+                f"Low-signal telemetry: {reason}. Rule risk {low_risk} preserved (not zeroed).",
+                *rule_flags,
             ]
             low_signal_explanation_text = (
                 f"Classification is Uncertain (50% confidence). "
@@ -622,11 +626,11 @@ class DecisionEngine:
                 f"Classification is an evidence-based behavioral estimate."
             )
             explanation = build_explanation(
-                final_verdict="UNCERTAIN", confidence=50.0, risk_score=0.0,
+                final_verdict=low_verdict, confidence=low_conf, risk_score=low_risk,
                 summary=low_signal_explanation_text,
                 layer_evidence=layer_evidence, conflict_analysis=conflict_analysis,
                 contributing_signals=low_signal_signals, counter_signals=[],
-                risk_components=[{"code": "low_signal_gate", "label": "Low-signal gate (risk not scored)", "points": 0.0}],
+                risk_components=[{"code": "low_signal_gate", "label": "Low-signal gate (rule risk preserved)", "points": low_risk}],
                 risk_adjustment_points=0.0, risk_adjustments=[],
                 confidence_decomposition={"method": "fixed_low_signal_gate", "final_confidence": 50.0},
                 ml_explanation={"available": False, "method": "not_run_low_signal_gate", "top_features": [], "caveat": "ML was not run because the low-signal gate fired; this is not causal evidence."},
@@ -635,10 +639,10 @@ class DecisionEngine:
                 data_source=session_data.get("data_source"),
             )
             return {
-                "final_verdict": "UNCERTAIN",
-                "decision_status": "UNCERTAIN",
-                "confidence": 50.0,
-                "risk_score": 0.0,
+                "final_verdict": low_verdict,
+                "decision_status": low_verdict,
+                "confidence": low_conf,
+                "risk_score": low_risk,
                 "l1_rule_score": rule_score if rule_score > 0 else 0.0,
                 "l1_flags": rule_flags,
                 "l2_ml_pred": "UNCERTAIN",

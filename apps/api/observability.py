@@ -218,6 +218,7 @@ class MetricsRegistry:
         self._local_ws_connections: int = 0
         self._ws_pending_acks: int = 0
         self._ws_last_delivery_lag_ms: float = 0.0
+        self._ws_last_delivery_lag_at: float = 0.0
         self._ws_last_ack_delay_ms: float = 0.0
         self._ws_oldest_pending_ack_age_seconds: float = 0.0
         self._last_processed_at: Optional[datetime] = None
@@ -374,6 +375,7 @@ class MetricsRegistry:
             if delivery_lag_ms is not None and delivery_lag_ms >= 0.0:
                 lag_ms_val = float(delivery_lag_ms)
                 self._ws_last_delivery_lag_ms = lag_ms_val
+                self._ws_last_delivery_lag_at = time.monotonic()
                 self._add_delta_locked("ws_lag_ms_sum", lag_ms_val)
                 self._add_delta_locked("ws_lag_ms_count", 1.0)
             if ack_processing_delay_ms is not None and ack_processing_delay_ms >= 0.0:
@@ -728,6 +730,7 @@ class MetricsRegistry:
                 self._local_ws_connections = 0
                 self._ws_pending_acks = 0
                 self._ws_last_delivery_lag_ms = 0.0
+                self._ws_last_delivery_lag_at = 0.0
                 self._ws_last_ack_delay_ms = 0.0
                 self._ws_oldest_pending_ack_age_seconds = 0.0
                 self._last_processed_at = None
@@ -1152,7 +1155,7 @@ class MetricsRegistry:
 
         with self._lock:
             ws_oldest_mem_age = self._ws_oldest_pending_ack_age_seconds
-            ws_last_lag_ms = self._ws_last_delivery_lag_ms
+            ws_last_lag_ms = self._ws_last_delivery_lag_ms if (time.monotonic()-self._ws_last_delivery_lag_at) <= 120.0 else 0.0
             ws_last_ack_delay_ms = self._ws_last_ack_delay_ms
 
         ws_status_oldest_ack = float(
@@ -1392,7 +1395,7 @@ class MetricsRegistry:
         oldest_age_sec = float(ws_durable.get("oldest_pending_event_age_seconds", 0.0))
         last_lag_sec = float(ws_durable.get("last_delivery_lag_ms", 0.0)) / 1000.0
         delivery_lag_seconds = round(
-            max(ws_avg_lag_ms / 1000.0, last_lag_sec, oldest_age_sec), 4
+            max(last_lag_sec, oldest_age_sec), 4
         )
         ack_processing_delay_seconds = round(
             max(
