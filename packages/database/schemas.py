@@ -273,7 +273,9 @@ class IngestSessionRequest(BaseModel):
     # Engaged time on the page: excludes hidden-tab time and idle gaps > 60 s.
     active_duration_ms: Optional[float] = Field(None, ge=0)
 
-    ground_truth_label: Optional[str] = None  # Optional for synthetic generation
+    # Accepted for wire compatibility only; server ignores these on public
+    # ingest (clients cannot set synthetic/source/ground-truth provenance).
+    ground_truth_label: Optional[str] = None
     is_synthetic: bool = False
     data_source: str = Field("realtime_sdk", max_length=64)
     client_context: Optional[ClientContextSchema] = None

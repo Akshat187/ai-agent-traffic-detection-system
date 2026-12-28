@@ -918,7 +918,7 @@ def test_operational_alert_deduplication_redaction_and_webhook_failure_safety(
         monkeypatch.setattr(settings, "OPERATIONAL_ALERT_WEBHOOK_SECRET", "whsec_pr6")
         monkeypatch.setattr("apps.api.security.deliver_safe_webhook", _failing_webhook)
 
-        # Repeated identical failures within dedup window -> single row, occurrence_count=3, 1 webhook call
+        # Failed delivery retries on each emit (dedup must not suppress retry)
         r1 = alert_manager.emit_alert(
             alert_key="redis:connection_failure",
             severity="warning",
@@ -953,9 +953,9 @@ def test_operational_alert_deduplication_redaction_and_webhook_failure_safety(
         )
 
         assert r1["deduplicated"] is False
-        assert r2["deduplicated"] is True
-        assert r3["deduplicated"] is True
-        assert len(webhook_calls) == 1
+        assert r2["deduplicated"] is False
+        assert r3["deduplicated"] is False
+        assert len(webhook_calls) == 3
         assert r3["occurrence_count"] == 3
         assert r1["notification_status"] == "failed"
 
@@ -977,7 +977,7 @@ def test_operational_alert_deduplication_redaction_and_webhook_failure_safety(
             db=db,
         )
         assert r4["deduplicated"] is False
-        assert len(webhook_calls) == 2
+        assert len(webhook_calls) == 4  # 3 failed retries + escalation
 
         # Repeated auth failures & abnormal HTTP 5xx error rates raise operational alerts
         monkeypatch.setattr(settings, "AUTH_FAILURE_ALERT_THRESHOLD", 3)
@@ -1042,7 +1042,7 @@ def test_operational_alert_deduplication_redaction_and_webhook_failure_safety(
             flags=re.M,
         )
         assert dedup_m is not None
-        assert int(dedup_m.group(1)) >= 2
+        assert int(dedup_m.group(1)) == 0  # failed deliveries retry, not deduped
     finally:
         db.close()
         metrics_registry.reset_shared()

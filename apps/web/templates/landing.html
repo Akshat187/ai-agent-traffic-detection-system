@@ -42,13 +42,13 @@ footer{padding:40px 6vw;text-align:center;color:#667085}
 <div class="eyebrow">AI-agent traffic detection</div>
 <h1>Know who's really visiting.<br><em>Human. Script. AI agent.</em></h1>
 <p class="sub">SentinelTrace watches behaviour, not just browser flags — so you can tell a real visitor from automation and an AI agent, with evidence for every verdict.</p>
-<div class="cta"><a class="btn dark" href="/standalone_demo">See the live demo</a><a class="btn light" href="#product">How detection works</a>{% if signup_enabled %}<a class="btn light" href="/signup">Start watching free</a>{% else %}<a class="btn light" href="/signup">Create account</a>{% endif %}</div><div class="trustlabels"><span>✓ No keystrokes</span><span>✓ No form values</span><span>✓ Explainable verdicts</span><span>◐ Synthetic demo data, labelled</span></div>
+<div class="cta"><a class="btn dark" href="/standalone_demo">See the live demo</a><a class="btn light" href="#product">How detection works</a>{% if signup_enabled %}<a class="btn light" href="/signup">Start watching free</a>{% else %}<span class="btn light" aria-disabled="true">Invite-only access</span>{% endif %}</div><div class="trustlabels"><span>✓ No typed characters</span><span>✓ No form values</span><span>✓ Explainable verdicts</span><span>◐ Synthetic demo data, labelled</span></div>
 
 <div class="proof">
-<div class="proof-head"><span>Demo session — synthetic example · checkout</span><span class="pill red">AGENTIC AI · risk 92</span></div>
+<div class="proof-head"><span>Demo session — synthetic example · checkout</span><span class="pill red">Example verdict · risk 92</span></div>
 <div class="step"><span class="mono">00:00.412</span><div><b>Page opened, form filled in 0.4s</b><small>No mouse path · programmatic value set</small></div><span class="pill amber">suspicious</span></div>
-<div class="step"><span class="mono">00:01.108</span><div><b>Synthetic clicks, perfect timing</b><small>Click intervals identical to the millisecond</small></div><span class="pill red">blocked</span></div>
-<div class="step"><span class="mono">00:01.340</span><div><b>Verdict issued with evidence chain</b><small>Signals, confidence and rules stored for review</small></div><span class="pill green">verified</span></div>
+<div class="step"><span class="mono">00:01.108</span><div><b>Synthetic clicks, perfect timing</b><small>Click intervals identical to the millisecond</small></div><span class="pill red">flagged for review</span></div>
+<div class="step"><span class="mono">00:01.340</span><div><b>Verdict issued with evidence chain</b><small>Signals and rules stored for review; confidence is not accuracy</small></div><span class="pill green">evidence stored</span></div>
 <div class="step" style="border:0"><span class="mono">00:01.341</span><div><b>Human visitor on same page</b><small>Natural mouse curve · typing rhythm · passed</small></div><span class="pill green">HUMAN · risk 8</span></div>
 </div>
 </header>
@@ -58,8 +58,8 @@ footer{padding:40px 6vw;text-align:center;color:#667085}
 <p style="color:#475467;max-width:640px;line-height:1.6">Three simple stages, one honest rule: colour means severity, and every number can be traced back to real signals.</p>
 <div class="stages">
 <div class="card"><div class="num">01</div><h3>Watch</h3><p>Behavioural telemetry from your pages — mouse, timing, input trust — collected only with consent.</p><div class="mini">example · ingest ✓ consent<br>events 1,284/min<br>spool healthy</div></div>
-<div class="card"><div class="num">02</div><h3>Verify</h3><p>Rules plus ML classify Human, Automation, Agentic AI or Uncertain — never a fake certainty.</p><div class="mini">example · verdict UNCERTAIN<br>risk 35 · confidence 61%<br>needs review</div></div>
-<div class="card"><div class="num">03</div><h3>Intervene</h3><p>Alert, challenge or block, with the full evidence chain ready for your team to audit.</p><div class="mini">example · alert → webhook ✓<br>action: challenge<br>audit entry sealed</div></div>
+<div class="card"><div class="num">02</div><h3>Verify</h3><p>Rules plus ML classify Human, Automation, Agentic AI or Uncertain — never a fake certainty.</p><div class="mini">example · verdict UNCERTAIN<br>risk 35 · needs review<br>confidence ≠ accuracy</div></div>
+<div class="card"><div class="num">03</div><h3>Intervene</h3><p>Advisory alert, challenge or block recommendation — your own integration enforces it, with the full evidence chain ready to audit.</p><div class="mini">example · alert → webhook ✓<br>action: challenge<br>audit entry sealed</div></div>
 </div>
 </section>
 
@@ -76,7 +76,7 @@ footer{padding:40px 6vw;text-align:center;color:#667085}
 <h2>Questions</h2>
 <details open><summary>01 · Does it collect personal data?</summary><p>It collects behavioural signals with consent. Declining consent stops collection and removes identifiers.</p></details>
 <details><summary>02 · How accurate is it on real humans?</summary><p>Honestly: not yet measured. Real-human traces are still being collected, so we do not claim a false-positive rate.</p></details>
-<details><summary>03 · Can I try it?</summary><p>Public sign-up opens after email verification and bot protection are configured. Until then, ask for access.</p></details>
+<details><summary>03 · Can I try it?</summary><p>Access is invite-only until public sign-up is configured with email verification and bot protection.</p></details>
 <details><summary>04 · What does Uncertain mean?</summary><p>The evidence is mixed. SentinelTrace says so instead of guessing — and routes it for review.</p></details>
 </section>
 

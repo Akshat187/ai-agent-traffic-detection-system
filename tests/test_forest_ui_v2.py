@@ -21,7 +21,7 @@ def test_landing_one_primary_cta_and_trust_line(client):
     assert res.status_code == 200
     assert "See the live demo" in res.text
     assert "How detection works" in res.text
-    assert "✓ No keystrokes" in res.text and "Human. Script. AI agent." in res.text
+    assert "✓ No typed characters" in res.text and "Human. Script. AI agent." in res.text
     assert "/static/forest.css?v=8" in res.text
 
 

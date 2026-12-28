@@ -218,6 +218,7 @@ class MetricsRegistry:
         self._local_ws_connections: int = 0
         self._ws_pending_acks: int = 0
         self._ws_last_delivery_lag_ms: float = 0.0
+        self._ws_last_delivery_lag_at: float = 0.0
         self._ws_last_ack_delay_ms: float = 0.0
         self._ws_oldest_pending_ack_age_seconds: float = 0.0
         self._last_processed_at: Optional[datetime] = None
@@ -374,6 +375,7 @@ class MetricsRegistry:
             if delivery_lag_ms is not None and delivery_lag_ms >= 0.0:
                 lag_ms_val = float(delivery_lag_ms)
                 self._ws_last_delivery_lag_ms = lag_ms_val
+                self._ws_last_delivery_lag_at = time.monotonic()
                 self._add_delta_locked("ws_lag_ms_sum", lag_ms_val)
                 self._add_delta_locked("ws_lag_ms_count", 1.0)
             if ack_processing_delay_ms is not None and ack_processing_delay_ms >= 0.0:
@@ -728,6 +730,7 @@ class MetricsRegistry:
                 self._local_ws_connections = 0
                 self._ws_pending_acks = 0
                 self._ws_last_delivery_lag_ms = 0.0
+                self._ws_last_delivery_lag_at = 0.0
                 self._ws_last_ack_delay_ms = 0.0
                 self._ws_oldest_pending_ack_age_seconds = 0.0
                 self._last_processed_at = None
@@ -1152,7 +1155,7 @@ class MetricsRegistry:
 
         with self._lock:
             ws_oldest_mem_age = self._ws_oldest_pending_ack_age_seconds
-            ws_last_lag_ms = self._ws_last_delivery_lag_ms
+            ws_last_lag_ms = self._ws_last_delivery_lag_ms if (time.monotonic()-self._ws_last_delivery_lag_at) <= 120.0 else 0.0
             ws_last_ack_delay_ms = self._ws_last_ack_delay_ms
 
         ws_status_oldest_ack = float(
@@ -1392,7 +1395,7 @@ class MetricsRegistry:
         oldest_age_sec = float(ws_durable.get("oldest_pending_event_age_seconds", 0.0))
         last_lag_sec = float(ws_durable.get("last_delivery_lag_ms", 0.0)) / 1000.0
         delivery_lag_seconds = round(
-            max(ws_avg_lag_ms / 1000.0, last_lag_sec, oldest_age_sec), 4
+            max(last_lag_sec, oldest_age_sec), 4
         )
         ack_processing_delay_seconds = round(
             max(
@@ -1796,9 +1799,8 @@ class MetricsRegistry:
                     )
                 },
             )
-
-        else:
-            alert_manager.resolve_alert("worker:processing_failure")
+        # Cumulative failure: do not self-resolve next evaluation; an
+        # operator must acknowledge/resolve after investigating.
 
         # 4. Spool utilization & overflow
         spool_pct = float(rt_info.get("spool_utilization_pct", 0.0))
@@ -1897,9 +1899,8 @@ class MetricsRegistry:
                     "spool_capacity": int(rt_info.get("spool_capacity", 0)),
                 },
             )
-
-        else:
-            alert_manager.resolve_alert("spool:overflow")
+        # Data loss (dropped events) must not self-resolve when the
+        # counter merely stops increasing; operator action required.
 
         # 5. WebSocket delivery lag
         lag_sec = float(rt_info.get("delivery_lag_seconds", 0.0))
@@ -1939,6 +1940,21 @@ class MetricsRegistry:
             )
         else:
             alert_manager.resolve_alert("websocket:delivery_lag")
+
+        # 5b. ML model health (when snapshot carries it)
+        ml_info = comps.get("ml_engine") or {}
+        if ml_info.get("status") == "degraded":
+            alert_manager.emit_alert(
+                alert_key="model:health_degraded",
+                severity="warning",
+                component="model",
+                event_type="model_health_degraded",
+                message="Detection model health is degraded; verdicts may use fallback.",
+                details={"init_status": ml_info.get("init_status"),
+                         "integrity_failure": bool(ml_info.get("integrity_failure"))},
+            )
+        elif ml_info.get("status") == "healthy":
+            alert_manager.resolve_alert("model:health_degraded")
 
         # 6. Abnormal API 5xx error rate
         req_cnt = int(http_info.get("recent_requests", 0))
@@ -2702,7 +2718,10 @@ class OperationalAlertManager:
         else:
             last_notif = db_row.last_notified_at or db_row.first_seen_at or now
             elapsed = _dt_elapsed_seconds(now, last_notif)
-            if not escalated and elapsed < dedup_sec:
+            # A failed delivery was never notified: retry on next emit,
+            # dedup window must not suppress it.
+            delivery_failed = str(db_row.notification_status or "") == "failed"
+            if not escalated and not delivery_failed and elapsed < dedup_sec:
                 deduplicated = True
             else:
                 should_notify = notify
@@ -2714,8 +2733,8 @@ class OperationalAlertManager:
         db_row.worker_id = worker_id[:80] if worker_id else db_row.worker_id
         db_row.occurrence_count = int(db_row.occurrence_count or 1) + 1
         db_row.last_seen_at = now
-        if should_notify and has_webhook_target:
-            db_row.last_notified_at = now
+        # last_notified_at is set only after a successful delivery
+        # (see emit_alert), never before/at attempt time.
         return deduplicated, should_notify
 
     def _deliver_webhook_safe(
@@ -2899,11 +2918,7 @@ class OperationalAlertManager:
                             occurrence_count=1,
                             first_seen_at=now,
                             last_seen_at=now,
-                            last_notified_at=(
-                                now
-                                if (should_notify and has_webhook_target)
-                                else None
-                            ),
+                            last_notified_at=None,
                         )
                         session.add(db_row)
 
@@ -3024,7 +3039,8 @@ class OperationalAlertManager:
                             )
                         except Exception:
                             elapsed = 0.0
-                        if not escalated and elapsed < dedup_sec:
+                        delivery_failed = str(existing_mem.get("notification_status") or "") == "failed"
+                        if not escalated and not delivery_failed and elapsed < dedup_sec:
                             deduplicated = True
                         else:
                             should_notify = notify
@@ -3036,8 +3052,6 @@ class OperationalAlertManager:
                         int(existing_mem.get("occurrence_count", 1)) + 1
                     )
                     existing_mem["last_seen_at"] = now_iso
-                    if should_notify and has_webhook_target:
-                        existing_mem["last_notified_at"] = now_iso
                     record_dict = dict(existing_mem)
                 else:
                     new_id = f"alt_{uuid.uuid4().hex[:16]}"
@@ -3056,9 +3070,7 @@ class OperationalAlertManager:
                         "occurrence_count": 1,
                         "first_seen_at": now_iso,
                         "last_seen_at": now_iso,
-                        "last_notified_at": (
-                            now_iso if (should_notify and has_webhook_target) else None
-                        ),
+                        "last_notified_at": None,
                         "notification_status": "none",
                         "notification_error": None,
                         "acknowledged_by": None,
@@ -3072,7 +3084,7 @@ class OperationalAlertManager:
             notif_status, notif_err = self._deliver_webhook_safe(record_dict)
             record_dict["notification_status"] = notif_status
             record_dict["notification_error"] = notif_err
-            if notif_status != "none":
+            if notif_status == "sent":
                 record_dict["last_notified_at"] = now_iso
             if db_ok and alert_row_id:
                 upd_sess = None
@@ -3090,7 +3102,7 @@ class OperationalAlertManager:
                             "notification_status": notif_status,
                             "notification_error": notif_err,
                         }
-                        if notif_status != "none":
+                        if notif_status == "sent":
                             upd_values["last_notified_at"] = now
                         upd_sess.query(OperationalAlertRecord).filter(
                             OperationalAlertRecord.id == alert_row_id

@@ -82,6 +82,14 @@ def _seed_experiment_data(n_per_class: int = 8):
                 # Ensure unique session_id across test runs
                 payload["session_id"] = f"test_exp_{cls.lower()}_{task}_{ts}_{idx:04d}"
                 client.post("/api/v1/sessions", json=payload)
+                # Public ingest strips client provenance; seed labels server-side.
+                import packages.database.db as _dbm
+                from packages.database.models import SessionRecord as _SR
+                _db = _dbm.SessionLocal()
+                _rec = _db.query(_SR).filter_by(session_id=payload["session_id"]).one()
+                _rec.is_synthetic = True; _rec.data_source = "synthetic_demo"
+                _rec.ground_truth_label = cls; _rec.label_trust = "SYNTHETIC"
+                _db.commit(); _db.close()
                 idx += 1
 
 

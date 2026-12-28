@@ -82,7 +82,7 @@ def _make_study_payload(
 
 
 def test_public_ingest_cannot_self_certify_verified_or_study_consent(client, db_session):
-    """Client payloads supplying ground_truth_label or real_human_consent are marked UNVERIFIED."""
+    """Client cannot set ground_truth_label/data_source on public ingest."""
     sid = f"gt_spoof_{uuid.uuid4().hex[:8]}"
     payload = _make_study_payload(
         session_id=sid,
@@ -96,8 +96,10 @@ def test_public_ingest_cannot_self_certify_verified_or_study_consent(client, db_
     assert rec is not None
     assert rec.data_source == "realtime_sdk"
     assert rec.label_trust == "UNVERIFIED"
-    assert rec.label_provenance == "client_asserted"
-    assert rec.label_confidence == pytest.approx(0.25)
+    assert rec.ground_truth_label is None
+    assert rec.is_synthetic is False
+    assert rec.label_provenance == "unlabeled"
+    assert rec.label_confidence == pytest.approx(0.0)
 
 
 def test_study_consent_rejects_wrong_site_and_visitor_mismatch(client, db_session):
@@ -136,6 +138,11 @@ def test_study_consent_rejects_low_quality_and_synthetic_sessions(client, db_ses
     synth_payload["session_id"] = sid_synth
     synth_payload["site_id"] = settings.STUDY_SITE_ID
     assert client.post("/api/v1/sessions", json=synth_payload).status_code == 200
+    # Public ingest ignores client synthetic flags; simulate a server-seeded
+    # synthetic row by marking provenance server-side.
+    _rec = db_session.query(SessionRecord).filter_by(session_id=sid_synth).one()
+    _rec.is_synthetic = True; _rec.data_source = "synthetic_demo"
+    _rec.label_trust = "SYNTHETIC"; db_session.commit()
     r_synth = client.post(f"/api/v1/sessions/{sid_synth}/study-consent", json={"consent_granted": True, "visitor_id": synth_payload.get("visitor_id")})
     assert r_synth.status_code == 422
 
@@ -296,6 +303,10 @@ def test_training_export_and_stats_quarantine_unverified_disputed_and_synthetic(
     syn_payload = generate_synthetic_session("AGENTIC_AI", "shopping", index=7077)
     syn_payload["session_id"] = sid_synth
     assert client.post("/api/v1/sessions", json=syn_payload).status_code == 200
+    _rec = db_session.query(SessionRecord).filter_by(session_id=sid_synth).one()
+    _rec.is_synthetic = True; _rec.data_source = "synthetic_demo"
+    _rec.label_trust = "SYNTHETIC"; _rec.ground_truth_label = "AGENTIC_AI"
+    db_session.commit()
     syn_fb = client.post(
         f"/api/v1/sessions/{sid_synth}/feedback",
         json={"analyst_label": "AGENTIC_AI", "is_correct": True},
@@ -322,7 +333,8 @@ def test_training_export_and_stats_quarantine_unverified_disputed_and_synthetic(
     assert sid_unverified not in exported_ids
     assert sid_disputed not in exported_ids
     assert sid_synth not in exported_ids
-    assert export_res["skipped"].get("untrusted_unverified", 0) >= 1
+    # Client-asserted label is stripped at ingest, so the row is unlabeled
+    # and never reaches the exporter query at all.
 
     # Consent-only export includes ONLY verified study consent
     consent_dir = tmp_path / "consent_only"

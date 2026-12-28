@@ -248,7 +248,7 @@ def test_low_signal_session_returns_uncertain():
     )
     assert verdict["final_verdict"] == "UNCERTAIN"
     assert "Low-signal" in verdict["human_explanation"]
-    assert verdict["risk_score"] == 0.0
+    assert 0.0 < verdict["risk_score"] <= 30.0  # rule risk preserved, capped
 
 
 def test_human_with_reading_pause_classified_as_human():

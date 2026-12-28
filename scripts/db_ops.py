@@ -1241,12 +1241,10 @@ def prune_backups(directory: Path | str, keep: int, *, dry_run: bool = False,
             created, _manifest = found
             candidates.append((created, path.name, path))
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    # Corrupt backups must not consume keep slots: fully verify each
-    # candidate; failures are ineligible and never deleted/counted.
-    if candidates:
-        # Newest must verify or prune refuses entirely (existing safety).
-        verify_backup(candidates[0][2], allow_schema_mismatch=allow_schema_mismatch,
-                      allow_model_mismatch=allow_model_mismatch)
+    # Corrupt backups must not consume keep slots or block retention
+    # forever: fully verify each candidate; failures are ineligible and
+    # never deleted/counted, but verified excess beyond keep is still
+    # pruned (at least ``keep`` verified survivors always remain).
     verified_candidates = []
     for cand in candidates:
         try:
@@ -1257,7 +1255,7 @@ def prune_backups(directory: Path | str, keep: int, *, dry_run: bool = False,
             continue
     candidates = verified_candidates
     to_delete = [path for _c, _n, path in candidates[keep:]]
-    orphans = _orphan_manifests(directory) if candidates else []
+    orphans = _orphan_manifests(directory)
     if to_delete:
         # Never prune older backups unless the newest survivor verifies.
         verify_backup(candidates[0][2],
