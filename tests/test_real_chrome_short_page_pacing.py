@@ -147,3 +147,5 @@ def test_synthetic_human_subtypes_stay_human():
             verdict = engine.evaluate_session(
                 session["session_id"], "shopping", session, feats)
             assert verdict["final_verdict"] == "HUMAN", (subtype, seed)
+
+# CI retrigger 29 Dec 2026: duplicate test runs disagreed on same head (known flaky synthetic-human test).
