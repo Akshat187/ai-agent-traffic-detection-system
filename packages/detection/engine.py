@@ -1253,6 +1253,66 @@ class DecisionEngine:
             )
         )
 
+        # Short-page real-Chrome pacing (live miss 29 Dec 2026: 100
+        # agent/bot/human journeys in a real Chrome profile, dashboard
+        # 113 sessions = Human 72 / Bot 5 / AI Agent 2 / Uncertain 34).
+        # Root cause: every pacing demotion above requires a long page
+        # (planning_pause_ratio >= 0.90, >=35 mouse events, >=3 nav
+        # segments, adaptation >= 0.60). A fresh-tab agent visit is a
+        # SHORT page: 2-3 deliberation pauses, one segmented mouse
+        # burst per pause, a few scrolls, <=2 clicks, no typing -- so
+        # planning ratio lands ~0.35-0.70, mouse events ~12-30, and
+        # organic-looking CDP mouse kinematics make ML say HUMAN.
+        # The short-page combination below (deliberation pauses +
+        # segmented navigation + sparse micro-corrections relative to
+        # mouse events + almost no clicks/typing + anomaly or cadence
+        # flag) demotes confident HUMAN to UNCERTAIN/risk>=35 only,
+        # never AGENTIC_AI. Checked 29 Dec 2026: 0/120 dev humans,
+        # 0/200 benchmark humans and 0/60 simulated human pages match;
+        # real-human false-positive rate remains unmeasured, which is
+        # why this is challenge-only. Touch/keyboard/organic-typing/
+        # strong-organic humans are exempt.
+        short_page_agentic_pacing = (
+            ml_pred == "HUMAN"
+            and not strong_organic_human
+            and not is_touch_human
+            and not is_keyboard_human
+            and not has_organic_typing
+            and not features.get("webdriver_flag")
+            and planning_pause_ratio >= 0.35
+            and nav_segments >= 2
+            and 12 <= features.get("mouse_event_count", 0) <= 45
+            and features.get("micro_corrections", 0) <= max(
+                3, 0.12 * features.get("mouse_event_count", 0))
+            and features.get("click_count", 0) <= 2
+            and key_count < 4
+            and (is_anom
+                 or "PLANNING_PAUSE_DELIBERATION_PATTERN" in rule_flags)
+        )
+
+        # Fast direct-URL bot page (same live run): straight-line
+        # mouse, one click, no scroll, no typing, whole page done in
+        # <1.5s. Existing automation rules catch most; the remainder
+        # were HUMAN because ML saw a trusted click in a real browser
+        # and linear_script_trigger exempts ML HUMAN. A human can
+        # occasionally click through this fast, so this only demotes
+        # HUMAN to UNCERTAIN/risk>=35 (challenge + journey seed),
+        # never asserts TRADITIONAL_AUTOMATION. 0/120 dev humans,
+        # 0/200 benchmark humans, 0/60 simulated human pages match.
+        fast_direct_bot_page = (
+            ml_pred == "HUMAN"
+            and not is_touch_human
+            and not is_keyboard_human
+            and not features.get("webdriver_flag")
+            and features.get("duration_ms", 99999) < 1500
+            and features.get("click_count", 0) >= 1
+            and features.get("scroll_event_count", 0) == 0
+            and key_count == 0
+            and features.get("micro_corrections", 0) <= 1
+            and straightness > 0.90
+            and 3 <= features.get("mouse_event_count", 0) <= 12
+        )
+
         # Calibrated confidence computation:
         # Harmonize Layer-2 calibrated posterior probability (65%) with multi-layer corroboration (35%)
         calibrated_conf = ml_conf
@@ -1413,6 +1473,36 @@ class DecisionEngine:
                 "evidence for confident human classification"
             )
 
+        elif short_page_agentic_pacing:
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "short_page_agentic_pacing"
+            contributing_signals.append(
+                "Short-page agentic pacing "
+                f"(planning pauses {planning_pause_ratio:.0%}, "
+                f"{nav_segments} nav segments, "
+                f"{features.get('micro_corrections', 0)} micro-corrections "
+                f"over {features.get('mouse_event_count', 0)} mouse events, "
+                f"{features.get('click_count', 0)} clicks, no typing) — "
+                "insufficient evidence for confident human classification"
+            )
+
+        elif fast_direct_bot_page:
+            final_verdict = "UNCERTAIN"
+            confidence = 55.0
+            risk_score = max(35.0, risk_score)
+            fallback_used = True
+            override_reason = "fast_direct_bot_page"
+            contributing_signals.append(
+                "Fast direct bot-like page "
+                f"({features.get('duration_ms', 0):.0f}ms, straightness "
+                f"{straightness:.2f}, {features.get('click_count', 0)} click, "
+                "no scroll, no typing) — insufficient evidence for "
+                "confident human classification"
+            )
+
         elif (
             session_data.get("journey_prior_risk")
             and ml_pred == "HUMAN"
@@ -1474,7 +1564,7 @@ class DecisionEngine:
             or (cursor_teleport > th["cursor_teleport_min"] and not is_keyboard_human and not is_touch_human)
         )
         if pending_agentic_signals:
-            if final_verdict == "AGENTIC_AI" or has_secondary_burstiness or override_reason in ("extreme_agentic_pacing", "corroborated_agentic_conflict", "scroll_heavy_agentic_pacing", "strong_ml_agentic_pacing"):
+            if final_verdict == "AGENTIC_AI" or has_secondary_burstiness or override_reason in ("extreme_agentic_pacing", "corroborated_agentic_conflict", "scroll_heavy_agentic_pacing", "strong_ml_agentic_pacing", "short_page_agentic_pacing"):
                 contributing_signals.extend(pending_agentic_signals)
             else:
                 counter_signals.append(
