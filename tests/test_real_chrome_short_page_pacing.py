@@ -150,3 +150,4 @@ def test_synthetic_human_subtypes_stay_human():
 
 # CI retrigger 29 Dec 2026: duplicate test runs disagreed on same head (known flaky synthetic-human test).
 # retrigger 2
+# retrigger 3
