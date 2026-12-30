@@ -93,7 +93,7 @@ class El {
   find(id) { if (this.id === id) return this; for (const c of this.children) { const r = c.find(id); if (r) return r; } return null; }
 }
 function storage(seed) { const m = new Map(Object.entries(seed || {})); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; }
-const beacons = [];
+const beacons = []; const fetches = [];
 const body = new El('body'); body.dataset = {};
 const attrs = { 'data-site-id': 'site_test123', 'data-task': 'general', 'data-require-consent': 'true' };
 const document = {
@@ -110,12 +110,13 @@ globalThis.location = { pathname: '/', origin: 'https://fogrescue.example' };
 Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'node-test', language: 'en', maxTouchPoints: 0, hardwareConcurrency: 4,
   platform: 'test', webdriver: cfg.webdriver,
   sendBeacon: (url, blob) => { beacons.push(url); return true; } }, configurable: true });
+globalThis.fetch = async () => { fetches.push(1); return { ok: true, status: 200, json: async () => ({ action: 'ALLOW' }) }; };
 globalThis.localStorage = storage({ 'ws_sentinel_consent_site_test123': 'granted' });
 globalThis.sessionStorage = storage();
 eval(fs.readFileSync(process.argv[2], 'utf8'));
 (async () => {
   await window.Sentinel.flush(null, true);
-  console.log(JSON.stringify({ beacons: beacons.length }));
+  console.log(JSON.stringify({ beacons: beacons.length, sent: beacons.length + fetches.length }));
   process.exit(0);
 })();
 """
@@ -134,8 +135,9 @@ def _run_sdk(webdriver):
 
 
 def test_fast_webdriver_zero_interaction_final_flush_sent():
-    assert _run_sdk(True)["beacons"] == 1
+    # Public final flush is awaitable: fetch-ack, not beacon-queued.
+    assert _run_sdk(True)["sent"] == 1
 
 
 def test_zero_interaction_human_final_flush_still_suppressed():
-    assert _run_sdk(False)["beacons"] == 0
+    assert _run_sdk(False)["sent"] == 0

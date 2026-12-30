@@ -1,11 +1,14 @@
 /**
- * Sentinel Behavioral Intelligence SDK — v1.4.2
+ * Sentinel Behavioral Intelligence SDK — v1.4.3
  * Unified, zero-dependency embeddable telemetry collector for AI agent and bot detection.
  *
  * Architecture:
  *   - Page-visit identity model: 1 session_id = 1 page visit.
  *   - Isolated per-visit state lifecycle: route transitions cannot mutate or corrupt events.
  *   - Reliable delta transmission: in-flight chunk kept immutable until server acknowledgement.
+ *   - Chain identity: a visit is previous_visit_id only after backend
+ *     acknowledgement (HTTP ok). In-flight, sendBeacon-queued, failed
+ *     and timed-out chunks never advance the chain.
  *   - Automatic retry: re-sends exact same payload with same seq on network drop or 429/5xx.
  *   - Malformed chunk handling: drops 4xx client errors (e.g. 422) with warning to prevent infinite loops.
  *   - Timeout resilience: 10s fetch timeout ensures sender lock never gets stuck.
@@ -25,7 +28,7 @@
 (function (window, document) {
   'use strict';
 
-  const SDK_VERSION = '1.4.2';
+  const SDK_VERSION = '1.4.3';
 
   // Guard 1: Only run in top-level context (never in iframes)
   if (window.top !== window.self) return;
@@ -112,6 +115,8 @@
   const MAX_CLICK_DELTA = 50;
   const INACTIVITY_GAP_MS = 60000; // 60s inactivity = idle
   const JOURNEY_MAX_IDLE_MS = 30 * 60 * 1000; // 30 min tab idle ends journey
+  const FLUSH_TIMEOUT_MS = parseInt((currentScript && currentScript.getAttribute('data-flush-timeout-ms')) || '10000', 10) || 10000;
+  const PREDECESSOR_AWAIT_MS = parseInt((currentScript && currentScript.getAttribute('data-predecessor-await-ms')) || '3000', 10) || 3000;
 
   function generateId(prefix) {
     return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
@@ -219,7 +224,14 @@
       journeyId: consentGranted ? getJourneyId() : null,
       pagePath: location.pathname,
       pageUrl: (location.origin + location.pathname).slice(0, 512),
+      // persisted == backend-acknowledged (HTTP ok) at least once.
+      // In-flight / beacon-queued / failed sends do NOT set this.
       persisted: false,
+      finalSettled: false,
+      retryAttempts: 0,
+      sendPromise: null,
+      predecessorVisit: null,
+      predecessorPromise: null,
       task: task || currentTask,
       transmissionSeq: 1,
       startTime: performance.now(),
@@ -269,6 +281,14 @@
     visit.persisted = true;
     if (!consentGranted) return;
     try {
+      // Never move the stored chain backwards: a late retry ack for
+      // an old visit must not overwrite a successor already acked.
+      const stored = sessionStorage.getItem(PREV_VISIT_KEY);
+      if (stored && stored !== visit.sessionId &&
+          stored !== (visit.previousVisitId || null) &&
+          currentVisit && currentVisit.sessionId !== visit.sessionId) {
+        return;
+      }
       sessionStorage.setItem(PREV_VISIT_KEY, visit.sessionId);
       if (visit.journeyId) {
         sessionStorage.setItem(PREV_VISIT_JOURNEY_KEY, visit.journeyId);
@@ -276,16 +296,22 @@
     } catch (_) {}
   }
 
-  // The visit a successor may chain to: this visit if it persisted or
-  // its final flush will persist it, otherwise skip it (suppressed
-  // zero-interaction visit) and chain to its own predecessor.
+  // The visit a successor may chain to right now: only a
+  // backend-acknowledged visit. In-flight, beacon-queued, failed,
+  // timed-out and suppressed zero-interaction visits are skipped;
+  // the successor chains to that visit's own predecessor instead.
+  // If the predecessor's final flush later gets acknowledged before
+  // the successor assembles its first payload, the successor's
+  // previous_visit_id is upgraded (see flushTelemetry).
   function chainablePreviousId(visit) {
-    if (!visit || !consentGranted) return visit ? (visit.previousVisitId || null) : null;
-    if (visit.persisted || visit.transmissionSeq > 1 || visit.inFlight ||
-        hasInteractionToSend(visit) || navigator.webdriver) {
-      return visit.sessionId;
-    }
+    if (!visit) return null;
+    if (visit.persisted) return visit.sessionId;
     return visit.previousVisitId || null;
+  }
+
+  function willAttemptSend(visit) {
+    return Boolean(visit && (visit.inFlight || visit.transmissionSeq > 1 ||
+      hasInteractionToSend(visit) || navigator.webdriver));
   }
 
   let currentVisit = createPageVisit(initialPreviousVisitId, currentTask);
@@ -654,8 +680,74 @@
     );
   }
 
-  async function flushTelemetry(visit, isFinal) {
+  function scheduleFinalRetry(visit) {
+    if (!visit || !visit.isFinalized || visit.finalSettled) return;
+    if (visit.retryAttempts >= 3) return;
+    visit.retryAttempts++;
+    setTimeout(function () { flushTelemetry(visit, true); }, 1000);
+  }
+
+  async function flushTelemetry(visit, isFinal, options) {
     if (!consentGranted || !visit) return null;
+    options = options || {};
+    // Unload path: cannot await an in-flight fetch. Beacon the exact
+    // same unacknowledged payload (idempotent seq); queued is NOT
+    // persisted, so no chain/seq advance.
+    if (options.beacon && visit.isSending && visit.inFlight && navigator.sendBeacon) {
+      try {
+        if (navigator.sendBeacon(apiEndpoint, new Blob([visit.inFlight.bodyStr], { type: 'application/json' }))) {
+          if (visit.inFlight.isFinal) visit.finalSettled = true;
+        }
+      } catch (_) {}
+      return null;
+    }
+    // Await an in-flight send instead of dropping this flush (final
+    // flush during a periodic send must still send the final marker).
+    if (visit.isSending && visit.sendPromise) {
+      try { await visit.sendPromise; } catch (_) {}
+      if (isFinal && !visit.finalSettled &&
+          (visit.inFlight || hasInteractionToSend(visit) || visit.transmissionSeq > 1)) {
+        return flushTelemetry(visit, true, options);
+      }
+      if (!isFinal && (visit.inFlight || hasInteractionToSend(visit))) {
+        return flushTelemetry(visit, false, options);
+      }
+      return visit.latestVerdict;
+    }
+    // Before assembling the first payload, give the predecessor's
+    // final flush a bounded chance to be acknowledged; only then may
+    // this visit chain to it. On failure/timeout keep the earlier
+    // acknowledged predecessor — never chain to an unacked visit.
+    if (!visit.inFlight && visit.transmissionSeq === 1 && visit.predecessorPromise) {
+      const pred = visit.predecessorVisit;
+      const promise = visit.predecessorPromise;
+      visit.predecessorPromise = null;
+      visit.predecessorVisit = null;
+      const deadline = Date.now() + PREDECESSOR_AWAIT_MS;
+      try {
+        await Promise.race([
+          promise,
+          new Promise(function (resolve) { setTimeout(resolve, PREDECESSOR_AWAIT_MS); }),
+        ]);
+        // A transient final-flush failure schedules an idempotent
+        // retry; wait (bounded) for that retry's acknowledgement too.
+        while (pred && !pred.persisted && pred.inFlight && !pred.finalSettled &&
+               Date.now() < deadline) {
+          await new Promise(function (resolve) { setTimeout(resolve, 50); });
+        }
+      } catch (_) {}
+      if (pred && pred.persisted) visit.previousVisitId = pred.sessionId;
+    }
+    const promise = doFlushTelemetry(visit, isFinal, options);
+    visit.sendPromise = promise;
+    try {
+      return await promise;
+    } finally {
+      if (visit.sendPromise === promise) visit.sendPromise = null;
+    }
+  }
+
+  async function doFlushTelemetry(visit, isFinal, options) {
     // Never create a server session for a visit with zero interaction:
     // a final flush (pagehide / SPA transition / bfcache) of a visit that
     // never sent a chunk and has nothing pending would otherwise ingest
@@ -674,7 +766,8 @@
     if (!hasInteractionToSend(visit) && !isFinal && !visit.inFlight) return null;
     if (visit.isSending) return null;
 
-    // Assemble new in-flight payload only if not currently waiting to retry an unacknowledged chunk
+    // Assemble new in-flight payload only if not currently waiting to retry an unacknowledged chunk.
+    // Retry re-sends the exact same bodyStr with the same seq (idempotent).
     if (!visit.inFlight) {
       if (!hasInteractionToSend(visit) && !isFinal) return null;
 
@@ -699,19 +792,21 @@
         bodyStr: JSON.stringify(payload),
         isFinal: Boolean(isFinal),
       };
+    } else if (isFinal && !visit.inFlight.isFinal) {
+      // A retry payload is immutable (same seq/body); the final marker
+      // is sent as the next seq after this chunk is acknowledged.
     }
 
     const inFlight = visit.inFlight;
 
-    // On final/unload flushes, prefer navigator.sendBeacon() so browser tab close
-    // does not abort the request before delivery.
-    if (isFinal && navigator.sendBeacon) {
+    // Beacon only on unload (options.beacon): queued != persisted.
+    // Do not mark persisted, do not advance seq, keep inFlight so a
+    // surviving page can retry the identical payload.
+    if (options.beacon && navigator.sendBeacon) {
       try {
         const blob = new Blob([inFlight.bodyStr], { type: 'application/json' });
         if (navigator.sendBeacon(apiEndpoint, blob)) {
-          markVisitPersisted(visit);
-          visit.transmissionSeq++;
-          visit.inFlight = null;
+          if (inFlight.isFinal) visit.finalSettled = true;
           return null;
         }
       } catch (_) {}
@@ -719,12 +814,12 @@
 
     visit.isSending = true;
 
-    // Timeout guard: 10s timeout ensures isSending never gets permanently stuck
+    // Timeout guard: abort ensures isSending never gets permanently
+    // stuck. Timeout is not an acknowledgement: no chain/seq advance.
     const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     const timeoutId = setTimeout(function () {
       if (controller) controller.abort();
-      visit.isSending = false;
-    }, 10000);
+    }, FLUSH_TIMEOUT_MS);
 
     try {
       const resp = await fetch(apiEndpoint, {
@@ -742,13 +837,18 @@
       visit.isSending = false;
 
       if (resp.ok) {
+        // Backend acknowledgement: only now is the visit persisted
+        // and chainable, and only now does seq advance.
         markVisitPersisted(visit);
-        const data = await resp.json();
-        visit.latestVerdict = data;
-
-        // Successfully acknowledged: advance seq and clear in-flight chunk
+        if (inFlight.isFinal) visit.finalSettled = true;
         visit.transmissionSeq++;
         visit.inFlight = null;
+        visit.retryAttempts = 0;
+
+        let data = null;
+        try { data = await resp.json(); } catch (_) {}
+        if (!data) return null;
+        visit.latestVerdict = data;
 
         // Broadcast verdict and live event counts to window observers (such as the Chrome Extension)
         window.postMessage({
@@ -782,26 +882,36 @@
         return data;
       } else if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
         // Permanent 4xx client rejection (e.g. 422 schema validation)
-        // Log and drop this chunk so the client does not get stuck retrying forever
+        // Log and drop this chunk so the client does not get stuck retrying forever.
+        // Dropped is NOT persisted: no chain advance for this visit
+        // unless a later chunk is acknowledged.
         console.warn('[SentinelTrace] Chunk seq ' + inFlight.seq + ' rejected by server (' + resp.status + '); dropping chunk.');
+        if (inFlight.isFinal) visit.finalSettled = true;
         visit.transmissionSeq++;
         visit.inFlight = null;
         return null;
       } else {
-        // 429 (Rate limited) or 5xx (Server error) - keep visit.inFlight intact to retry the same payload with same seq
+        // 429 (Rate limited) or 5xx (Server error) - keep visit.inFlight
+        // intact to retry the same payload with same seq. No advance.
         console.warn('[SentinelTrace] Transient failure (' + resp.status + ') for chunk seq ' + inFlight.seq + '; will retry.');
+        scheduleFinalRetry(visit);
         return null;
       }
     } catch (err) {
       clearTimeout(timeoutId);
       visit.isSending = false;
 
-      // Network offline or fetch aborted - keep visit.inFlight intact for next retry
-      if (isFinal && navigator.sendBeacon) {
+      // Network offline, fetch aborted or timed out: not an ack.
+      // Keep visit.inFlight intact for an idempotent retry.
+      if (options.beacon && navigator.sendBeacon) {
         try {
           const blob = new Blob([inFlight.bodyStr], { type: 'application/json' });
-          navigator.sendBeacon(apiEndpoint, blob);
+          if (navigator.sendBeacon(apiEndpoint, blob) && inFlight.isFinal) {
+            visit.finalSettled = true;
+          }
         } catch (_) {}
+      } else {
+        scheduleFinalRetry(visit);
       }
       return null;
     }
@@ -811,17 +921,28 @@
   function handlePageVisitTransition(newPath) {
     const oldVisit = currentVisit;
 
-    // 1. Flush previous visit as final asynchronously (bound to oldVisit state)
+    // 1. Final-flush previous visit with fetch (page is alive on SPA
+    // transition, so acknowledgement is possible — no beacon). The
+    // promise is handed to the successor, whose first flush awaits
+    // it (bounded) before deciding previous_visit_id.
+    let finalPromise = null;
     if (oldVisit) {
       oldVisit.isFinalized = true;
-      flushTelemetry(oldVisit, true);
+      if (willAttemptSend(oldVisit)) {
+        finalPromise = flushTelemetry(oldVisit, true);
+      }
     }
 
     // 2. Instantiate completely isolated NEW visit state (P3 fix).
-    // Chain only to a persisted/will-persist visit; a suppressed
-    // zero-interaction old visit is skipped, not named as previous.
+    // Chain only to a backend-acknowledged visit right now; an
+    // unacked/suppressed old visit is skipped unless its final flush
+    // is acknowledged before the successor's first payload.
     const prevId = chainablePreviousId(oldVisit);
     currentVisit = createPageVisit(prevId, currentTask);
+    if (oldVisit && finalPromise && !oldVisit.persisted) {
+      currentVisit.predecessorVisit = oldVisit;
+      currentVisit.predecessorPromise = finalPromise;
+    }
   }
 
   // SPA Route Change Interception (pushState / replaceState / popstate)
@@ -868,7 +989,9 @@
 
   window.addEventListener('pagehide', function () {
     if (currentVisit && !currentVisit.isFinalized) {
-      flushTelemetry(currentVisit, true);
+      // Unload: beacon is the only option; queued != persisted, so
+      // this visit does not advance the stored chain.
+      flushTelemetry(currentVisit, true, { beacon: true });
     }
   });
 
@@ -979,6 +1102,7 @@
         sessionStorage.removeItem(JOURNEY_KEY);
         sessionStorage.removeItem(JOURNEY_TIME_KEY);
         sessionStorage.removeItem(PREV_VISIT_KEY);
+        sessionStorage.removeItem(PREV_VISIT_JOURNEY_KEY);
       } catch (_) {}
       visitorId = null;
       tabId = null;
