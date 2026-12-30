@@ -102,6 +102,7 @@
   const JOURNEY_TIME_KEY = 'ws_journey_last_active';
   const TAB_KEY = 'ws_tab_id';
   const PREV_VISIT_KEY = 'ws_prev_visit_id';
+  const PREV_VISIT_JOURNEY_KEY = 'ws_prev_visit_journey_id';
 
   const MOUSE_THROTTLE_MS = 25;
   const SCROLL_THROTTLE_MS = 50;
@@ -156,6 +157,11 @@
       if (!jid || (now - lastActive > JOURNEY_MAX_IDLE_MS)) {
         jid = generateId('jny');
         sessionStorage.setItem(JOURNEY_KEY, jid);
+        // A previous-visit link belongs to the journey that persisted
+        // it; never carry it across a journey boundary.
+        sessionStorage.removeItem(PREV_VISIT_KEY);
+        sessionStorage.removeItem(PREV_VISIT_JOURNEY_KEY);
+        sessionStorage.removeItem(PREV_VISIT_JOURNEY_KEY);
       }
       sessionStorage.setItem(JOURNEY_TIME_KEY, String(now));
       return jid;
@@ -195,17 +201,25 @@
   }
 
   // 5. Page Visit State Factory (Encapsulated State Object)
+  // Visit definition: a full-page load, or an SPA pathname transition,
+  // creates one page visit. In-page state, query-string and hash
+  // changes, and re-selecting the same pathname, do not. A visit is
+  // recorded (persisted server-side) once it sends a chunk; a
+  // zero-interaction visit is suppressed on final flush and must
+  // never be named as another visit's previous_visit_id.
   function createPageVisit(prevVisitId, task) {
     const sid = generateId('st');
-    if (consentGranted) {
-      try {
-        sessionStorage.setItem(PREV_VISIT_KEY, sid);
-      } catch (_) {}
-    }
-
+    // Do NOT write PREV_VISIT_KEY here: identity is only chainable
+    // after first successful persistence (see markVisitPersisted).
     return {
       sessionId: sid,
       previousVisitId: prevVisitId,
+      // Bound at creation, not read at flush time: an SPA transition
+      // must not re-attribute the old visit to the new route/journey.
+      journeyId: consentGranted ? getJourneyId() : null,
+      pagePath: location.pathname,
+      pageUrl: (location.origin + location.pathname).slice(0, 512),
+      persisted: false,
       task: task || currentTask,
       transmissionSeq: 1,
       startTime: performance.now(),
@@ -239,11 +253,40 @@
   const initialPreviousVisitId = (function () {
     if (!consentGranted) return null;
     try {
-      return sessionStorage.getItem(PREV_VISIT_KEY) || null;
+      const prev = sessionStorage.getItem(PREV_VISIT_KEY);
+      const prevJourney = sessionStorage.getItem(PREV_VISIT_JOURNEY_KEY);
+      // Legacy/stale links without a matching journey are not chained:
+      // they may name a suppressed or previous-journey visit.
+      if (!prev || !prevJourney || prevJourney !== getJourneyId()) return null;
+      return prev;
     } catch (_) {
       return null;
     }
   })();
+
+  function markVisitPersisted(visit) {
+    if (!visit || visit.persisted) return;
+    visit.persisted = true;
+    if (!consentGranted) return;
+    try {
+      sessionStorage.setItem(PREV_VISIT_KEY, visit.sessionId);
+      if (visit.journeyId) {
+        sessionStorage.setItem(PREV_VISIT_JOURNEY_KEY, visit.journeyId);
+      }
+    } catch (_) {}
+  }
+
+  // The visit a successor may chain to: this visit if it persisted or
+  // its final flush will persist it, otherwise skip it (suppressed
+  // zero-interaction visit) and chain to its own predecessor.
+  function chainablePreviousId(visit) {
+    if (!visit || !consentGranted) return visit ? (visit.previousVisitId || null) : null;
+    if (visit.persisted || visit.transmissionSeq > 1 || visit.inFlight ||
+        hasInteractionToSend(visit) || navigator.webdriver) {
+      return visit.sessionId;
+    }
+    return visit.previousVisitId || null;
+  }
 
   let currentVisit = createPageVisit(initialPreviousVisitId, currentTask);
   let listenersAttached = false;
@@ -326,10 +369,10 @@
 
     return {
       tab_id: tabId || '',
-      page_path: location.pathname,
+      page_path: visit ? visit.pagePath : location.pathname,
       page_title: (currentScript && currentScript.getAttribute('data-collect-page-title') === 'true') ? (document.title || '').slice(0, 256) : '',
       // URL privacy (P11): transmit clean origin + pathname without sensitive query parameters or hashes
-      page_url: (location.origin + location.pathname).slice(0, 512),
+      page_url: visit ? visit.pageUrl : (location.origin + location.pathname).slice(0, 512),
       page_host: location.origin,
       referrer_path: referrerPath,
       visibility_state: document.visibilityState,
@@ -578,7 +621,7 @@
     return {
       session_id: visit.sessionId,
       page_visit_id: visit.sessionId,
-      journey_id: getJourneyId(),
+      journey_id: visit.journeyId || getJourneyId(),
       previous_visit_id: visit.previousVisitId,
       site_id: siteId,
       visitor_id: visitorId || '',
@@ -666,6 +709,7 @@
       try {
         const blob = new Blob([inFlight.bodyStr], { type: 'application/json' });
         if (navigator.sendBeacon(apiEndpoint, blob)) {
+          markVisitPersisted(visit);
           visit.transmissionSeq++;
           visit.inFlight = null;
           return null;
@@ -698,6 +742,7 @@
       visit.isSending = false;
 
       if (resp.ok) {
+        markVisitPersisted(visit);
         const data = await resp.json();
         visit.latestVerdict = data;
 
@@ -772,8 +817,10 @@
       flushTelemetry(oldVisit, true);
     }
 
-    // 2. Instantiate completely isolated NEW visit state (P3 fix)
-    const prevId = oldVisit ? oldVisit.sessionId : null;
+    // 2. Instantiate completely isolated NEW visit state (P3 fix).
+    // Chain only to a persisted/will-persist visit; a suppressed
+    // zero-interaction old visit is skipped, not named as previous.
+    const prevId = chainablePreviousId(oldVisit);
     currentVisit = createPageVisit(prevId, currentTask);
   }
 
@@ -908,8 +955,10 @@
       consentGranted = true;
       removeConsentBanner();
       ensureIdentity();
-      if (currentVisit) {
-        try { sessionStorage.setItem(PREV_VISIT_KEY, currentVisit.sessionId); } catch (_) {}
+      if (currentVisit && !currentVisit.journeyId) {
+        currentVisit.journeyId = getJourneyId();
+        currentVisit.pagePath = location.pathname;
+        currentVisit.pageUrl = (location.origin + location.pathname).slice(0, 512);
       }
       claimSdkOwnership();
       for (let i = 0; i < CONSENT_KEYS.length; i++) {
