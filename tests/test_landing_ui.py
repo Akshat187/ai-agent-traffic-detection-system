@@ -3,17 +3,30 @@
 from tests.conftest import TEST_ADMIN_HEADERS
 
 
-def test_landing_public_demo_labelled(client):
+def test_landing_public_minimal_no_fake_benchmark(client):
     res = client.get("/", follow_redirects=False)
     assert res.status_code == 200
-    assert "Know who's really visiting" in res.text
-    assert "Demo session — synthetic example" in res.text
-    assert "synthetic only" in res.text
+    assert "Stop bots and AI agents before booking" in res.text
+    assert "shadow mode" in res.text
+    assert "not yet measured" in res.text
+    # Removed: hero proof card, synthetic demo, benchmark numbers.
+    assert "Demo session" not in res.text
+    assert "benchmark 360" not in res.text
+    assert "risk 92" not in res.text
     assert 'href="/login"' in res.text
-    assert 'href="/standalone_demo"' in res.text
     assert 'href="/privacy"' in res.text
     assert "LOCAL PREVIEW" not in res.text
     assert "Pricing" not in res.text
+
+
+def test_gate_page_requires_admin_and_is_honest(client):
+    anon = client.get("/gate", follow_redirects=False)
+    assert anon.status_code in (302, 307, 401, 403)
+    res = client.get("/gate", headers=TEST_ADMIN_HEADERS, follow_redirects=False)
+    assert res.status_code == 200
+    assert "Shadow — not enforcing" in res.text
+    assert "Not measured yet" in res.text
+    assert "Benchmark" not in res.text
 
 
 def test_landing_signed_in_redirects_dashboard(client):
