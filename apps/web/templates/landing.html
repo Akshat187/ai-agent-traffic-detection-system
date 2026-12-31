@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SentinelTrace — stop bots and AI agents before booking</title>
-<meta name="description" content="SentinelTrace checks visitors before booking or payment, so bots and AI agents can be challenged or blocked before they take a seat.">
+<title>SentinelTrace — shadow-mode gate before booking</title>
+<meta name="description" content="SentinelTrace is a shadow-mode prevention gate: it records would-allow, would-challenge, and would-block decisions before booking or payment. It does not block anyone yet.">
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;background:#f7f2e7;color:#101828}
 nav{display:flex;justify-content:space-between;align-items:center;padding:22px 6vw;font-weight:700}
@@ -18,8 +18,8 @@ footer{padding:40px 6vw;text-align:center;color:#667085}
 </style></head><body>
 <nav><div class="logo">Sentinel<span>Trace</span></div><a class="btn dark" href="/login">Sign in</a></nav>
 <main>
-<h1>Stop bots and AI agents before booking.</h1>
-<p class="sub">SentinelTrace checks the visitor before booking or payment — not after. Real visitors pass, uncertain visitors get a challenge, and automation can be blocked before it takes a seat. The gate starts in shadow mode: it records decisions first and blocks nothing until false positives are measured.</p>
+<h1>A shadow-mode gate before booking.</h1>
+<p class="sub">SentinelTrace checks the visitor before booking or payment — not after. In shadow mode today it only records would-allow, would-challenge, and would-block decisions — it blocks nobody and changes no booking. Challenge/block enforcement comes only after real false positives are measured and approved.</p>
 <div class="cta"><a class="btn dark" href="/login">Sign in</a>{% if signup_enabled %}<a class="btn light" href="/signup">Start watching free</a>{% else %}<span class="btn light" aria-disabled="true">Invite-only access</span>{% endif %}</div>
 <section class="faq" id="faq">
 <details open><summary>Does it collect personal data?</summary><p>It collects behavioural signals with consent. Declining consent stops collection and removes identifiers. No typed characters, no form values.</p></details>

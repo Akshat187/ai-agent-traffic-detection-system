@@ -6,7 +6,9 @@ from tests.conftest import TEST_ADMIN_HEADERS
 def test_landing_public_minimal_no_fake_benchmark(client):
     res = client.get("/", follow_redirects=False)
     assert res.status_code == 200
-    assert "Stop bots and AI agents before booking" in res.text
+    assert "shadow-mode gate before booking" in res.text
+    assert "blocks nobody" in res.text
+    assert "Stop bots" not in res.text
     assert "shadow mode" in res.text
     assert "not yet measured" in res.text
     # Removed: hero proof card, synthetic demo, benchmark numbers.
@@ -26,6 +28,7 @@ def test_gate_page_requires_admin_and_is_honest(client):
     assert res.status_code == 200
     assert "Shadow — not enforcing" in res.text
     assert "Not measured yet" in res.text
+    assert "Static preview — not live data" in res.text
     assert "Benchmark" not in res.text
 
 
@@ -33,3 +36,10 @@ def test_landing_signed_in_redirects_dashboard(client):
     res = client.get("/", headers=TEST_ADMIN_HEADERS, follow_redirects=False)
     assert res.status_code in (302, 307)
     assert res.headers.get("location") == "/dashboard"
+
+
+def test_dashboard_nav_links_to_gate(client):
+    res = client.get("/dashboard", headers=TEST_ADMIN_HEADERS, follow_redirects=False)
+    assert res.status_code == 200
+    assert 'href="/gate"' in res.text
+    assert "Prevention Gate" in res.text
