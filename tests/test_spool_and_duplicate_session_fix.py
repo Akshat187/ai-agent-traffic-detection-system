@@ -8,9 +8,8 @@ pre-creates appuser-owned /data dirs in the image.
 
 Duplicate sessions: (1) embedding the SDK twice created two instances
 before consent (ownership is only claimed after consent), hence two
-session_ids for one visit; (2) a final flush of a zero-interaction
-visit ingested an empty seq=1 payload, creating an empty session next
-to the real one.
+session_ids for one visit; (2) a final flush of a zero-interaction visit now persists that visit
+exactly once; repeated final flush must not duplicate it.
 """
 import os
 import pathlib
@@ -61,6 +60,7 @@ function storage() {
   };
 }
 let fetchCount = 0;
+const sentSessionIds = [];
 let bannerAppends = 0;
 const sandbox = {};
 sandbox.window = sandbox;
@@ -83,8 +83,9 @@ sandbox.history = { pushState() {}, replaceState() {} };
 sandbox.addEventListener = () => {};
 sandbox.dispatchEvent = () => true;
 sandbox.postMessage = () => {};
-sandbox.fetch = async () => {
+sandbox.fetch = async (url, opts) => {
   fetchCount++;
+  try { sentSessionIds.push(JSON.parse(opts.body).session_id); } catch (e) {}
   return { ok: true, status: 200, json: async () => ({ action: 'ALLOW' }) };
 };
 sandbox.document = {
@@ -118,16 +119,12 @@ if (bannerAppends !== 1) throw new Error('expected exactly 1 consent banner, got
 
 (async () => {
   sandbox.Sentinel.grantConsent();
-  // Final flush of a zero-interaction visit must not create a session.
+  // Final flush of a zero-interaction visit persists exactly once.
   await sandbox.Sentinel.flush(null, true);
-  if (fetchCount !== 0) throw new Error('empty final flush sent ' + fetchCount + ' request(s)');
-  // Real interaction still sends exactly one chunk...
-  sandbox.Sentinel.logAction('test_action');
-  await sandbox.Sentinel.flush(null, false);
-  if (fetchCount !== 1) throw new Error('expected 1 chunk after interaction, got ' + fetchCount);
-  // ...and the empty final marker after a sent chunk still sends.
+  if (fetchCount !== 1) throw new Error('empty final flush sent ' + fetchCount + ' request(s)');
+  // Repeating final flush must not duplicate the visit.
   await sandbox.Sentinel.flush(null, true);
-  if (fetchCount !== 2) throw new Error('expected final marker after sent chunk, got ' + fetchCount);
+  if (new Set(sentSessionIds).size !== 1) throw new Error('repeated empty final duplicated session: ' + sentSessionIds.join(','));
   console.log('SDK_DUPLICATE_GUARD_OK');
 })().catch((e) => { console.error(e); process.exit(1); });
 """

@@ -139,5 +139,5 @@ def test_fast_webdriver_zero_interaction_final_flush_sent():
     assert _run_sdk(True)["sent"] == 1
 
 
-def test_zero_interaction_human_final_flush_still_suppressed():
-    assert _run_sdk(False)["sent"] == 0
+def test_zero_interaction_human_final_flush_persists():
+    assert _run_sdk(False)["sent"] == 1

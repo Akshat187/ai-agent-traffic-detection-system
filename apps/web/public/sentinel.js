@@ -1,5 +1,5 @@
 /**
- * Sentinel Behavioral Intelligence SDK — v1.4.3
+ * Sentinel Behavioral Intelligence SDK — v1.4.4
  * Unified, zero-dependency embeddable telemetry collector for AI agent and bot detection.
  *
  * Architecture:
@@ -28,7 +28,7 @@
 (function (window, document) {
   'use strict';
 
-  const SDK_VERSION = '1.4.3';
+  const SDK_VERSION = '1.4.4';
 
   // Guard 1: Only run in top-level context (never in iframes)
   if (window.top !== window.self) return;
@@ -106,6 +106,8 @@
   const TAB_KEY = 'ws_tab_id';
   const PREV_VISIT_KEY = 'ws_prev_visit_id';
   const PREV_VISIT_JOURNEY_KEY = 'ws_prev_visit_journey_id';
+  const PENDING_PREV_VISIT_KEY = 'ws_pending_prev_visit_id';
+  const PENDING_PREV_JOURNEY_KEY = 'ws_pending_prev_journey_id';
 
   const MOUSE_THROTTLE_MS = 25;
   const SCROLL_THROTTLE_MS = 50;
@@ -166,7 +168,8 @@
         // it; never carry it across a journey boundary.
         sessionStorage.removeItem(PREV_VISIT_KEY);
         sessionStorage.removeItem(PREV_VISIT_JOURNEY_KEY);
-        sessionStorage.removeItem(PREV_VISIT_JOURNEY_KEY);
+        sessionStorage.removeItem(PENDING_PREV_VISIT_KEY);
+        sessionStorage.removeItem(PENDING_PREV_JOURNEY_KEY);
       }
       sessionStorage.setItem(JOURNEY_TIME_KEY, String(now));
       return jid;
@@ -209,9 +212,9 @@
   // Visit definition: a full-page load, or an SPA pathname transition,
   // creates one page visit. In-page state, query-string and hash
   // changes, and re-selecting the same pathname, do not. A visit is
-  // recorded (persisted server-side) once it sends a chunk; a
-  // zero-interaction visit is suppressed on final flush and must
-  // never be named as another visit's previous_visit_id.
+  // recorded (persisted server-side) once a chunk is acknowledged.
+  // A zero-interaction visit still sends its final chunk so the
+  // journey has no silent gap; until ack it is pending, not chainable.
   function createPageVisit(prevVisitId, task) {
     const sid = generateId('st');
     // Do NOT write PREV_VISIT_KEY here: identity is only chainable
@@ -232,6 +235,9 @@
       sendPromise: null,
       predecessorVisit: null,
       predecessorPromise: null,
+      pendingPreviousVisitId: null,
+      chainIncomplete: false,
+      beaconQueued: false,
       task: task || currentTask,
       transmissionSeq: 1,
       startTime: performance.now(),
@@ -281,6 +287,10 @@
     visit.persisted = true;
     if (!consentGranted) return;
     try {
+      if (sessionStorage.getItem(PENDING_PREV_VISIT_KEY) === visit.sessionId) {
+        sessionStorage.removeItem(PENDING_PREV_VISIT_KEY);
+        sessionStorage.removeItem(PENDING_PREV_JOURNEY_KEY);
+      }
       // Never move the stored chain backwards: a late retry ack for
       // an old visit must not overwrite a successor already acked.
       const stored = sessionStorage.getItem(PREV_VISIT_KEY);
@@ -310,11 +320,34 @@
   }
 
   function willAttemptSend(visit) {
-    return Boolean(visit && (visit.inFlight || visit.transmissionSeq > 1 ||
-      hasInteractionToSend(visit) || navigator.webdriver));
+    // Every consented visit attempts a final send, including
+    // zero-interaction visits (empty final chunk = honest presence).
+    return Boolean(visit && consentGranted);
+  }
+
+  function rememberPendingPredecessor(visit) {
+    if (!visit || visit.persisted || !consentGranted) return;
+    try {
+      sessionStorage.setItem(PENDING_PREV_VISIT_KEY, visit.sessionId);
+      if (visit.journeyId) sessionStorage.setItem(PENDING_PREV_JOURNEY_KEY, visit.journeyId);
+    } catch (_) {}
   }
 
   let currentVisit = createPageVisit(initialPreviousVisitId, currentTask);
+  if (consentGranted) {
+    try {
+      const pending = sessionStorage.getItem(PENDING_PREV_VISIT_KEY);
+      const pendingJourney = sessionStorage.getItem(PENDING_PREV_JOURNEY_KEY);
+      if (pending && pendingJourney && pendingJourney === currentVisit.journeyId &&
+          pending !== initialPreviousVisitId) {
+        // Previous page ended with beacon-queued/unacked final chunk.
+        // Queued is not persisted: keep last acked predecessor, but
+        // report the pending visit honestly instead of silently skipping.
+        currentVisit.pendingPreviousVisitId = pending;
+        currentVisit.chainIncomplete = true;
+      }
+    } catch (_) {}
+  }
   let listenersAttached = false;
   let lastMouseMoveTime = 0;
   let lastScrollTime = 0;
@@ -405,6 +438,8 @@
       transmission_seq: visit ? visit.transmissionSeq : 1,
       sdk_version: 'sentinel-' + SDK_VERSION,
       collector: 'sdk',
+      chain_status: visit && visit.chainIncomplete ? 'incomplete_predecessor_unacked' : 'complete',
+      pending_previous_visit_id: visit && visit.chainIncomplete ? (visit.pendingPreviousVisitId || '') : '',
     };
   }
 
@@ -649,6 +684,8 @@
       page_visit_id: visit.sessionId,
       journey_id: visit.journeyId || getJourneyId(),
       previous_visit_id: visit.previousVisitId,
+      pending_previous_visit_id: visit.chainIncomplete ? visit.pendingPreviousVisitId : null,
+      chain_status: visit.chainIncomplete ? 'incomplete_predecessor_unacked' : 'complete',
       site_id: siteId,
       visitor_id: visitorId || '',
       task: visit.task,
@@ -696,7 +733,8 @@
     if (options.beacon && visit.isSending && visit.inFlight && navigator.sendBeacon) {
       try {
         if (navigator.sendBeacon(apiEndpoint, new Blob([visit.inFlight.bodyStr], { type: 'application/json' }))) {
-          if (visit.inFlight.isFinal) visit.finalSettled = true;
+          visit.beaconQueued = true; // queued != persisted/settled
+          rememberPendingPredecessor(visit);
         }
       } catch (_) {}
       return null;
@@ -736,7 +774,17 @@
           await new Promise(function (resolve) { setTimeout(resolve, 50); });
         }
       } catch (_) {}
-      if (pred && pred.persisted) visit.previousVisitId = pred.sessionId;
+      if (pred && pred.persisted) {
+        visit.previousVisitId = pred.sessionId;
+        visit.pendingPreviousVisitId = null;
+        visit.chainIncomplete = false;
+      } else if (pred) {
+        // Bounded wait expired / predecessor failed: do not silently
+        // skip it. Keep last acked predecessor and mark incomplete.
+        visit.pendingPreviousVisitId = pred.sessionId;
+        visit.chainIncomplete = true;
+        rememberPendingPredecessor(pred);
+      }
     }
     const promise = doFlushTelemetry(visit, isFinal, options);
     visit.sendPromise = promise;
@@ -748,21 +796,9 @@
   }
 
   async function doFlushTelemetry(visit, isFinal, options) {
-    // Never create a server session for a visit with zero interaction:
-    // a final flush (pagehide / SPA transition / bfcache) of a visit that
-    // never sent a chunk and has nothing pending would otherwise ingest
-    // an empty seq=1 payload and appear as a duplicate session next to
-    // the real one. A visit that already sent chunks (seq > 1) still
-    // sends its empty final marker so the server can close it.
-    // Fast-bot exception: consent already granted and the browser
-    // itself reports webdriver automation, but the visit navigated
-    // away with zero interaction. Sending the empty final chunk (with
-    // browser signals) makes that visit visible as UNCERTAIN instead
-    // of invisible. Non-webdriver zero-interaction visits stay
-    // suppressed (human bounce / duplicate-session guard), and no
-    // collection happens before consent either way.
-    if (isFinal && !visit.inFlight && visit.transmissionSeq === 1 &&
-        !hasInteractionToSend(visit) && !navigator.webdriver) return null;
+    // Zero-interaction final visits DO send an empty final chunk:
+    // presence in the journey is real evidence; suppressing it made
+    // successors silently skip a visit. Consent still gates all sends.
     if (!hasInteractionToSend(visit) && !isFinal && !visit.inFlight) return null;
     if (visit.isSending) return null;
 
@@ -806,7 +842,8 @@
       try {
         const blob = new Blob([inFlight.bodyStr], { type: 'application/json' });
         if (navigator.sendBeacon(apiEndpoint, blob)) {
-          if (inFlight.isFinal) visit.finalSettled = true;
+          visit.beaconQueued = true; // queued != persisted/settled
+          rememberPendingPredecessor(visit);
           return null;
         }
       } catch (_) {}
@@ -906,8 +943,9 @@
       if (options.beacon && navigator.sendBeacon) {
         try {
           const blob = new Blob([inFlight.bodyStr], { type: 'application/json' });
-          if (navigator.sendBeacon(apiEndpoint, blob) && inFlight.isFinal) {
-            visit.finalSettled = true;
+          if (navigator.sendBeacon(apiEndpoint, blob)) {
+            visit.beaconQueued = true;
+            rememberPendingPredecessor(visit);
           }
         } catch (_) {}
       } else {
@@ -942,6 +980,8 @@
     if (oldVisit && finalPromise && !oldVisit.persisted) {
       currentVisit.predecessorVisit = oldVisit;
       currentVisit.predecessorPromise = finalPromise;
+      currentVisit.pendingPreviousVisitId = oldVisit.sessionId;
+      currentVisit.chainIncomplete = true; // until ack proves complete
     }
   }
 
@@ -1103,6 +1143,8 @@
         sessionStorage.removeItem(JOURNEY_TIME_KEY);
         sessionStorage.removeItem(PREV_VISIT_KEY);
         sessionStorage.removeItem(PREV_VISIT_JOURNEY_KEY);
+        sessionStorage.removeItem(PENDING_PREV_VISIT_KEY);
+        sessionStorage.removeItem(PENDING_PREV_JOURNEY_KEY);
       } catch (_) {}
       visitorId = null;
       tabId = null;

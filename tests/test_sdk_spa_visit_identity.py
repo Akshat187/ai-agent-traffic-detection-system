@@ -1,5 +1,4 @@
-"""SPA visit identity: suppressed zero-interaction visits must not be
-named as previous_visit_id (broken chain, journey_visit_count=1)."""
+"""SPA visit identity: zero-interaction visits persist and chain after ack."""
 import os, pathlib, shutil, subprocess
 import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -35,25 +34,26 @@ function assert(c,m){if(!c)throw new Error(m);}
   const {sb,payloads}=load(local,session,'/');
   const id0=sb.Sentinel.getSessionId();
   assert(session.getItem('ws_prev_visit_id')===null,'prev written before persistence');
-  // Zero-interaction SPA transition: / suppressed, /a must not chain to it.
+  // Zero-interaction SPA transition: / persists final chunk, /a chains to it.
   sb.history.pushState({},'','/a');
   const idA=sb.Sentinel.getSessionId(); assert(idA!==id0,'SPA transition must create visit');
   sb.Sentinel.logAction('x'); await sb.Sentinel.flush(null,false);
-  assert(payloads.length===1,'only /a persisted, got '+payloads.length);
-  assert(payloads[0].previous_visit_id===null,'suppressed / named as previous: '+payloads[0].previous_visit_id);
-  assert(payloads[0].client_context.page_path==='/a','bound page_path');
+  assert(payloads.length===2,'zero / and /a persisted, got '+payloads.length);
+  assert(payloads[0].session_id===id0&&payloads[0].final===true,'zero / final persisted');
+  assert(payloads[1].previous_visit_id===id0,'/a chains to acked zero /');
+  assert(payloads[1].client_context.page_path==='/a','bound page_path');
   assert(session.getItem('ws_prev_visit_id')===idA,'prev stored only after persist');
-  const journey=payloads[0].journey_id; assert(journey,'journey bound');
+  const journey=payloads[1].journey_id; assert(journey,'journey bound');
   // In-page state / same pathname / query+hash: not a visit.
   sb.history.pushState({tab:2},'','/a?tab=2#x');
   assert(sb.Sentinel.getSessionId()===idA,'same pathname created visit');
-  // Zero-interaction /b skipped; /c chains to persisted /a.
+  // Zero-interaction /b persists; /c chains to acked /b.
   sb.history.pushState({},'','/b'); const idB=sb.Sentinel.getSessionId();
   sb.history.pushState({},'','/c'); const idC=sb.Sentinel.getSessionId();
   assert(idB!==idA&&idC!==idB,'each pathname transition is a visit');
   sb.Sentinel.logAction('y'); await sb.Sentinel.flush(null,false);
   const pc=payloads[payloads.length-1];
-  assert(pc.session_id===idC&&pc.previous_visit_id===idA,'/c must skip suppressed /b, prev='+pc.previous_visit_id);
+  assert(pc.session_id===idC&&pc.previous_visit_id===idB,'/c chains to acked zero /b, prev='+pc.previous_visit_id);
   assert(pc.journey_id===journey,'same journey across SPA visits');
   assert(pc.client_context.page_path==='/c','/c path bound at creation');
   // Repeated route A->...->A is a new visit chaining to /c.
