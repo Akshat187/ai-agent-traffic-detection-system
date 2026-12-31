@@ -258,6 +258,17 @@ class Settings(BaseModel):
         "ENABLE_GHOST_CURSOR_HEURISTIC", False
     )
 
+    # Option A Shadow-Only Prevention Gate (observe/log only; never blocks or modifies outcomes)
+    SHADOW_GATE_ENABLED: bool = resolve_bool_setting("SHADOW_GATE_ENABLED", True)
+    SHADOW_GATE_POLICY_VERSION: str = (
+        os.getenv("SHADOW_GATE_POLICY_VERSION", "shadow_policy_v1").strip()
+        or "shadow_policy_v1"
+    )
+    SHADOW_GATE_TIMEOUT_MS: int = _env_int("SHADOW_GATE_TIMEOUT_MS", 250)
+    SHADOW_GATE_MAX_REQUESTS_PER_IP_PER_MIN: int = _env_int(
+        "SHADOW_GATE_MAX_REQUESTS_PER_IP_PER_MIN", 600
+    )
+
     # Classification thresholds
     CONFIDENCE_THRESHOLD: float = 60.0  # Below this → UNCERTAIN
     STRAIGHTNESS_AUTOMATION_THRESHOLD: float = 0.95
