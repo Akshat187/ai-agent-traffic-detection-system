@@ -132,6 +132,8 @@ class ClientContextSchema(BaseModel):
     transmission_seq: int = 1
     sdk_version: str = Field("", max_length=64)
     collector: str = Field("", max_length=16)  # "sdk" | "ext" | "" (legacy)
+    chain_status: str = Field("complete", max_length=64)
+    pending_previous_visit_id: str = Field("", max_length=64)
 
 
 class SiteCreateRequest(BaseModel):
@@ -259,6 +261,8 @@ class IngestSessionRequest(BaseModel):
     page_visit_id: Optional[str] = Field(None, pattern=ID_PATTERN)
     journey_id: Optional[str] = Field(None, pattern=ID_PATTERN)
     previous_visit_id: Optional[str] = Field(None, pattern=ID_PATTERN)
+    pending_previous_visit_id: Optional[str] = Field(None, pattern=ID_PATTERN)
+    chain_status: str = Field("complete", max_length=64)
 
     task: TaskName = "general"
     custom_task: Optional[str] = Field(None, max_length=64)

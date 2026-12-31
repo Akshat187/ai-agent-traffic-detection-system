@@ -51,7 +51,7 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
   {
     const local=storage({ws_sentinel_consent_site_test:'granted'}), session=storage();
     const {sb,payloads}=load(local,session,'/a');
-    assert(sb.Sentinel.version==='1.4.3','SDK version '+sb.Sentinel.version);
+    assert(sb.Sentinel.version==='1.4.4','SDK version '+sb.Sentinel.version);
     const idA=sb.Sentinel.getSessionId();
     sb.Sentinel.logAction('a');
     sb.history.pushState({},'','/b'); const idB=sb.Sentinel.getSessionId();
@@ -79,7 +79,7 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
     sb.history.pushState({},'','/b'); const idB=sb.Sentinel.getSessionId();
     sb.Sentinel.logAction('b'); await sb.Sentinel.flush(null,false);
     const pb=payloads.find(p=>p.session_id===idB);
-    assert(pb&&pb.previous_visit_id===null,'successor chained to FAILED visit: '+pb.previous_visit_id);
+    assert(pb&&pb.previous_visit_id===null&&pb.chain_status==='incomplete_predecessor_unacked'&&pb.pending_previous_visit_id===idA,'failed predecessor silently skipped');
     assert(session.getItem('ws_prev_visit_id')!==idA,'failed visit stored as prev');
     await sleep(1400); // scheduled final retry (1s) succeeds
     const aBodies=bodies.filter(b=>JSON.parse(b).session_id===idA);
@@ -102,8 +102,8 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
     assert(session.getItem('ws_prev_visit_id')===idA,'beacon-queued b advanced chain');
     const again=load(local,session,'/c');
     again.sb.Sentinel.logAction('c'); await again.sb.Sentinel.flush(null,false);
-    assert(again.payloads[0].previous_visit_id===idA,
-      'full-page successor chained to beacon visit: '+again.payloads[0].previous_visit_id);
+    assert(again.payloads[0].previous_visit_id===idA&&again.payloads[0].chain_status==='incomplete_predecessor_unacked'&&again.payloads[0].pending_previous_visit_id===idB,
+      'beacon predecessor not honest incomplete');
   }
   // --- D: in-flight (unacked) predecessor not chained
   {
@@ -116,7 +116,7 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
     sb.history.pushState({},'','/b'); const idB=sb.Sentinel.getSessionId();
     sb.Sentinel.logAction('b'); await sb.Sentinel.flush(null,false);
     const pb=payloads.find(p=>p.session_id===idB);
-    assert(pb&&pb.previous_visit_id===null,'successor chained to IN-FLIGHT visit');
+    assert(pb&&pb.previous_visit_id===null&&pb.chain_status==='incomplete_predecessor_unacked'&&pb.pending_previous_visit_id===idA,'in-flight predecessor silently skipped');
     release(); await sleep(50);
     assert(session.getItem('ws_prev_visit_id')===idB,'acked b is stored prev after a ack');
   }
@@ -145,7 +145,7 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
     sb.history.pushState({},'','/b'); const idB=sb.Sentinel.getSessionId();
     sb.Sentinel.logAction('b'); await sb.Sentinel.flush(null,false);
     const pb=payloads.find(p=>p.session_id===idB);
-    assert(pb&&pb.previous_visit_id===null,'successor chained to 422-dropped visit');
+    assert(pb&&pb.previous_visit_id===null&&pb.chain_status==='incomplete_predecessor_unacked'&&pb.pending_previous_visit_id===idA,'422 predecessor silently skipped');
   }
   // --- G: final flush during in-flight periodic send is awaited, final marker sent
   {
@@ -167,13 +167,44 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
     const pb=payloads.find(p=>p.session_id===idB);
     assert(pb.previous_visit_id===idA,'successor chains after awaited final ack');
   }
-  // --- H: zero-interaction initial visit suppressed, successor prev null
+  // --- H: zero-interaction visit persists (final empty chunk) and chains
   {
     const local=storage({ws_sentinel_consent_site_test:'granted'}), session=storage();
     const {sb,payloads}=load(local,session,'/');
-    sb.history.pushState({},'','/a');
+    const id0=sb.Sentinel.getSessionId();
+    sb.history.pushState({},'','/a'); const idA=sb.Sentinel.getSessionId();
     sb.Sentinel.logAction('a'); await sb.Sentinel.flush(null,false);
-    assert(payloads.length===1&&payloads[0].previous_visit_id===null,'zero-interaction chained');
+    assert(payloads.length===2&&payloads[0].session_id===id0&&payloads[0].final===true&&payloads[0].mouse_events.length===0,'zero-interaction not persisted');
+    assert(payloads[1].session_id===idA&&payloads[1].previous_visit_id===id0&&payloads[1].chain_status==='complete','zero-interaction successor chain');
+    assert(session.getItem('ws_prev_visit_id')===idA,'zero chain stored prev');
+  }
+  // --- I: zero-interaction pagehide beacon queued != persisted; successor incomplete
+  {
+    const local=storage({ws_sentinel_consent_site_test:'granted'}), session=storage();
+    const first=load(local,session,'/zero');
+    const idZ=first.sb.Sentinel.getSessionId();
+    (first.handlers['pagehide']||[]).forEach(f=>f());
+    assert(first.beacons.length===1&&first.beacons[0].session_id===idZ&&first.beacons[0].final===true,'zero beacon not queued');
+    assert(session.getItem('ws_prev_visit_id')===null,'beacon queued treated persisted');
+    assert(session.getItem('ws_pending_prev_visit_id')===idZ,'pending predecessor not remembered');
+    const again=load(local,session,'/next');
+    again.sb.Sentinel.logAction('n'); await again.sb.Sentinel.flush(null,false);
+    assert(again.payloads[0].previous_visit_id===null&&again.payloads[0].chain_status==='incomplete_predecessor_unacked'&&again.payloads[0].pending_previous_visit_id===idZ,'beacon gap silent');
+  }
+  // --- J: pending predecessor ack after successor timeout: incomplete stays honest, stored prev not regressed
+  {
+    const local=storage({ws_sentinel_consent_site_test:'granted'}), session=storage();
+    let release; const gate=new Promise(r=>release=r); let calls=0;
+    const {sb,payloads}=load(local,session,'/a',{predAwaitMs:100,
+      fetch:async()=>{calls++;if(calls===1)await gate;return ok();}});
+    const idA=sb.Sentinel.getSessionId(); // zero-interaction predecessor
+    sb.history.pushState({},'','/b'); const idB=sb.Sentinel.getSessionId();
+    sb.Sentinel.logAction('b'); await sb.Sentinel.flush(null,false);
+    const pb=payloads.find(p=>p.session_id===idB);
+    assert(pb.chain_status==='incomplete_predecessor_unacked'&&pb.pending_previous_visit_id===idA,'pending zero predecessor silent');
+    release(); await sleep(50);
+    assert(session.getItem('ws_prev_visit_id')===idB,'late ack regressed stored prev');
+    assert(session.getItem('ws_pending_prev_visit_id')===null,'acked pending not cleared');
   }
   console.log('SDK_ACK_CHAIN_OK');
 })().catch(e=>{console.error(e);process.exit(1);});
