@@ -663,8 +663,14 @@ def test_signed_token_redeem_action_binding_and_replay(client, monkeypatch):
 def test_invalid_server_probabilities_no_token_and_no_secret_no_token(client, monkeypatch):
     from packages.gate.shadow import validate_probabilities
     for bad in ({"HUMAN": 2.0}, {"HUMAN": float("nan"), "AGENTIC_AI": 0.0},
-                {"HUMAN": 0.5, "BOGUS": 0.5}, {"HUMAN": 0.5}, {"HUMAN": True}):
+                {"HUMAN": 0.5, "BOGUS": 0.5}, {"HUMAN": 0.5}, {"HUMAN": True},
+                {"HUMAN": 1.0},
+                {"HUMAN": 0.5, "TRADITIONAL_AUTOMATION": 0.5},
+                {"HUMAN": 0.4, "TRADITIONAL_AUTOMATION": 0.3, "AGENTIC_AI": 0.2, "UNCERTAIN": 0.1}):
         assert validate_probabilities(bad)[1] == "invalid_probabilities"
+    good, err = validate_probabilities(
+        {"HUMAN": 0.7, "TRADITIONAL_AUTOMATION": 0.2, "AGENTIC_AI": 0.1})
+    assert err is None and set(good) == {"HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"}
     admin = _login_super_admin(); site = _create_site(admin, "badprob")
     sid = _seed_session(site_id=site["site_id"], predicted_label="HUMAN", risk_score=10.0,
                         probabilities={"HUMAN": 0.5, "AGENTIC_AI": 0.9})
@@ -672,7 +678,7 @@ def test_invalid_server_probabilities_no_token_and_no_secret_no_token(client, mo
     assert body["shadow_decision"] == SHADOW_DECISION_UNAVAILABLE
     assert body["decision_token"] is None and body["enforced"] is False
     sid2 = _seed_session(site_id=site["site_id"], predicted_label="HUMAN", risk_score=10.0,
-                         probabilities={"HUMAN": 1.0})
+                         probabilities={"HUMAN": 1.0, "TRADITIONAL_AUTOMATION": 0.0, "AGENTIC_AI": 0.0})
     monkeypatch.delenv("SHADOW_GATE_TOKEN_SECRET", raising=False)
     res = client.post("/api/v1/gate/shadow/evaluate",
         headers={"Authorization": f"Bearer {site['api_key']}"},
@@ -685,7 +691,7 @@ def test_concurrent_redeem_exactly_one_and_audit_failure(client, monkeypatch):
     from packages.gate.shadow import redeem_shadow_token
     admin = _login_super_admin(); site = _create_site(admin, "conc")
     sid = _seed_session(site_id=site["site_id"], predicted_label="HUMAN", risk_score=10.0,
-                        probabilities={"HUMAN": 1.0})
+                        probabilities={"HUMAN": 1.0, "TRADITIONAL_AUTOMATION": 0.0, "AGENTIC_AI": 0.0})
     body = _eval_with_token(client, site, sid, monkeypatch)
     def _redeem(_):
         db = db_module.SessionLocal()
@@ -700,7 +706,7 @@ def test_concurrent_redeem_exactly_one_and_audit_failure(client, monkeypatch):
     assert all(r["enforced"] is False for r in results)
     # audit/commit failure never reports success
     sid2 = _seed_session(site_id=site["site_id"], predicted_label="HUMAN", risk_score=10.0,
-                         probabilities={"HUMAN": 1.0})
+                         probabilities={"HUMAN": 1.0, "TRADITIONAL_AUTOMATION": 0.0, "AGENTIC_AI": 0.0})
     body2 = _eval_with_token(client, site, sid2, monkeypatch)
     db = db_module.SessionLocal()
     orig_commit = db.commit

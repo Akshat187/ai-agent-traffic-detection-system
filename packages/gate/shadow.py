@@ -190,7 +190,7 @@ def _sanitize_probabilities(raw_probs: Any) -> Dict[str, float]:
     return clean
 
 
-PROBABILITY_LABELS = frozenset({"HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI", "UNCERTAIN"})
+PROBABILITY_LABELS = frozenset({"HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"})
 
 
 def validate_probabilities(raw_probs: Any) -> Tuple[Dict[str, float], Optional[str]]:
@@ -213,7 +213,7 @@ def validate_probabilities(raw_probs: Any) -> Tuple[Dict[str, float], Optional[s
         if not math.isfinite(fv) or not 0.0 <= fv <= 1.0:
             return {}, "invalid_probabilities"
         clean[key] = round(fv, 6)
-    if not clean or abs(sum(clean.values()) - 1.0) > 0.02:
+    if set(clean) != PROBABILITY_LABELS or abs(sum(clean.values()) - 1.0) > 0.02:
         return {}, "invalid_probabilities"
     return clean, None
 
