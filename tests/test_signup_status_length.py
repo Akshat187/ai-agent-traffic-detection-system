@@ -37,7 +37,7 @@ def test_migration_0008_widens_users_status(tmp_path):
     assert cols["status"]["type"].length == 24
     engine.dispose()
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0008_user_status_length")
     engine = sa.create_engine(db_url)
     cols = {c["name"]: c for c in sa.inspect(engine).get_columns("users")}
     assert cols["status"]["type"].length == 32

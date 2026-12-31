@@ -969,3 +969,52 @@ class UserSession(Base):
 
     user = relationship("UserRecord", back_populates="sessions")
 
+
+class ShadowGateDecision(Base):
+    """
+    Immutable audit record for the Option A shadow-only prevention gate.
+    Stores server-side evaluations only; never blocks or modifies caller outcomes.
+    No raw PII, passwords, payment payloads, or untrusted client label values are stored.
+    """
+
+    __tablename__ = "shadow_gate_decisions"
+
+    decision_id = Column(String(64), primary_key=True)
+    site_id = Column(String(64), nullable=False, index=True)
+    session_id = Column(String(64), nullable=True, index=True)
+    http_method = Column(String(16), nullable=False, default="POST")
+    endpoint = Column(String(256), nullable=False)
+    idempotency_key = Column(String(128), nullable=True)
+    user_ctx_hash = Column(String(64), nullable=True)
+    action_hash = Column(String(64), nullable=True)
+    mode = Column(String(16), nullable=False, default="shadow")
+    policy_version = Column(String(64), nullable=False)
+    model_version = Column(String(64), nullable=False)
+    server_verdict = Column(String(32), nullable=False)
+    server_risk_score = Column(Float, nullable=False, default=0.0)
+    server_confidence = Column(Float, nullable=False, default=0.0)
+    shadow_decision = Column(String(24), nullable=False)  # would_allow | would_challenge | would_block | unavailable
+    probabilities_json = Column(JSON, nullable=False, default=dict)
+    latency_ms = Column(Float, nullable=False, default=0.0)
+    fallback_used = Column(Boolean, nullable=False, default=False)
+    failure_reason = Column(String(256), nullable=True)
+    client_label_ignored = Column(Boolean, nullable=False, default=False)
+    ignored_client_fields = Column(JSON, nullable=False, default=list)
+    outcome_unchanged = Column(Boolean, nullable=False, default=True)
+    original_outcome_status = Column(Integer, nullable=True)
+    reason_codes = Column(JSON, nullable=False, default=list)
+    protected_action = Column(String(128), nullable=True)
+    token_nonce_hash = Column(String(64), nullable=True, index=True)
+    token_status = Column(String(16), nullable=True)  # issued | redeemed
+    token_expires_at = Column(DateTime, nullable=True)
+    redeemed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        UniqueConstraint("site_id", "endpoint", "idempotency_key", name="uq_shadow_gate_idempotency"),
+        Index("ix_shadow_gate_site_created", "site_id", "created_at"),
+        Index("ix_shadow_gate_site_decision", "site_id", "shadow_decision"),
+        Index("ix_shadow_gate_session_created", "session_id", "created_at"),
+    )
+
+
