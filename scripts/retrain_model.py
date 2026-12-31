@@ -1,19 +1,25 @@
 """
 Active Learning & Drift-Gated Retrain Pipeline for SentinelTrace.
 
-Merges verified user/analyst labels from `session_feedback` with real empirical
-datasets + disjoint synthetic hard negatives, upweights real feedback samples
-(8x oversampling) so real browser/extension traffic drives tree splits, and gates
-promotion on real verified validation sessions (or a blended real + holdout
-benchmark score when fewer than 15 real verified sessions exist).
+Safety invariants:
+  - Blocks training and model promotion (NO-GO) whenever qualifying real
+    VERIFIED / REVIEWED ``HUMAN`` or ``AGENTIC_AI`` feedback counts or distinct
+    visitor groups fall below the minimums from ``docs/COLLECTION_PLAN.md``
+    (``scripts.collection_status.TARGETS``).
+  - No feedback oversampling (``REAL_FEEDBACK_WEIGHT = 1``; each training
+    sample appears exactly once).
+  - Strict visitor-group-disjoint 3-way split separating:
+      1. train      (model fitting)
+      2. calibration (``X_val`` / ``y_val`` passed to ``candidate.train``)
+      3. gate test  (untouched holdout used solely by the promotion gate)
+  - Never reads or modifies the frozen test split.
 """
 
-import json
 import os
-import pickle
 import sys
+from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any, Dict, List, Set, Tuple, Union
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
@@ -31,14 +37,20 @@ from packages.detection.dataset_splits import (
 )
 from packages.detection.ml_classifier import BehavioralClassifier, compute_ece
 from packages.version import MODEL_VERSION
+from scripts.collection_status import TARGETS
 from scripts.train_model import (
     load_labeled_dataset,
     load_external_empirical_dataset,
-    visitor_grouped_split,
+    visitor_grouped_3way_split,
     _save_artifact,
 )
 
-REAL_FEEDBACK_WEIGHT = 8  # Oversampling factor so real feedback outweighs synthetic baselines
+# No oversampling / duplication of real feedback samples.
+REAL_FEEDBACK_WEIGHT = 1
+MIN_QUALIFYING_HUMAN = int(TARGETS["HUMAN"])
+MIN_QUALIFYING_AGENT = int(TARGETS["AGENTIC_AI"])
+MIN_QUALIFYING_GROUPS_PER_CLASS = 3
+_REQUIRED_GATE_CLASSES = ("HUMAN", "AGENTIC_AI")
 
 
 def _load_artifact(path: Path) -> Any:
@@ -161,68 +173,224 @@ def _evaluate_classifier_on_dev(clf: BehavioralClassifier) -> Tuple[float, float
     return macro_f1, ece
 
 
+def evaluate_training_readiness(
+    fb_samples: List[Tuple[List[float], str, str]],
+    *,
+    min_human: int = MIN_QUALIFYING_HUMAN,
+    min_agent: int = MIN_QUALIFYING_AGENT,
+    min_groups_per_class: int = MIN_QUALIFYING_GROUPS_PER_CLASS,
+) -> Dict[str, Any]:
+    """Fail-closed NO-GO guard checking qualifying HUMAN/AGENTIC_AI counts and visitor groups."""
+    class_counts: Counter[str] = Counter()
+    groups_by_class: Dict[str, Set[str]] = {}
+    for _vec, raw_label, group in fb_samples:
+        lbl = normalize_class_label(raw_label)
+        class_counts[lbl] += 1
+        groups_by_class.setdefault(lbl, set()).add(str(group))
+
+    qualifying_counts = {
+        "HUMAN": int(class_counts.get("HUMAN", 0)),
+        "AGENTIC_AI": int(class_counts.get("AGENTIC_AI", 0)),
+        "TRADITIONAL_AUTOMATION": int(class_counts.get("TRADITIONAL_AUTOMATION", 0)),
+    }
+    qualifying_groups = {
+        cls: len(groups_by_class.get(cls, set()))
+        for cls in ("HUMAN", "AGENTIC_AI", "TRADITIONAL_AUTOMATION")
+    }
+    reasons: List[str] = []
+    if qualifying_counts["HUMAN"] < min_human:
+        reasons.append(f"qualifying_human_below_minimum:{qualifying_counts['HUMAN']}<{min_human}")
+    if qualifying_counts["AGENTIC_AI"] < min_agent:
+        reasons.append(f"qualifying_agent_below_minimum:{qualifying_counts['AGENTIC_AI']}<{min_agent}")
+    for cls in _REQUIRED_GATE_CLASSES:
+        if qualifying_groups[cls] < min_groups_per_class:
+            reasons.append(f"qualifying_{cls.lower()}_groups_below_minimum:{qualifying_groups[cls]}<{min_groups_per_class}")
+
+    return {
+        "ready": len(reasons) == 0,
+        "reasons": reasons,
+        "qualifying_counts": qualifying_counts,
+        "qualifying_groups": qualifying_groups,
+        "min_required": {
+            "HUMAN": min_human,
+            "AGENTIC_AI": min_agent,
+            "groups_per_class": min_groups_per_class,
+        },
+    }
+
+
+def _split_samples_3way_with_groups(
+    samples: List[Tuple[List[float], str, str]],
+    *,
+    train_ratio: float = 0.60,
+    cal_ratio: float = 0.20,
+    seed: int = 99,
+) -> Tuple[
+    List[List[float]], List[str], Set[str],
+    List[List[float]], List[str], Set[str],
+    List[List[float]], List[str], Set[str],
+]:
+    """Splits samples into strictly visitor-group-disjoint train / calibration / gate folds."""
+    import random
+
+    rng = random.Random(seed)
+    by_group: Dict[str, List[Tuple[List[float], str]]] = {}
+    for vec, label, group in samples:
+        by_group.setdefault(str(group), []).append((vec, label))
+
+    group_keys = sorted(by_group.keys())
+    rng.shuffle(group_keys)
+    n = len(group_keys)
+    if n < 3:
+        return [], [], set(), [], [], set(), [], [], set()
+
+    n_train = max(1, int(n * train_ratio))
+    n_cal = max(1, int(n * cal_ratio))
+    if n_train + n_cal >= n:
+        n_cal = 1
+        n_train = max(1, n - 2)
+
+    train_groups = set(group_keys[:n_train])
+    cal_groups = set(group_keys[n_train:n_train + n_cal])
+    gate_groups = set(group_keys[n_train + n_cal:])
+
+    assert not (train_groups & cal_groups)
+    assert not (train_groups & gate_groups)
+    assert not (cal_groups & gate_groups)
+
+    X_tr, y_tr, X_cal, y_cal, X_gate, y_gate = [], [], [], [], [], []
+    for key in group_keys:
+        if key in train_groups:
+            tx, ty = X_tr, y_tr
+        elif key in cal_groups:
+            tx, ty = X_cal, y_cal
+        else:
+            tx, ty = X_gate, y_gate
+        for vec, label in by_group[key]:
+            tx.append(vec)
+            ty.append(label)
+
+    return X_tr, y_tr, train_groups, X_cal, y_cal, cal_groups, X_gate, y_gate, gate_groups
+
+
 def retrain_with_regression_gate(
     model_path: Path,
     return_details: bool = False,
+    *,
+    min_qualifying_human: int = MIN_QUALIFYING_HUMAN,
+    min_qualifying_agent: int = MIN_QUALIFYING_AGENT,
+    min_qualifying_groups_per_class: int = MIN_QUALIFYING_GROUPS_PER_CLASS,
 ) -> Union[bool, Dict[str, Any]]:
     """
-    Retrains with upweighted real user/analyst feedback and promotes when
-    verified real dev validation (or blended real + dev set) F1 & ECE improve.
-    Never reads or touches the frozen test set (data/test/).
+    Retrains with qualifying real feedback ONLY when HUMAN/AGENTIC_AI minimums pass.
+
+    No feedback oversampling (1x). Calibration (``X_val``) and regression-gate
+    test data (``X_gate``) are strictly visitor-group-disjoint and never overlap.
     """
     probe = BehavioralClassifier()
-    base_samples = load_labeled_dataset()
-    ext_samples = load_external_empirical_dataset(probe) if os.getenv("RETRAIN_INCLUDE_EXTERNAL", "").strip().lower() in ("1", "true", "yes") else []
     fb_samples = _load_feedback_samples(probe)
-    print(f"Loaded {len(base_samples)} base + {len(ext_samples)} external + {len(fb_samples)} verified feedback samples.")
+    readiness = evaluate_training_readiness(
+        fb_samples,
+        min_human=min_qualifying_human,
+        min_agent=min_qualifying_agent,
+        min_groups_per_class=min_qualifying_groups_per_class,
+    )
+    if not readiness["ready"]:
+        print(f"BLOCKED (NO-GO): refusing to train or promote model — {readiness['reasons']}")
+        if return_details:
+            return {
+                "promoted": False,
+                "blocked": True,
+                "gate_mode": "blocked_insufficient_qualifying_real_data",
+                "reasons": readiness["reasons"],
+                "feedback_count": len(fb_samples),
+                "qualifying_counts": readiness["qualifying_counts"],
+                "qualifying_groups": readiness["qualifying_groups"],
+                "min_required": readiness["min_required"],
+                "baseline_f1": None,
+                "candidate_f1": None,
+                "baseline_ece": None,
+                "candidate_ece": None,
+            }
+        return False
 
-    X_base_tr, y_base_tr, X_base_val, y_base_val = visitor_grouped_split(base_samples + ext_samples)
+    (
+        X_fb_tr, y_fb_tr, fb_tr_groups,
+        X_fb_cal, y_fb_cal, fb_cal_groups,
+        X_fb_gate, y_fb_gate, fb_gate_groups,
+    ) = _split_samples_3way_with_groups(fb_samples, train_ratio=0.60, cal_ratio=0.20, seed=99)
 
-    fb_classes = {lbl for _, lbl, _ in fb_samples}
-    fb_groups = {grp for _, _, grp in fb_samples}
-    use_real_val_gate = len(fb_samples) >= 15 and len(fb_classes) >= 2 and len(fb_groups) >= 4
+    split_issues: List[str] = []
+    if not X_fb_tr or not X_fb_cal or not X_fb_gate:
+        split_issues.append("empty_3way_feedback_fold")
+    for cls in _REQUIRED_GATE_CLASSES:
+        if cls not in y_fb_cal:
+            split_issues.append(f"calibration_fold_missing_class:{cls}")
+        if cls not in y_fb_gate:
+            split_issues.append(f"gate_fold_missing_class:{cls}")
+    if split_issues:
+        print(f"BLOCKED (NO-GO): invalid disjoint 3-way split — {split_issues}")
+        if return_details:
+            return {
+                "promoted": False,
+                "blocked": True,
+                "gate_mode": "blocked_invalid_disjoint_split",
+                "reasons": split_issues,
+                "feedback_count": len(fb_samples),
+                "qualifying_counts": readiness["qualifying_counts"],
+                "qualifying_groups": readiness["qualifying_groups"],
+                "min_required": readiness["min_required"],
+                "baseline_f1": None,
+                "candidate_f1": None,
+                "baseline_ece": None,
+                "candidate_ece": None,
+            }
+        return False
 
-    if use_real_val_gate:
-        X_fb_tr, y_fb_tr, X_fb_val, y_fb_val = visitor_grouped_split(fb_samples, val_ratio=0.30, seed=99)
-    else:
-        X_fb_tr = [v for v, _, _ in fb_samples]
-        y_fb_tr = [l for _, l, _ in fb_samples]
-        X_fb_val, y_fb_val = [], []
+    base_samples = load_labeled_dataset()
+    ext_samples = (
+        load_external_empirical_dataset(probe)
+        if os.getenv("RETRAIN_INCLUDE_EXTERNAL", "").strip().lower() in ("1", "true", "yes")
+        else []
+    )
+    print(f"Loaded {len(base_samples)} base + {len(ext_samples)} external + {len(fb_samples)} qualifying feedback samples.")
 
-    # Upweight real user feedback (8x) so real extension telemetry drives tree splits
-    X_train = list(X_base_tr) + (X_fb_tr * REAL_FEEDBACK_WEIGHT)
-    y_train = list(y_base_tr) + (y_fb_tr * REAL_FEEDBACK_WEIGHT)
+    # Separate base train / calibration / gate folds (disjoint visitor groups).
+    X_base_tr, y_base_tr, X_base_cal, y_base_cal, _X_base_gate, _y_base_gate = visitor_grouped_3way_split(
+        base_samples + ext_samples, train_ratio=0.60, val_ratio=0.20, seed=42
+    )
 
-    X_val = list(X_base_val) + (X_fb_val * 2 if X_fb_val else [])
-    y_val = list(y_base_val) + (y_fb_val * 2 if y_fb_val else [])
+    # 1x real feedback (no 8x oversampling, no 2x calibration duplication).
+    # Gate fold (X_fb_gate, y_fb_gate) never enters training or calibration.
+    X_train = list(X_base_tr) + list(X_fb_tr)
+    y_train = list(y_base_tr) + list(y_fb_tr)
+
+    X_cal = list(X_base_cal) + list(X_fb_cal)
+    y_cal = list(y_base_cal) + list(y_fb_cal)
 
     candidate = BehavioralClassifier()
-    metrics = candidate.train(X_train, y_train, X_val=X_val, y_val=y_val)
+    metrics = candidate.train(X_train, y_train, X_val=X_cal, y_val=y_cal)
 
-    # Regression gate: evaluate strictly on untouched holdout (never training feedback or frozen data/test/).
+    # Regression gate evaluates STRICTLY on untouched holdout (X_fb_gate + dev split),
+    # never on training or calibration feedback folds or frozen test files.
     if model_path.exists():
         artifact = _load_artifact(model_path)
         current = artifact["classifier"] if isinstance(artifact, dict) else artifact
     else:
         current = None
 
-    if use_real_val_gate and X_fb_val:
-        cand_real_f1, cand_real_ece = _evaluate_classifier_on_vectors(candidate, X_fb_val, y_fb_val)
-        cand_dev_f1, cand_dev_ece = _evaluate_classifier_on_dev(candidate)
-        cand_f1 = 0.50 * cand_real_f1 + 0.50 * cand_dev_f1
-        cand_ece = 0.50 * cand_real_ece + 0.50 * cand_dev_ece
-        if current:
-            base_real_f1, base_real_ece = _evaluate_classifier_on_vectors(current, X_fb_val, y_fb_val)
-            base_dev_f1, base_dev_ece = _evaluate_classifier_on_dev(current)
-            base_f1 = 0.50 * base_real_f1 + 0.50 * base_dev_f1
-            base_ece = 0.50 * base_real_ece + 0.50 * base_dev_ece
-        else:
-            base_f1, base_ece = 0.0, 1.0
-        gate_mode = "real_feedback_plus_dev_holdout"
+    cand_real_f1, cand_real_ece = _evaluate_classifier_on_vectors(candidate, X_fb_gate, y_fb_gate)
+    cand_dev_f1, cand_dev_ece = _evaluate_classifier_on_dev(candidate)
+    cand_f1 = 0.50 * cand_real_f1 + 0.50 * cand_dev_f1
+    cand_ece = 0.50 * cand_real_ece + 0.50 * cand_dev_ece
+    if current:
+        base_real_f1, base_real_ece = _evaluate_classifier_on_vectors(current, X_fb_gate, y_fb_gate)
+        base_dev_f1, base_dev_ece = _evaluate_classifier_on_dev(current)
+        base_f1 = 0.50 * base_real_f1 + 0.50 * base_dev_f1
+        base_ece = 0.50 * base_real_ece + 0.50 * base_dev_ece
     else:
-        cand_f1, cand_ece = _evaluate_classifier_on_dev(candidate)
-        base_f1, base_ece = _evaluate_classifier_on_dev(current) if current else (0.0, 1.0)
-        gate_mode = "dev_only"
+        base_f1, base_ece = 0.0, 1.0
+    gate_mode = "real_disjoint_gate_plus_dev_holdout"
 
     print(f"[{gate_mode}] Baseline : F1={base_f1:.4f}, ECE={base_ece:.4f}")
     print(f"[{gate_mode}] Candidate: F1={cand_f1:.4f}, ECE={cand_ece:.4f}")
@@ -236,6 +404,11 @@ def retrain_with_regression_gate(
             "metrics": metrics,
             "calibration_metrics": candidate.calibration_metrics,
             "feedback_count": len(fb_samples),
+            "split_groups": {
+                "train": len(fb_tr_groups),
+                "calibration": len(fb_cal_groups),
+                "gate_test": len(fb_gate_groups),
+            },
         }
         _save_artifact(artifact, model_path)
         print(f"PROMOTED new model artifact to {model_path}")
@@ -245,8 +418,19 @@ def retrain_with_regression_gate(
     if return_details:
         return {
             "promoted": promoted,
+            "blocked": False,
             "gate_mode": gate_mode,
             "feedback_count": len(fb_samples),
+            "qualifying_counts": readiness["qualifying_counts"],
+            "qualifying_groups": readiness["qualifying_groups"],
+            "split_sizes": {
+                "fb_train": len(X_fb_tr),
+                "fb_calibration": len(X_fb_cal),
+                "fb_gate_test": len(X_fb_gate),
+                "train_groups": len(fb_tr_groups),
+                "calibration_groups": len(fb_cal_groups),
+                "gate_test_groups": len(fb_gate_groups),
+            },
             "baseline_f1": round(base_f1, 4),
             "candidate_f1": round(cand_f1, 4),
             "baseline_ece": round(base_ece, 4),
