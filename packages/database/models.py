@@ -82,6 +82,29 @@ class AdminAuditLog(Base):
     created_at = Column(DateTime, default=_utcnow, index=True)
 
 
+class GateShadowDecisionRecord(Base):
+    """Shadow gate audit: would-be decision only, never enforced."""
+    __tablename__ = "gate_shadow_decisions"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tenant = Column(String(64), nullable=False, index=True)
+    session_id = Column(String(128), nullable=False, index=True)
+    endpoint = Column(String(256), nullable=False)
+    protected_action = Column(String(64), nullable=False)
+    mode = Column(String(16), nullable=False, default="shadow")
+    label = Column(String(32), nullable=True)
+    would_action = Column(String(16), nullable=False)
+    enforced = Column(Boolean, nullable=False, default=False)
+    risk = Column(Integer, nullable=True)
+    model_version = Column(String(128), nullable=True)
+    policy_version = Column(String(64), nullable=True)
+    nonce = Column(String(64), nullable=False, unique=True, index=True)
+    status = Column(String(32), nullable=False, default="issued")  # issued|redeemed|rejected
+    failure_state = Column(String(128), nullable=True)
+    latency_ms = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    redeemed_at = Column(DateTime, nullable=True)
+
+
 class SessionFeedback(Base):
     """
     Analyst label overrides & verdict verifications for active learning and live accuracy.

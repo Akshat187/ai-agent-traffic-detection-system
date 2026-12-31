@@ -46,7 +46,7 @@ from apps.api.observability import (
     metrics_registry,
     prune_old_realtime_events,
 )
-from apps.api.routes import sessions, stats, experiments, adversarial, seed, sites, ws, model, webhooks
+from apps.api.routes import sessions, stats, experiments, adversarial, seed, sites, ws, model, webhooks, gate
 from apps.api.routes.auth import audit_router, auth_router, signup_protection_state
 from apps.api.routes.users import roles_router, users_router
 from apps.api.routes.sessions import _origin_matches_allowed_origins
@@ -909,6 +909,7 @@ app.include_router(sites.router)
 app.include_router(webhooks.router)
 app.include_router(ws.router)
 app.include_router(model.router)
+app.include_router(gate.router)
 
 
 # Direct SDK Script Endpoint
