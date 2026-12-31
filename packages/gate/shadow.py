@@ -16,14 +16,17 @@ Option A scope (approved after PR #64 / SDK 1.4.4 verification):
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 import math
+import os
 import re
+import secrets
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from sqlalchemy import case, func
@@ -187,6 +190,130 @@ def _sanitize_probabilities(raw_probs: Any) -> Dict[str, float]:
     return clean
 
 
+PROBABILITY_LABELS = frozenset({"HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI", "UNCERTAIN"})
+
+
+def validate_probabilities(raw_probs: Any) -> Tuple[Dict[str, float], Optional[str]]:
+    """Strict validation of SERVER probabilities. Empty = missing (no token);
+    present-but-invalid (unknown label, bool/non-finite/out-of-range value,
+    sum != ~1) is an explicit error and never yields a signed decision."""
+    if raw_probs is None or raw_probs == {}:
+        return {}, "missing_probabilities"
+    if not isinstance(raw_probs, Mapping):
+        return {}, "invalid_probabilities"
+    clean: Dict[str, float] = {}
+    for k, v in raw_probs.items():
+        key = str(k or "").strip().upper()
+        if key not in PROBABILITY_LABELS or key in clean or isinstance(v, bool):
+            return {}, "invalid_probabilities"
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            return {}, "invalid_probabilities"
+        if not math.isfinite(fv) or not 0.0 <= fv <= 1.0:
+            return {}, "invalid_probabilities"
+        clean[key] = round(fv, 6)
+    if not clean or abs(sum(clean.values()) - 1.0) > 0.02:
+        return {}, "invalid_probabilities"
+    return clean, None
+
+
+def _token_secret() -> Optional[bytes]:
+    secret = (os.getenv("SHADOW_GATE_TOKEN_SECRET") or settings.SHADOW_GATE_TOKEN_SECRET or "").strip()
+    return secret.encode() if len(secret) >= 32 else None
+
+
+def _sign_payload(secret: bytes, payload: Mapping[str, Any]) -> str:
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hmac.new(secret, body, hashlib.sha256).hexdigest()
+
+
+def _issue_token(row: ShadowGateDecision) -> Optional[Dict[str, Any]]:
+    """Mint signed single-use token bound to tenant/session/endpoint/action.
+    Returns None (decision still recorded, unenforced) without dedicated secret."""
+    secret = _token_secret()
+    if secret is None or not row.decision_id:
+        return None
+    nonce = secrets.token_hex(16)
+    ttl = max(30, min(3600, int(settings.SHADOW_GATE_TOKEN_TTL_SEC or 300)))
+    expires = _utcnow() + timedelta(seconds=ttl)
+    payload = {
+        "mode": SHADOW_GATE_MODE, "decision_id": row.decision_id,
+        "site_id": row.site_id, "session_id": row.session_id,
+        "endpoint": row.endpoint, "protected_action": row.protected_action,
+        "shadow_decision": row.shadow_decision,
+        "model_version": row.model_version, "policy_version": row.policy_version,
+        "nonce": nonce, "expires_at": expires.replace(tzinfo=timezone.utc).isoformat(),
+    }
+    row.token_nonce_hash = hashlib.sha256(nonce.encode()).hexdigest()
+    row.token_status = "issued"
+    row.token_expires_at = expires
+    return {"payload": payload, "signature": _sign_payload(secret, payload)}
+
+
+def redeem_shadow_token(db: Session, *, site_id: str, token: Any, session_id: Optional[str],
+                        endpoint: str, protected_action: str) -> Dict[str, Any]:
+    """Verify + atomically redeem once. Every outcome enforced=False; a
+    rejected/replayed/failed redeem never blocks the caller (shadow)."""
+    base = {"mode": SHADOW_GATE_MODE, "enforced": False, "outcome_unchanged": True,
+            "valid": False, "error": None, "decision_id": None, "shadow_decision": None}
+    secret = _token_secret()
+    if secret is None:
+        return {**base, "error": "gate_unconfigured"}
+    if not isinstance(token, Mapping) or not isinstance(token.get("payload"), Mapping):
+        return {**base, "error": "malformed_token"}
+    payload = dict(token["payload"])
+    if not hmac.compare_digest(str(token.get("signature") or ""), _sign_payload(secret, payload)):
+        return {**base, "error": "bad_signature"}
+    try:
+        expires = datetime.fromisoformat(str(payload.get("expires_at")))
+        if expires.tzinfo is not None:
+            expires = expires.astimezone(timezone.utc).replace(tzinfo=None)
+    except (TypeError, ValueError):
+        return {**base, "error": "malformed_expiry"}
+    checks = [
+        (payload.get("mode") == SHADOW_GATE_MODE, "wrong_mode"),
+        (payload.get("site_id") == site_id, "wrong_tenant"),
+        (payload.get("session_id") == session_id, "wrong_session"),
+        (payload.get("endpoint") == normalize_endpoint(endpoint), "wrong_endpoint"),
+        (payload.get("protected_action") == protected_action, "wrong_protected_action"),
+        (_utcnow() <= expires, "expired_token"),
+    ]
+    for ok, err in checks:
+        if not ok:
+            return {**base, "error": err, "decision_id": payload.get("decision_id")}
+    nonce_hash = hashlib.sha256(str(payload.get("nonce") or "").encode()).hexdigest()
+    try:
+        updated = (
+            db.query(ShadowGateDecision)
+            .filter(ShadowGateDecision.decision_id == payload.get("decision_id"),
+                    ShadowGateDecision.site_id == site_id,
+                    ShadowGateDecision.session_id == session_id,
+                    ShadowGateDecision.endpoint == payload.get("endpoint"),
+                    ShadowGateDecision.protected_action == protected_action,
+                    ShadowGateDecision.token_nonce_hash == nonce_hash,
+                    ShadowGateDecision.token_status == "issued")
+            .update({"token_status": "redeemed", "redeemed_at": _utcnow()},
+                    synchronize_session=False)
+        )
+        if updated != 1:
+            db.rollback()
+            exists = db.query(ShadowGateDecision).filter(
+                ShadowGateDecision.decision_id == payload.get("decision_id")).first()
+            return {**base, "error": "replayed_token" if exists else "unknown_decision",
+                    "decision_id": payload.get("decision_id")}
+        db.commit()  # audit-write failure must not report success
+    except Exception as exc:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return {**base, "error": _safe_error_code("audit_write_failed", exc),
+                "decision_id": payload.get("decision_id")}
+    return {**base, "valid": True, "decision_id": payload.get("decision_id"),
+            "shadow_decision": payload.get("shadow_decision")}
+
+
 def _safe_error_code(prefix: str, exc: BaseException) -> str:
     """Returns a non-sensitive failure code without SQL/URL/secret exception text."""
     return f"{prefix}:{type(exc).__name__}"[:256]
@@ -281,6 +408,7 @@ def _serialize_decision(
     duplicate: bool = False,
     idempotency_conflict: bool = False,
     enabled: bool = True,
+    decision_token: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     return {
         "decision_id": row.decision_id,
@@ -309,6 +437,9 @@ def _serialize_decision(
         "client_label_ignored": bool(row.client_label_ignored),
         "ignored_client_fields": list(row.ignored_client_fields or []),
         "original_outcome_status": row.original_outcome_status,
+        "protected_action": row.protected_action,
+        "token_status": row.token_status,
+        "decision_token": decision_token,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
@@ -351,6 +482,7 @@ def _disabled_response(
     ignored_client_fields: List[str],
     original_outcome_status: Optional[int],
     latency_ms: float,
+    protected_action: str = "protected_action",
 ) -> Dict[str, Any]:
     return {
         "decision_id": None,
@@ -379,6 +511,9 @@ def _disabled_response(
         "client_label_ignored": client_label_ignored,
         "ignored_client_fields": ignored_client_fields,
         "original_outcome_status": original_outcome_status,
+        "protected_action": protected_action,
+        "token_status": None,
+        "decision_token": None,
         "created_at": None,
     }
 
@@ -391,6 +526,7 @@ def evaluate_and_record_shadow_gate(
     endpoint: str,
     http_method: str = "POST",
     idempotency_key: Optional[str] = None,
+    protected_action: str = "protected_action",
     user_context_ref: Any = None,
     action_payload: Any = None,
     extra_client_fields: Optional[Mapping[str, Any]] = None,
@@ -439,6 +575,7 @@ def evaluate_and_record_shadow_gate(
             ignored_client_fields=ignored_client_fields,
             original_outcome_status=original_outcome_status,
             latency_ms=latency_ms,
+            protected_action=protected_action,
         )
 
     # Fast-path idempotency check before evaluation.
@@ -489,9 +626,12 @@ def evaluate_and_record_shadow_gate(
             except (TypeError, ValueError):
                 server_confidence = 0.0
             model_version = str(eval_res.get("model_version") or MODEL_VERSION)[:64]
-            probabilities = _sanitize_probabilities(
+            probabilities, prob_error = validate_probabilities(
                 eval_res.get("probabilities") or eval_res.get("l2_ml_probabilities")
             )
+            if prob_error == "invalid_probabilities":
+                fallback_used = True
+                failure_reason = prob_error
     elif not clean_sid:
         fallback_used = True
         failure_reason = "missing_session_id"
@@ -517,7 +657,10 @@ def evaluate_and_record_shadow_gate(
                 model_version = str(sess.model_version or MODEL_VERSION)[:64]
                 det: Optional[DetectionVerdict] = sess.verdict
                 if det is not None:
-                    probabilities = _sanitize_probabilities(det.l2_ml_probabilities)
+                    probabilities, prob_error = validate_probabilities(det.l2_ml_probabilities)
+                    if prob_error == "invalid_probabilities":
+                        fallback_used = True
+                        failure_reason = prob_error
         except Exception as exc:
             fallback_used = True
             failure_reason = _safe_error_code("verdict_lookup_error", exc)
@@ -560,8 +703,15 @@ def evaluate_and_record_shadow_gate(
         outcome_unchanged=True,
         original_outcome_status=original_outcome_status,
         reason_codes=reason_codes,
+        protected_action=(protected_action or "protected_action")[:128],
         created_at=now,
     )
+    decision_token = None
+    if probabilities and not fallback_used:
+        decision_token = _issue_token(row)
+        if decision_token is None:
+            reason_codes = [*reason_codes, "token_not_issued_no_dedicated_secret"]
+            row.reason_codes = reason_codes
 
     try:
         if commit:
@@ -651,10 +801,13 @@ def evaluate_and_record_shadow_gate(
             "client_label_ignored": client_label_ignored,
             "ignored_client_fields": ignored_client_fields,
             "original_outcome_status": original_outcome_status,
+            "protected_action": protected_action,
+            "token_status": None,
+            "decision_token": None,
             "created_at": None,
         }
 
-    return _serialize_decision(row)
+    return _serialize_decision(row, decision_token=decision_token)
 
 
 def run_shadow_gate_nonblocking(

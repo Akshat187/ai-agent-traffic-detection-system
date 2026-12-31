@@ -268,6 +268,10 @@ class Settings(BaseModel):
     SHADOW_GATE_MAX_REQUESTS_PER_IP_PER_MIN: int = _env_int(
         "SHADOW_GATE_MAX_REQUESTS_PER_IP_PER_MIN", 600
     )
+    # Dedicated HMAC secret for signed shadow decision tokens. No fallback to
+    # any session/admin secret: unset/short => tokens are not issued/redeemed.
+    SHADOW_GATE_TOKEN_SECRET: str = os.getenv("SHADOW_GATE_TOKEN_SECRET", "").strip()
+    SHADOW_GATE_TOKEN_TTL_SEC: int = _env_int("SHADOW_GATE_TOKEN_TTL_SEC", 300)
 
     # Classification thresholds
     CONFIDENCE_THRESHOLD: float = 60.0  # Below this → UNCERTAIN

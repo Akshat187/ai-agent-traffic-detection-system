@@ -13,6 +13,8 @@ from packages.gate.shadow import (
     hash_opaque_ref,
     list_shadow_decisions,
     normalize_endpoint,
+    redeem_shadow_token,
+    validate_probabilities,
     run_shadow_gate_nonblocking,
     summarize_shadow_decisions,
 )
@@ -30,6 +32,8 @@ __all__ = [
     "hash_opaque_ref",
     "list_shadow_decisions",
     "normalize_endpoint",
+    "redeem_shadow_token",
+    "validate_probabilities",
     "run_shadow_gate_nonblocking",
     "summarize_shadow_decisions",
 ]

@@ -619,3 +619,95 @@ def test_migration_0009_shadow_gate_decisions_roundtrip(tmp_path):
     eng = sa.create_engine(db_url)
     assert "shadow_gate_decisions" in sa.inspect(eng).get_table_names()
     eng.dispose()
+
+
+def _eval_with_token(client, site, sid, monkeypatch, action="seat_hold"):
+    monkeypatch.setenv("SHADOW_GATE_TOKEN_SECRET", "test-dedicated-secret-0123456789abcdef")
+    res = client.post("/api/v1/gate/shadow/evaluate",
+        headers={"Authorization": f"Bearer {site['api_key']}"},
+        json={"site_id": site["site_id"], "session_id": sid, "endpoint": "/api/v1/checkout",
+              "protected_action": action,
+              # client-injected probabilities must be ignored (trusted server only)
+              "probabilities": {"HUMAN": 1.0}})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_signed_token_redeem_action_binding_and_replay(client, monkeypatch):
+    admin = _login_super_admin(); site = _create_site(admin, "tok")
+    sid = _seed_session(site_id=site["site_id"], predicted_label="HUMAN", risk_score=10.0,
+                        probabilities={"HUMAN": 0.9, "TRADITIONAL_AUTOMATION": 0.05, "AGENTIC_AI": 0.05})
+    body = _eval_with_token(client, site, sid, monkeypatch)
+    assert body["enforced"] is False and body["decision_token"]
+    assert body["probabilities"]["HUMAN"] == 0.9  # server, not client 1.0
+    hdr = {"Authorization": f"Bearer {site['api_key']}"}
+    wrong = client.post("/api/v1/gate/shadow/redeem", headers=hdr, json={
+        "site_id": site["site_id"], "session_id": sid, "endpoint": "/api/v1/checkout",
+        "protected_action": "payment", "decision_token": body["decision_token"]})
+    assert wrong.json()["valid"] is False and wrong.json()["error"] == "wrong_protected_action"
+    assert wrong.json()["enforced"] is False
+    ok = client.post("/api/v1/gate/shadow/redeem", headers=hdr, json={
+        "site_id": site["site_id"], "session_id": sid, "endpoint": "/api/v1/checkout",
+        "protected_action": "seat_hold", "decision_token": body["decision_token"]})
+    assert ok.json()["valid"] is True and ok.json()["enforced"] is False
+    again = client.post("/api/v1/gate/shadow/redeem", headers=hdr, json={
+        "site_id": site["site_id"], "session_id": sid, "endpoint": "/api/v1/checkout",
+        "protected_action": "seat_hold", "decision_token": body["decision_token"]})
+    assert again.json()["valid"] is False and again.json()["error"] == "replayed_token"
+    malformed = client.post("/api/v1/gate/shadow/redeem", headers=hdr, json={
+        "site_id": site["site_id"], "session_id": sid, "endpoint": "/api/v1/checkout",
+        "protected_action": "seat_hold", "decision_token": {"payload": {"expires_at": "junk"}, "signature": "x"}})
+    assert malformed.json()["valid"] is False and malformed.json()["enforced"] is False
+
+
+def test_invalid_server_probabilities_no_token_and_no_secret_no_token(client, monkeypatch):
+    from packages.gate.shadow import validate_probabilities
+    for bad in ({"HUMAN": 2.0}, {"HUMAN": float("nan"), "AGENTIC_AI": 0.0},
+                {"HUMAN": 0.5, "BOGUS": 0.5}, {"HUMAN": 0.5}, {"HUMAN": True}):
+        assert validate_probabilities(bad)[1] == "invalid_probabilities"
+    admin = _login_super_admin(); site = _create_site(admin, "badprob")
+    sid = _seed_session(site_id=site["site_id"], predicted_label="HUMAN", risk_score=10.0,
+                        probabilities={"HUMAN": 0.5, "AGENTIC_AI": 0.9})
+    body = _eval_with_token(client, site, sid, monkeypatch)
+    assert body["shadow_decision"] == SHADOW_DECISION_UNAVAILABLE
+    assert body["decision_token"] is None and body["enforced"] is False
+    sid2 = _seed_session(site_id=site["site_id"], predicted_label="HUMAN", risk_score=10.0,
+                         probabilities={"HUMAN": 1.0})
+    monkeypatch.delenv("SHADOW_GATE_TOKEN_SECRET", raising=False)
+    res = client.post("/api/v1/gate/shadow/evaluate",
+        headers={"Authorization": f"Bearer {site['api_key']}"},
+        json={"site_id": site["site_id"], "session_id": sid2, "endpoint": "/api/v1/checkout",
+              "protected_action": "seat_hold"})
+    assert res.json()["decision_token"] is None and res.json()["enforced"] is False
+
+
+def test_concurrent_redeem_exactly_one_and_audit_failure(client, monkeypatch):
+    from packages.gate.shadow import redeem_shadow_token
+    admin = _login_super_admin(); site = _create_site(admin, "conc")
+    sid = _seed_session(site_id=site["site_id"], predicted_label="HUMAN", risk_score=10.0,
+                        probabilities={"HUMAN": 1.0})
+    body = _eval_with_token(client, site, sid, monkeypatch)
+    def _redeem(_):
+        db = db_module.SessionLocal()
+        try:
+            return redeem_shadow_token(db, site_id=site["site_id"], token=body["decision_token"],
+                session_id=sid, endpoint="/api/v1/checkout", protected_action="seat_hold")
+        finally:
+            db.close()
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        results = list(ex.map(_redeem, range(4)))
+    assert sum(1 for r in results if r["valid"]) == 1
+    assert all(r["enforced"] is False for r in results)
+    # audit/commit failure never reports success
+    sid2 = _seed_session(site_id=site["site_id"], predicted_label="HUMAN", risk_score=10.0,
+                         probabilities={"HUMAN": 1.0})
+    body2 = _eval_with_token(client, site, sid2, monkeypatch)
+    db = db_module.SessionLocal()
+    orig_commit = db.commit
+    db.commit = lambda: (_ for _ in ()).throw(RuntimeError("db down"))  # type: ignore
+    try:
+        r = redeem_shadow_token(db, site_id=site["site_id"], token=body2["decision_token"],
+            session_id=sid2, endpoint="/api/v1/checkout", protected_action="seat_hold")
+    finally:
+        db.commit = orig_commit; db.rollback(); db.close()
+    assert r["valid"] is False and "audit_write_failed" in r["error"] and r["enforced"] is False

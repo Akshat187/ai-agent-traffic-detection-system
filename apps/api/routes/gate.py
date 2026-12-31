@@ -35,6 +35,7 @@ from packages.gate.shadow import (
     VALID_SHADOW_DECISIONS,
     evaluate_and_record_shadow_gate,
     list_shadow_decisions,
+    redeem_shadow_token,
     summarize_shadow_decisions,
 )
 
@@ -66,6 +67,7 @@ class ShadowGateEvaluateRequest(BaseModel):
     http_method: str = Field("POST", min_length=3, max_length=10)
     idempotency_key: Optional[str] = Field(None, pattern=_IDEMPOTENCY_PATTERN)
     user_context_ref: Optional[Any] = None
+    protected_action: str = Field("protected_action", min_length=1, max_length=128)
     action_payload: Optional[Dict[str, Any]] = None
     original_outcome_status: Optional[int] = Field(None, ge=100, le=599)
 
@@ -97,6 +99,9 @@ class ShadowGateDecisionResponse(BaseModel):
     client_label_ignored: bool = False
     ignored_client_fields: List[str] = Field(default_factory=list)
     original_outcome_status: Optional[int] = None
+    protected_action: Optional[str] = None
+    token_status: Optional[str] = None
+    decision_token: Optional[Dict[str, Any]] = None
     created_at: Optional[str] = None
 
 
@@ -179,6 +184,7 @@ def evaluate_shadow_gate(
         endpoint=payload.endpoint,
         http_method=payload.http_method,
         idempotency_key=payload.idempotency_key,
+        protected_action=payload.protected_action,
         user_context_ref=payload.user_context_ref,
         action_payload=payload.action_payload,
         extra_client_fields=extra_fields,
@@ -238,3 +244,27 @@ def get_shadow_gate_summary(
         site_id,
     )
     return summarize_shadow_decisions(query)
+
+
+class ShadowGateRedeemRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    site_id: Optional[str] = Field(None, pattern=ID_PATTERN)
+    session_id: Optional[str] = Field(None, pattern=ID_PATTERN)
+    endpoint: str = Field(..., min_length=1, max_length=256)
+    protected_action: str = Field(..., min_length=1, max_length=128)
+    decision_token: Dict[str, Any]
+
+
+@router.post("/redeem")
+def redeem_shadow_gate(payload: ShadowGateRedeemRequest, request: Request,
+                       db: Session = Depends(get_db)):
+    """Tenant is derived from the site API key, never trusted from body alone.
+    Shadow only: valid/invalid/replayed all leave caller outcome unchanged."""
+    site = verify_shadow_gate_site_access(payload, request, db)  # type: ignore[arg-type]
+    rate_key = f"{site.site_id}:{extract_client_ip(request)}"
+    if not _shadow_gate_limiter.hit(rate_key):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail="Too many shadow gate requests; retry later.")
+    return redeem_shadow_token(db, site_id=site.site_id, token=payload.decision_token,
+                               session_id=payload.session_id, endpoint=payload.endpoint,
+                               protected_action=payload.protected_action)

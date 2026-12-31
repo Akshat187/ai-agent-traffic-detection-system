@@ -1003,6 +1003,11 @@ class ShadowGateDecision(Base):
     outcome_unchanged = Column(Boolean, nullable=False, default=True)
     original_outcome_status = Column(Integer, nullable=True)
     reason_codes = Column(JSON, nullable=False, default=list)
+    protected_action = Column(String(128), nullable=True)
+    token_nonce_hash = Column(String(64), nullable=True, index=True)
+    token_status = Column(String(16), nullable=True)  # issued | redeemed
+    token_expires_at = Column(DateTime, nullable=True)
+    redeemed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=_utcnow, nullable=False, index=True)
 
     __table_args__ = (

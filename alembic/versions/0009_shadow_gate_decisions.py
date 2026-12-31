@@ -49,9 +49,15 @@ def upgrade() -> None:
         sa.Column("outcome_unchanged", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         sa.Column("original_outcome_status", sa.Integer(), nullable=True),
         sa.Column("reason_codes", sa.JSON(), nullable=False),
+        sa.Column("protected_action", sa.String(length=128), nullable=True),
+        sa.Column("token_nonce_hash", sa.String(length=64), nullable=True),
+        sa.Column("token_status", sa.String(length=16), nullable=True),
+        sa.Column("token_expires_at", sa.DateTime(), nullable=True),
+        sa.Column("redeemed_at", sa.DateTime(), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.UniqueConstraint("site_id", "endpoint", "idempotency_key", name="uq_shadow_gate_idempotency"),
     )
+    op.create_index("ix_shadow_gate_token_nonce", "shadow_gate_decisions", ["token_nonce_hash"])
     op.create_index("ix_shadow_gate_site_id", "shadow_gate_decisions", ["site_id"])
     op.create_index("ix_shadow_gate_session_id", "shadow_gate_decisions", ["session_id"])
     op.create_index("ix_shadow_gate_created_at", "shadow_gate_decisions", ["created_at"])
@@ -66,6 +72,7 @@ def downgrade() -> None:
     if "shadow_gate_decisions" not in existing:
         return
     for idx in (
+        "ix_shadow_gate_token_nonce",
         "ix_shadow_gate_session_created",
         "ix_shadow_gate_site_decision",
         "ix_shadow_gate_site_created",
