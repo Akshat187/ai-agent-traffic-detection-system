@@ -463,6 +463,7 @@ def test_reservation_outcomes_unchanged_under_block_timeout_and_failure(monkeypa
         site_id=site["site_id"],
         predicted_label="TRADITIONAL_AUTOMATION",
         risk_score=98.0,
+        probabilities={"HUMAN": 0.01, "TRADITIONAL_AUTOMATION": 0.98, "AGENTIC_AI": 0.01},
     )
 
     reservations: dict[str, dict] = {}
@@ -668,6 +669,8 @@ def test_invalid_server_probabilities_no_token_and_no_secret_no_token(client, mo
                 {"HUMAN": 0.5, "TRADITIONAL_AUTOMATION": 0.5},
                 {"HUMAN": 0.4, "TRADITIONAL_AUTOMATION": 0.3, "AGENTIC_AI": 0.2, "UNCERTAIN": 0.1}):
         assert validate_probabilities(bad)[1] == "invalid_probabilities"
+    for missing in (None, {}):
+        assert validate_probabilities(missing) == ({}, "missing_probabilities")
     good, err = validate_probabilities(
         {"HUMAN": 0.7, "TRADITIONAL_AUTOMATION": 0.2, "AGENTIC_AI": 0.1})
     assert err is None and set(good) == {"HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"}
@@ -677,6 +680,18 @@ def test_invalid_server_probabilities_no_token_and_no_secret_no_token(client, mo
     body = _eval_with_token(client, site, sid, monkeypatch)
     assert body["shadow_decision"] == SHADOW_DECISION_UNAVAILABLE
     assert body["decision_token"] is None and body["enforced"] is False
+    # Missing probabilities (empty server vector): unavailable, no token,
+    # even with a dedicated secret configured and a HUMAN verdict.
+    sid_missing = _seed_session(site_id=site["site_id"], predicted_label="HUMAN",
+                                risk_score=10.0, probabilities={})
+    body_missing = _eval_with_token(client, site, sid_missing, monkeypatch)
+    assert body_missing["shadow_decision"] == SHADOW_DECISION_UNAVAILABLE
+    assert body_missing["decision_token"] is None
+    assert body_missing["probabilities"] == {}
+    assert body_missing["fallback_used"] is True
+    assert body_missing["failure_reason"] == "missing_probabilities"
+    assert body_missing["enforced"] is False
+    assert body_missing["outcome_unchanged"] is True
     sid2 = _seed_session(site_id=site["site_id"], predicted_label="HUMAN", risk_score=10.0,
                          probabilities={"HUMAN": 1.0, "TRADITIONAL_AUTOMATION": 0.0, "AGENTIC_AI": 0.0})
     monkeypatch.delenv("SHADOW_GATE_TOKEN_SECRET", raising=False)
