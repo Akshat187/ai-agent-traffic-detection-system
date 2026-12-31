@@ -19,13 +19,13 @@ footer{padding:40px 6vw;text-align:center;color:#667085}
 <nav><div class="logo">Sentinel<span>Trace</span></div><a class="btn dark" href="/login">Sign in</a></nav>
 <main>
 <h1>A shadow-mode gate before booking.</h1>
-<p class="sub">SentinelTrace checks the visitor before booking or payment — not after. In shadow mode today it only records would-allow, would-challenge, and would-block decisions — it blocks nobody and changes no booking. Challenge/block enforcement comes only after real false positives are measured and approved.</p>
+<p class="sub">SentinelTrace checks the visitor before booking or payment — not after. In shadow mode today it only records would-allow, would-challenge, and would-block decisions — it blocks nobody and changes no booking. If enforcement is ever approved, your own integration enforces it. Challenge/block enforcement comes only after real false positives are measured and approved.</p>
 <div class="cta"><a class="btn dark" href="/login">Sign in</a>{% if signup_enabled %}<a class="btn light" href="/signup">Start watching free</a>{% else %}<span class="btn light" aria-disabled="true">Invite-only access</span>{% endif %}</div>
 <section class="faq" id="faq">
 <details open><summary>Does it collect personal data?</summary><p>It collects behavioural signals with consent. Declining consent stops collection and removes identifiers. No typed characters, no form values.</p></details>
 <details><summary>How accurate is it on real humans?</summary><p>Honestly: not yet measured. Real labelled data is still being collected, so we do not claim an accuracy or false-positive rate.</p></details>
 <details><summary>Can I try it?</summary><p>Access is invite-only until public sign-up is configured with email verification and bot protection.</p></details>
-<details><summary>What does Uncertain mean?</summary><p>The evidence is mixed. SentinelTrace says so instead of guessing — and routes it for challenge or review.</p></details>
+<details><summary>What does Uncertain mean?</summary><p>The evidence is mixed. SentinelTrace says so instead of guessing — and routes it flagged for review. confidence ≠ accuracy.</p></details>
 </section>
 </main>
 <footer>SentinelTrace · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a> · <a href="/login">Sign in</a></footer>
