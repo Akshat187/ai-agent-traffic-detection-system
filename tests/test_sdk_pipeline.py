@@ -19,30 +19,55 @@ def client():
 
 
 def test_sentinel_script_endpoint(client):
-    """Verifies that /sentinel.js is served cross-origin with explicit cache headers."""
-    resp = client.get("/sentinel.js")
+    """Serves the SDK with CORS only for the exact first-party allowlist."""
+    allowed_origin = "https://fogrescue-akshat.centralindia.cloudapp.azure.com"
+    unlisted_origin = "https://customer-store.example"
+
+    resp = client.get("/sentinel.js", headers={"Origin": allowed_origin})
     assert resp.status_code == 200
     assert "application/javascript" in resp.headers["content-type"]
     assert "Sentinel Behavioral Intelligence SDK" in resp.text
-    assert resp.headers.get("access-control-allow-origin") == "*"
+    assert resp.headers.get("access-control-allow-origin") == allowed_origin
+    assert resp.headers.get("vary") == "Origin"
     assert resp.headers.get("cross-origin-resource-policy") == "cross-origin"
     assert resp.headers.get("x-content-type-options") == "nosniff"
     cache_ctrl = resp.headers.get("cache-control", "")
     assert "public" in cache_ctrl
     assert "must-revalidate" in cache_ctrl
 
-    # Cross-origin fetch and HEAD/OPTIONS preflight support
-    cors_get = client.get("/sentinel.js", headers={"Origin": "https://customer-store.example"})
+    # Unlisted and spoofed origins receive no ACAO; preflight is rejected.
+    cors_get = client.get("/sentinel.js", headers={"Origin": unlisted_origin})
     assert cors_get.status_code == 200
-    assert cors_get.headers.get("access-control-allow-origin") in ("*", "https://customer-store.example")
+    assert cors_get.headers.get("access-control-allow-origin") is None
+    spoof_get = client.get(
+        "/sentinel.js",
+        headers={"Origin": allowed_origin + ".attacker.example"},
+    )
+    assert spoof_get.headers.get("access-control-allow-origin") is None
 
-    head_resp = client.head("/sentinel.js")
+    head_resp = client.head("/sentinel.js", headers={"Origin": allowed_origin})
     assert head_resp.status_code == 200
+    assert head_resp.headers.get("access-control-allow-origin") == allowed_origin
     assert "must-revalidate" in head_resp.headers.get("cache-control", "")
 
-    opt_resp = client.options("/sentinel.js")
-    assert opt_resp.status_code in (200, 204)
-    assert opt_resp.headers.get("access-control-allow-origin") == "*"
+    opt_resp = client.options(
+        "/sentinel.js",
+        headers={
+            "Origin": allowed_origin,
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert opt_resp.status_code == 204
+    assert opt_resp.headers.get("access-control-allow-origin") == allowed_origin
+    denied_preflight = client.options(
+        "/sentinel.js",
+        headers={
+            "Origin": unlisted_origin,
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert denied_preflight.status_code == 403
+    assert denied_preflight.headers.get("access-control-allow-origin") is None
 
 
 def test_site_registration_lifecycle(client, monkeypatch):
