@@ -64,27 +64,47 @@ HF_KEYSTROKE_URL = "https://huggingface.co/datasets/dishamodi/Keystroke_Processe
 HF_LUMOS_URL = "https://huggingface.co/datasets/ai2lumos/lumos_web_agent_plan_iterative/raw/main/lumos_web_agent_plan_iterative.jsonl"
 
 
-def download_balabit_human_data() -> List[Dict[str, Any]]:
-    """Downloads real human mouse dynamics sessions from Balabit repository."""
-    print(f"\n[1/5] Downloading real human mouse dynamics from Balabit repository...")
+def _manifest_entries_by_path() -> Dict[str, Dict[str, Any]]:
+    from scripts.download_external_data import load_manifest
+    return {e["path"]: e for e in load_manifest()["files"]}
+
+
+def _ensure_external_file(rel_path: str, allow_download: bool) -> bool:
+    """Ensures ``rel_path`` exists and matches ``data/external_manifest.json``."""
+    from scripts.download_external_data import download_entry, verify_entry
+    entry = _manifest_entries_by_path().get(rel_path)
+    if entry is None:
+        print(f"      Warning: {rel_path} is not listed in data/external_manifest.json.")
+        return False
+    ok, status = verify_entry(entry, dest_root=BASE_DIR)
+    if ok:
+        return True
+    if not allow_download:
+        print(
+            f"      Skipping {rel_path} ({status}). "
+            "Run `python scripts/download_external_data.py` to fetch verified external data."
+        )
+        return False
+    try:
+        print(f"      Fetching {rel_path} (SHA-256 verified)...")
+        download_entry(entry, dest_root=BASE_DIR, timeout=30)
+        return True
+    except Exception as e:
+        print(f"      Warning: Failed to fetch/verify {rel_path}: {e}")
+        return False
+
+
+def download_balabit_human_data(allow_download: bool = True) -> List[Dict[str, Any]]:
+    """Loads (and optionally checksum-verified downloads) Balabit mouse sessions."""
+    print(f"\n[1/5] Loading real human mouse dynamics from Balabit repository...")
     BALABIT_DIR.mkdir(parents=True, exist_ok=True)
     human_sessions = []
 
     for user_id, session_file in BALABIT_SESSIONS:
-        local_path = BALABIT_DIR / f"{user_id}_{session_file}.csv"
-        url = f"{BALABIT_BASE_URL}/{user_id}/{session_file}"
-
-        if not local_path.exists():
-            try:
-                print(f"      Fetching {user_id}/{session_file}...")
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    content = resp.read().decode("utf-8")
-                with open(local_path, "w", encoding="utf-8") as f:
-                    f.write(content)
-            except Exception as e:
-                print(f"      Warning: Failed to fetch {url}: {e}")
-                continue
+        rel_path = f"data/external/balabit_human/{user_id}_{session_file}.csv"
+        local_path = BASE_DIR / rel_path
+        if not _ensure_external_file(rel_path, allow_download=allow_download):
+            continue
 
         # Parse CSV into multiple sliding-window sessions
         try:
@@ -152,26 +172,15 @@ def download_balabit_human_data() -> List[Dict[str, Any]]:
     return human_sessions
 
 
-def download_huggingface_keystrokes() -> List[Dict[str, Any]]:
-    """Downloads keystroke dynamics biometrics from Hugging Face (dishamodi/Keystroke_Processed)."""
-    print(f"\n[2/5] Downloading keystroke biometrics dataset from Hugging Face...")
+def download_huggingface_keystrokes(allow_download: bool = True) -> List[Dict[str, Any]]:
+    """Loads (and optionally checksum-verified downloads) HF keystroke dynamics."""
+    print(f"\n[2/5] Loading keystroke biometrics dataset from Hugging Face...")
     HF_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    local_path = HF_DATA_DIR / "keystroke_processed.csv"
+    rel_path = "data/external/huggingface/keystroke_processed.csv"
+    local_path = BASE_DIR / rel_path
     human_keystroke_sessions = []
 
-    if not local_path.exists():
-        try:
-            print("      Fetching Hugging Face: dishamodi/Keystroke_Processed...")
-            req = urllib.request.Request(HF_KEYSTROKE_URL, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-            with urllib.request.urlopen(req, timeout=25) as resp:
-                # Read first 150KB for fast sample extraction
-                chunk_bytes = resp.read(250000)
-            with open(local_path, "wb") as f:
-                f.write(chunk_bytes)
-        except Exception as e:
-            print(f"      Warning: Failed to fetch Hugging Face keystrokes: {e}")
-
-    if local_path.exists():
+    if _ensure_external_file(rel_path, allow_download=allow_download):
         try:
             with open(local_path, "r", encoding="utf-8", errors="ignore") as f:
                 lines = f.readlines()
@@ -227,25 +236,15 @@ def download_huggingface_keystrokes() -> List[Dict[str, Any]]:
     return human_keystroke_sessions
 
 
-def download_huggingface_web_agent_traces() -> List[Dict[str, Any]]:
-    """Downloads web agent trajectory traces from Hugging Face (ai2lumos/lumos_web_agent_plan_iterative)."""
-    print(f"\n[3/5] Downloading web agent deliberation traces from Hugging Face...")
+def download_huggingface_web_agent_traces(allow_download: bool = True) -> List[Dict[str, Any]]:
+    """Loads (and optionally checksum-verified downloads) HF Lumos web agent traces."""
+    print(f"\n[3/5] Loading web agent deliberation traces from Hugging Face...")
     HF_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    local_path = HF_DATA_DIR / "lumos_web_agent_plan_iterative.jsonl"
+    rel_path = "data/external/huggingface/lumos_web_agent_plan_iterative.jsonl"
+    local_path = BASE_DIR / rel_path
     agent_sessions = []
 
-    if not local_path.exists():
-        try:
-            print("      Fetching Hugging Face: ai2lumos/lumos_web_agent_plan_iterative...")
-            req = urllib.request.Request(HF_LUMOS_URL, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-            with urllib.request.urlopen(req, timeout=25) as resp:
-                content = resp.read().decode("utf-8")
-            with open(local_path, "w", encoding="utf-8") as f:
-                f.write(content)
-        except Exception as e:
-            print(f"      Warning: Failed to fetch Hugging Face web agent traces: {e}")
-
-    if local_path.exists():
+    if _ensure_external_file(rel_path, allow_download=allow_download):
         try:
             with open(local_path, "r", encoding="utf-8") as f:
                 lines = f.readlines()

@@ -42,3 +42,7 @@ Thumbs.db
 
 # Raw real-trace captures (split into data/real/dev/ and data/real/test/)
 data/real/raw/
+
+# External reference corpora (~40 MB); fetch via scripts/download_external_data.py
+# Checksums are pinned in data/external_manifest.json
+data/external/
