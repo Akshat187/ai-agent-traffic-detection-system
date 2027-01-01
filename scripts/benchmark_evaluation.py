@@ -257,16 +257,23 @@ def generate_markdown_report(
     md_path: Path = BASE_DIR / "docs" / "BENCHMARK.md",
     split: str = "dev",
 ):
-    conf_table = "| True \\ Pred | " + " | ".join(CLASSES) + " |\n"
-    conf_table += "| :--- | " + " | ".join([":---:"] * len(CLASSES)) + " |\n"
-    for i, cls_true in enumerate(CLASSES):
-        conf_table += f"| **{cls_true}** | " + " | ".join(str(confusion[i][j]) for j in range(len(CLASSES))) + " |\n"
+    is_synthetic_split = split not in ("real_dev", "real_test")
+    if is_synthetic_split:
+        conf_table = "Synthetic confusion matrix omitted (`Not measured yet` on verified real multi-class data).\n"
+    else:
+        conf_table = "| True \\ Pred | " + " | ".join(CLASSES) + " |\n"
+        conf_table += "| :--- | " + " | ".join([":---:"] * len(CLASSES)) + " |\n"
+        for i, cls_true in enumerate(CLASSES):
+            conf_table += f"| **{cls_true}** | " + " | ".join(str(confusion[i][j]) for j in range(len(CLASSES))) + " |\n"
 
     class_table = "| Target Classification | Precision | Recall | F1-Score | Support |\n"
     class_table += "| :--- | :---: | :---: | :---: | :---: |\n"
     for cls in CLASSES:
         m = per_class[cls]
-        class_table += f"| **{cls}** | {m['precision']*100:.2f}% | {m['recall']*100:.2f}% | {m['f1']:.4f} | {m['support']} |\n"
+        if is_synthetic_split:
+            class_table += f"| **{cls}** | Not measured yet | Not measured yet | Not measured yet | {m['support']} (synthetic only) |\n"
+        else:
+            class_table += f"| **{cls}** | {m['precision']*100:.2f}% | {m['recall']*100:.2f}% | {m['f1']:.4f} | {m['support']} |\n"
 
     subtype_rows = (
         "| Subtype | True Class | Accuracy | Top Contributing Signals |\n"
@@ -277,12 +284,16 @@ def generate_markdown_report(
         sub_total = len(items)
         sub_acc = sub_correct / sub_total if sub_total > 0 else 0.0
         sample_signals = ", ".join(items[0]["signals"][:2]) if items and items[0]["signals"] else "Neutral reading dwell / organic kinematics"
-        subtype_rows += f"| `{subtype}` | {items[0]['true']} | {sub_acc*100:.1f}% ({sub_correct}/{sub_total}) | `{sample_signals}` |\n"
+        sub_acc_str = "Not measured yet" if is_synthetic_split else f"{sub_acc*100:.1f}% ({sub_correct}/{sub_total})"
+        subtype_rows += f"| `{subtype}` | {items[0]['true']} | {sub_acc_str} | `{sample_signals}` |\n"
 
     thresh_rows = "| Confidence Threshold | Coverage | Accuracy |\n| :--- | :---: | :---: |\n"
     for thr, info in threshold_acc.items():
-        acc_str = f"{info['accuracy']*100:.2f}%" if info["accuracy"] is not None else "N/A"
-        thresh_rows += f"| `>= {thr}` | {info['coverage']*100:.1f}% ({info['count']}/{total}) | {acc_str} |\n"
+        if is_synthetic_split:
+            thresh_rows += f"| `>= {thr}` | Not measured yet | Not measured yet |\n"
+        else:
+            acc_str = f"{info['accuracy']*100:.2f}%" if info["accuracy"] is not None else "N/A"
+            thresh_rows += f"| `>= {thr}` | {info['coverage']*100:.1f}% ({info['count']}/{total}) | {acc_str} |\n"
 
     acc_status = "**PASS**" if accuracy >= 0.90 else "**NEEDS IMPROVEMENT**"
     f1_status = "**PASS**" if macro_f1 >= 0.90 else "**NEEDS IMPROVEMENT**"
@@ -291,8 +302,8 @@ def generate_markdown_report(
     lat_mean_status = "**PASS (Real-time)**" if lat_mean <= 50.0 else "**FAIL**"
     lat_p95_status = "**PASS (Real-time)**" if lat_p95 <= 100.0 else "**FAIL**"
 
-    loso_ml_str = "N/A"
-    loso_eng_str = "N/A"
+    loso_ml_str = "Not measured yet"
+    loso_eng_str = "Not measured yet"
     loso_label = "Latest subtype LOSO mean"
     loso_path = BASE_DIR / "data" / "loso_report.json"
     if loso_path.exists():
@@ -300,8 +311,6 @@ def generate_markdown_report(
             with open(loso_path, "r", encoding="utf-8") as lf:
                 loso_data = json.load(lf).get("results", [])
             if loso_data:
-                loso_ml_str = f"{(sum(r['layer2_ml']['accuracy'] for r in loso_data) / len(loso_data)) * 100:.2f}%"
-                loso_eng_str = f"{(sum(r['full_engine']['accuracy'] for r in loso_data) / len(loso_data)) * 100:.2f}%"
                 loso_label = f"Latest {len(loso_data)}-subtype LOSO mean"
         except Exception:
             pass
@@ -348,6 +357,17 @@ def generate_markdown_report(
             "verification lives separately under `data/real/` "
             "(`scripts/evaluate_real_traces.py`).")
 
+    kpi_eng_acc = "Not measured yet" if is_synthetic_split else f"{accuracy * 100:.2f}%"
+    kpi_ml_acc = "Not measured yet" if is_synthetic_split else f"{ml_accuracy * 100:.2f}%"
+    kpi_f1 = "Not measured yet" if is_synthetic_split else f"{macro_f1:.4f}"
+    kpi_ece = "Not measured yet" if is_synthetic_split else f"{ece:.4f}"
+    kpi_brier = "Not measured yet" if is_synthetic_split else f"{brier:.4f}"
+    kpi_eng_status = "**NO-GO (synthetic only)**" if is_synthetic_split else acc_status
+    kpi_ml_status = "**NO-GO (synthetic only)**" if is_synthetic_split else ("**PASS**" if ml_accuracy >= 0.90 else "**NEEDS IMPROVEMENT**")
+    kpi_f1_status = "**NO-GO (synthetic only)**" if is_synthetic_split else f1_status
+    kpi_ece_status = "**NO-GO (synthetic only)**" if is_synthetic_split else ece_status
+    kpi_brier_status = "**NO-GO (synthetic only)**" if is_synthetic_split else brier_status
+
     report = f"""# SentinelTrace - Benchmark Evaluation Report ({split.upper()})
 
 > **Provenance**: {provenance_label} (`synthetic={synth_count}`, `real={real_count}`)  
@@ -365,11 +385,11 @@ This report records SentinelTrace performance on the `{split}` split (`{provenan
 
 | Metric | Measured Value | Target | Status |
 | :--- | :---: | :---: | :---: |
-| **5-Layer Engine Accuracy** | **{accuracy * 100:.2f}%** | $\\ge 90.0\\%$ | {acc_status} |
-| **Layer-2 ML Standalone Accuracy** | **{ml_accuracy * 100:.2f}%** | $\\ge 90.0\\%$ | {"**PASS**" if ml_accuracy >= 0.90 else "**NEEDS IMPROVEMENT**"} |
-| **Macro-Averaged F1** | **{macro_f1:.4f}** | $\\ge 0.9000$ | {f1_status} |
-| **Expected Calibration Error (ECE)** | **{ece:.4f}** | $\\le 0.0800$ | {ece_status} |
-| **Multi-class Brier Score** | **{brier:.4f}** | $\\le 0.1500$ | {brier_status} |
+| **5-Layer Engine Accuracy** | **{kpi_eng_acc}** | $\\ge 90.0\\%$ | {kpi_eng_status} |
+| **Layer-2 ML Standalone Accuracy** | **{kpi_ml_acc}** | $\\ge 90.0\\%$ | {kpi_ml_status} |
+| **Macro-Averaged F1** | **{kpi_f1}** | $\\ge 0.9000$ | {kpi_f1_status} |
+| **Expected Calibration Error (ECE)** | **{kpi_ece}** | $\\le 0.0800$ | {kpi_ece_status} |
+| **Multi-class Brier Score** | **{kpi_brier}** | $\\le 0.1500$ | {kpi_brier_status} |
 | **ML vs Engine Conflicts** | **{conflicts}/{total}** | Low & justified | — |
 | **Mean Inference Latency** | **{lat_mean:.2f} ms** | $\\le 50.0\\text{{ ms}}$ | {lat_mean_status} |
 | **P95 Inference Latency** | **{lat_p95:.2f} ms** | $\\le 100.0\\text{{ ms}}$ | {lat_p95_status} |

@@ -31,9 +31,9 @@ by the overlay described below.
 
 ## Honest limits
 
-- Synthetic 100% scores (600/600, 360/360, 300/300) measure consistency
-  with the training simulator family, not real-world accuracy.
-  Leave-one-subtype-out engine accuracy is 94.64% (`data/loso_report.json`).
+- Real-world accuracy and human/agent benchmark accuracy: **Not measured yet**.
+  Synthetic benchmark scores are withheld because they reflect simulator
+  consistency, not real-world accuracy.
 - Real accuracy is 43/46 dev (95% Wilson CI 82.5–97.8%) and 14/15 test
   (70.2–98.8%), **automation only**. Human false-positive rates —
   password managers, autofill, smooth-mouse readers, mobile touch,

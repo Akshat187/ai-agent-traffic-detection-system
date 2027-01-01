@@ -15,12 +15,12 @@ Dev-split and `data/benchmarks/` synthetic traces are marked `is_synthetic=True`
 
 | Metric | Measured Value | Target | Status |
 | :--- | :---: | :---: | :---: |
-| **5-Layer Engine Accuracy** | **100.00%** | $\ge 90.0\%$ | **PASS** |
-| **Layer-2 ML Standalone Accuracy** | **97.78%** | $\ge 90.0\%$ | **PASS** |
-| **Macro-Averaged F1** | **1.0000** | $\ge 0.9000$ | **PASS** |
-| **Expected Calibration Error (ECE)** | **0.0170** | $\le 0.0800$ | **PASS (Calibrated)** |
-| **Multi-class Brier Score** | **0.0321** | $\le 0.1500$ | **PASS (Optimal)** |
-| **ML vs Engine Conflicts** | **8/360** | Low & justified | — |
+| **5-Layer Engine Accuracy** | **Not measured yet** | $\ge 90.0\%$ | **NO-GO (synthetic only)** |
+| **Layer-2 ML Standalone Accuracy** | **Not measured yet** | $\ge 90.0\%$ | **NO-GO (synthetic only)** |
+| **Macro-Averaged F1** | **Not measured yet** | $\ge 0.9000$ | **NO-GO (synthetic only)** |
+| **Expected Calibration Error (ECE)** | **Not measured yet** | $\le 0.0800$ | **NO-GO (synthetic only)** |
+| **Multi-class Brier Score** | **Not measured yet** | $\le 0.1500$ | **NO-GO (synthetic only)** |
+| **ML vs Engine Conflicts** | **Not measured yet** | Low & justified | — |
 | **Mean Inference Latency** | **18.17 ms** | $\le 50.0\text{ ms}$ | **PASS (Real-time)** |
 | **P95 Inference Latency** | **28.57 ms** | $\le 100.0\text{ ms}$ | **PASS (Real-time)** |
 
@@ -32,28 +32,24 @@ Dev-split and `data/benchmarks/` synthetic traces are marked `is_synthetic=True`
 
 | Target Classification | Precision | Recall | F1-Score | Support |
 | :--- | :---: | :---: | :---: | :---: |
-| **HUMAN** | 100.00% | 100.00% | 1.0000 | 120 |
-| **TRADITIONAL_AUTOMATION** | 100.00% | 100.00% | 1.0000 | 120 |
-| **AGENTIC_AI** | 100.00% | 100.00% | 1.0000 | 120 |
+| **HUMAN** | Not measured yet | Not measured yet | Not measured yet | 0 verified real |
+| **TRADITIONAL_AUTOMATION** | Not measured yet | Not measured yet | Not measured yet | 120 (synthetic only) |
+| **AGENTIC_AI** | Not measured yet | Not measured yet | Not measured yet | 0 verified real |
 
 
 ### Confusion Matrix
 
-| True \ Pred | HUMAN | TRADITIONAL_AUTOMATION | AGENTIC_AI |
-| :--- | :---: | :---: | :---: |
-| **HUMAN** | 120 | 0 | 0 |
-| **TRADITIONAL_AUTOMATION** | 0 | 120 | 0 |
-| **AGENTIC_AI** | 0 | 0 | 120 |
+Synthetic confusion matrix omitted (`Not measured yet` on verified real multi-class data).
 
 
 ### Accuracy by Confidence Threshold (Layer-2 Calibrated Probabilities)
 
 | Confidence Threshold | Coverage | Accuracy |
 | :--- | :---: | :---: |
-| `>= 0.50` | 100.0% (360/360) | 97.78% |
-| `>= 0.70` | 98.9% (356/360) | 98.60% |
-| `>= 0.85` | 98.6% (355/360) | 98.87% |
-| `>= 0.90` | 98.3% (354/360) | 99.15% |
+| `>= 0.50` | Not measured yet | Not measured yet |
+| `>= 0.70` | Not measured yet | Not measured yet |
+| `>= 0.85` | Not measured yet | Not measured yet |
+| `>= 0.90` | Not measured yet | Not measured yet |
 
 
 ---
@@ -62,24 +58,24 @@ Dev-split and `data/benchmarks/` synthetic traces are marked `is_synthetic=True`
 
 | Subtype | True Class | Accuracy | Top Contributing Signals |
 | :--- | :---: | :---: | :--- |
-| `browsing_human` | HUMAN | 100.0% (14/14) | `Neutral reading dwell / organic kinematics` |
-| `copy_paste_filler` | HUMAN | 100.0% (13/13) | `Neutral reading dwell / organic kinematics` |
-| `deterministic` | TRADITIONAL_AUTOMATION | 100.0% (24/24) | `Artificial coordinate jitter detected (target decel: 1.00, micro-corrections: 0) — evasive bot spoofing human tremor, Synthetic uniform typing cadence (CV: 0.035, hold: 14ms) — characteristic of automation` |
-| `dom_agent` | AGENTIC_AI | 100.0% (30/30) | `Agentic behavior profile: autonomous goal-directed navigation, planning pause cadence, and context-dependent action selection, Goal-directed deliberation pauses (80% of session time, LLM gap ratio: 80%) — agentic planning signature` |
-| `evasive` | TRADITIONAL_AUTOMATION | 100.0% (24/24) | `Artificial coordinate jitter detected (target decel: 0.51, micro-corrections: 2) — evasive bot spoofing human tremor, Deterministic scripted behavior signature: uniform timing, predictable sequence` |
-| `fast_agent` | AGENTIC_AI | 100.0% (30/30) | `Abnormally linear mouse trajectory (straightness: 0.99) — consistent with scripted automation, Agentic behavior profile: autonomous goal-directed navigation, planning pause cadence, and context-dependent action selection` |
-| `fast_power_user` | HUMAN | 100.0% (13/13) | `Behavioral anomaly: Sub-50ms reaction time beyond human perceptual limits` |
-| `headless_dom` | TRADITIONAL_AUTOMATION | 100.0% (24/24) | `Behavioral anomaly: Abnormally straight trajectory (> 0.95) with zero tremor, Behavioral anomaly: Sub-50ms reaction time beyond human perceptual limits` |
-| `hybrid_agent` | AGENTIC_AI | 100.0% (30/30) | `Abnormally linear mouse trajectory (straightness: 1.00) — consistent with scripted automation, Agentic behavior profile: autonomous goal-directed navigation, planning pause cadence, and context-dependent action selection` |
-| `keyboard_focused` | HUMAN | 100.0% (14/14) | `Neutral reading dwell / organic kinematics` |
-| `mobile_touch` | HUMAN | 100.0% (13/13) | `Neutral reading dwell / organic kinematics` |
-| `organic_mouse` | HUMAN | 100.0% (14/14) | `Neutral reading dwell / organic kinematics` |
-| `prompt_typing` | HUMAN | 100.0% (13/13) | `Neutral reading dwell / organic kinematics` |
-| `randomized` | TRADITIONAL_AUTOMATION | 100.0% (24/24) | `Artificial coordinate jitter detected (target decel: 1.00, micro-corrections: 0) — evasive bot spoofing human tremor, Synthetic uniform typing cadence (CV: 0.066, hold: 19ms) — characteristic of automation` |
-| `slow_network_lag` | HUMAN | 100.0% (13/13) | `Neutral reading dwell / organic kinematics` |
-| `stealth_humanized_bot` | TRADITIONAL_AUTOMATION | 100.0% (24/24) | `Deterministic scripted behavior signature: uniform timing, predictable sequence` |
-| `straight_mouse_human` | HUMAN | 100.0% (13/13) | `Abnormally linear mouse trajectory (straightness: 1.00) — consistent with scripted automation, Behavioral anomaly: Abnormally straight trajectory (> 0.95) with zero tremor` |
-| `trajectory_agent` | AGENTIC_AI | 100.0% (30/30) | `Abnormally linear mouse trajectory (straightness: 0.95) — consistent with scripted automation, Agentic behavior profile: autonomous goal-directed navigation, planning pause cadence, and context-dependent action selection` |
+| `browsing_human` | HUMAN | Not measured yet | `Neutral reading dwell / organic kinematics` |
+| `copy_paste_filler` | HUMAN | Not measured yet | `Neutral reading dwell / organic kinematics` |
+| `deterministic` | TRADITIONAL_AUTOMATION | Not measured yet | `Artificial coordinate jitter detected (target decel: 1.00, micro-corrections: 0) — evasive bot spoofing human tremor, Synthetic uniform typing cadence (CV: 0.035, hold: 14ms) — characteristic of automation` |
+| `dom_agent` | AGENTIC_AI | Not measured yet | `Agentic behavior profile: autonomous goal-directed navigation, planning pause cadence, and context-dependent action selection, Goal-directed deliberation pauses (80% of session time, LLM gap ratio: 80%) — agentic planning signature` |
+| `evasive` | TRADITIONAL_AUTOMATION | Not measured yet | `Artificial coordinate jitter detected (target decel: 0.51, micro-corrections: 2) — evasive bot spoofing human tremor, Deterministic scripted behavior signature: uniform timing, predictable sequence` |
+| `fast_agent` | AGENTIC_AI | Not measured yet | `Abnormally linear mouse trajectory (straightness: 0.99) — consistent with scripted automation, Agentic behavior profile: autonomous goal-directed navigation, planning pause cadence, and context-dependent action selection` |
+| `fast_power_user` | HUMAN | Not measured yet | `Behavioral anomaly: Sub-50ms reaction time beyond human perceptual limits` |
+| `headless_dom` | TRADITIONAL_AUTOMATION | Not measured yet | `Behavioral anomaly: Abnormally straight trajectory (> 0.95) with zero tremor, Behavioral anomaly: Sub-50ms reaction time beyond human perceptual limits` |
+| `hybrid_agent` | AGENTIC_AI | Not measured yet | `Abnormally linear mouse trajectory (straightness: 1.00) — consistent with scripted automation, Agentic behavior profile: autonomous goal-directed navigation, planning pause cadence, and context-dependent action selection` |
+| `keyboard_focused` | HUMAN | Not measured yet | `Neutral reading dwell / organic kinematics` |
+| `mobile_touch` | HUMAN | Not measured yet | `Neutral reading dwell / organic kinematics` |
+| `organic_mouse` | HUMAN | Not measured yet | `Neutral reading dwell / organic kinematics` |
+| `prompt_typing` | HUMAN | Not measured yet | `Neutral reading dwell / organic kinematics` |
+| `randomized` | TRADITIONAL_AUTOMATION | Not measured yet | `Artificial coordinate jitter detected (target decel: 1.00, micro-corrections: 0) — evasive bot spoofing human tremor, Synthetic uniform typing cadence (CV: 0.066, hold: 19ms) — characteristic of automation` |
+| `slow_network_lag` | HUMAN | Not measured yet | `Neutral reading dwell / organic kinematics` |
+| `stealth_humanized_bot` | TRADITIONAL_AUTOMATION | Not measured yet | `Deterministic scripted behavior signature: uniform timing, predictable sequence` |
+| `straight_mouse_human` | HUMAN | Not measured yet | `Abnormally linear mouse trajectory (straightness: 1.00) — consistent with scripted automation, Behavioral anomaly: Abnormally straight trajectory (> 0.95) with zero tremor` |
+| `trajectory_agent` | AGENTIC_AI | Not measured yet | `Abnormally linear mouse trajectory (straightness: 0.95) — consistent with scripted automation, Agentic behavior profile: autonomous goal-directed navigation, planning pause cadence, and context-dependent action selection` |
 
 
 ---
@@ -95,7 +91,7 @@ Dev-split and `data/benchmarks/` synthetic traces are marked `is_synthetic=True`
 | +Vetted 50 features (`ExtraTrees`) milestone | **93.48% (43/46)** (`data/real/dev`) | **93.48% (43/46)** | Historical milestone before later stealth-humaniser fixes. Train/eval visitor and exact feature-vector overlap audited by `scripts/check_leakage.py` (incl. `data/benchmarks/` vs training); real captures are Playwright/Selenium/UC (10 runners × 3 tasks) |
 | Later detection fixes (current README figure) | — | **97.83% (45/46)** (`data/real/dev`) | Current 5-layer result after diluted synthetic-input / ghost-cursor handling; still automation-only, not real-human accuracy. |
 | Frozen real bots (`data/real/test`) | **93.33% (14/15)** | **93.33% (14/15)** | SHA-256 frozen split across all 10 automation runners (`TRADITIONAL_AUTOMATION` only, small n) |
-| Latest 18-subtype LOSO mean (`data/loso_report.json`) | **89.14%** | **94.64%** | Evaluated strictly holding out each behavioral subtype during training |
+| Latest 18-subtype LOSO mean (`data/loso_report.json`) | **Not measured yet** | **Not measured yet** | Synthetic simulator LOSO scores withheld; real multi-class evaluation pending |
 
 > **Honest Dataset Limitation**: Persistent `data/real/dev/` (`46` traces) and frozen `data/real/test/` (`15` traces) contain verified real browser automation (`TRADITIONAL_AUTOMATION`) captures across 10 frameworks. No verified real-human traces exist yet, so human false-positive rates are unmeasured; IRB/study-consented `/visitor/study` human volunteers (`VERIFIED`) and live third-party `AGENTIC_AI` browser captures (requiring external LLM API keys) remain open collection tracks. See `DATASET.md`.
 
