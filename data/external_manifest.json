@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "generated_from_commit": "54fead7bc646cc91186c59f405de2db2289ed85c",
+  "file_count": 19,
+  "total_bytes": 40194093,
+  "line_endings": "lf",
+  "note": "Canonical LF byte sizes and SHA-256 checksums of the 19 external reference files previously tracked under data/external/. Opt-in reference data only; not approved for production Human/Bot/Agent training. Fetch via `python scripts/download_external_data.py`.",
+  "files": [
+    {
+      "path": "data/external/balabit_human/user12_session_2144641057.csv",
+      "bytes": 1349384,
+      "sha256": "a012c3f96ec71505da6a55afdf14b318658d394663dd8ae4931df2f0a2508297",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user12/session_2144641057"
+    },
+    {
+      "path": "data/external/balabit_human/user12_session_5265929106.csv",
+      "bytes": 1443810,
+      "sha256": "a839aaf0a883dc0f144f07f274628195523c5c9c70fa45285c25bfc93fd041c2",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user12/session_5265929106"
+    },
+    {
+      "path": "data/external/balabit_human/user12_session_5815391283.csv",
+      "bytes": 2132326,
+      "sha256": "6642993ba1ab7c632d2c1bd91460555b98f7bdd83446b67c152576c0eb94fd6e",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user12/session_5815391283"
+    },
+    {
+      "path": "data/external/balabit_human/user12_session_7409188284.csv",
+      "bytes": 1448573,
+      "sha256": "4a98bf373e73bfa8bd3230b4f4f11159c46937d1b2ba481611425d1492e29709",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user12/session_7409188284"
+    },
+    {
+      "path": "data/external/balabit_human/user12_session_8872593360.csv",
+      "bytes": 1490211,
+      "sha256": "4c8f6e9a4e777aea08000e7d06d58f882303ccb7c123ce4e3a5855976b50704e",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user12/session_8872593360"
+    },
+    {
+      "path": "data/external/balabit_human/user12_session_9031593624.csv",
+      "bytes": 1768148,
+      "sha256": "50587068e92e8dcefc4e3476a997eb0d1c94df75fee729bb70bd2a2aa61140b0",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user12/session_9031593624"
+    },
+    {
+      "path": "data/external/balabit_human/user12_session_9838420452.csv",
+      "bytes": 1334882,
+      "sha256": "88d10674db8062d457f2621a6f4e3bbb5a8a180885ddc3a3643a80545f798f6f",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user12/session_9838420452"
+    },
+    {
+      "path": "data/external/balabit_human/user7_session_0041905381.csv",
+      "bytes": 3668859,
+      "sha256": "bb911158d9e874bdf7bd25a5eaccdfd2c2ced028b9730ce18c95d85b31fecd72",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user7/session_0041905381"
+    },
+    {
+      "path": "data/external/balabit_human/user7_session_1060325796.csv",
+      "bytes": 1919975,
+      "sha256": "04a3b445da8966cda70671f205bcf5e1be5e47519bbd9dfdfcd951a593536c2b",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user7/session_1060325796"
+    },
+    {
+      "path": "data/external/balabit_human/user7_session_3320405034.csv",
+      "bytes": 3062206,
+      "sha256": "590fde3cd0fb7697f788ce33e42bc9027cca1033063321b0bf907a185573d7de",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user7/session_3320405034"
+    },
+    {
+      "path": "data/external/balabit_human/user7_session_3826583375.csv",
+      "bytes": 2607021,
+      "sha256": "6a729790e04d4eae795cb8e58f468bd63d0af395cbd4cb0a14086dbc99836190",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user7/session_3826583375"
+    },
+    {
+      "path": "data/external/balabit_human/user7_session_6668463071.csv",
+      "bytes": 2394217,
+      "sha256": "6305f714d53115db6de32d72293e0b4d419d605cc1422e7f9567d5b434222984",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user7/session_6668463071"
+    },
+    {
+      "path": "data/external/balabit_human/user9_session_0335985747.csv",
+      "bytes": 2399238,
+      "sha256": "9b77e134f4a1c65fd6481b5a249d923c7262276331e1a9ec64a8f54ff6391097",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user9/session_0335985747"
+    },
+    {
+      "path": "data/external/balabit_human/user9_session_3390119815.csv",
+      "bytes": 2561100,
+      "sha256": "3ad34c232bf86a2a02dd769f6dce33ae00b1042dd1529c07efc5b2321d408813",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user9/session_3390119815"
+    },
+    {
+      "path": "data/external/balabit_human/user9_session_3879637058.csv",
+      "bytes": 3214160,
+      "sha256": "e71d86701bff22e63db29e4e2c14251b9c9b4b01e93145a1bfe25535e96862df",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user9/session_3879637058"
+    },
+    {
+      "path": "data/external/balabit_human/user9_session_4373781904.csv",
+      "bytes": 2509144,
+      "sha256": "d117da3b16c8c097814aa3bd70d58d5e85ce3ea61c29135a2b21fdfe7d086400",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user9/session_4373781904"
+    },
+    {
+      "path": "data/external/balabit_human/user9_session_5155383252.csv",
+      "bytes": 2638303,
+      "sha256": "66698bcc6026214fe08fe1c491a7f65e15d5733a8559930c2da2083d4bdde51d",
+      "source": "balabit_mouse_dynamics",
+      "url": "https://raw.githubusercontent.com/balabit/Mouse-Dynamics-Challenge/master/training_files/user9/session_5155383252"
+    },
+    {
+      "path": "data/external/huggingface/keystroke_processed.csv",
+      "bytes": 250000,
+      "sha256": "ecc4072a4fc7114952734b049e4fb5029c1ec12e7d714c50d09e25914aa546d5",
+      "source": "huggingface_keystroke_processed",
+      "url": "https://huggingface.co/datasets/dishamodi/Keystroke_Processed/resolve/main/keystroke_processed_data.csv",
+      "max_bytes": 250000
+    },
+    {
+      "path": "data/external/huggingface/lumos_web_agent_plan_iterative.jsonl",
+      "bytes": 2002536,
+      "sha256": "683a5764a2a2a2e4764f2f697f1786b404c2106d0d1728667dc39ba834846324",
+      "source": "huggingface_lumos_web_agent",
+      "url": "https://huggingface.co/datasets/ai2lumos/lumos_web_agent_plan_iterative/raw/main/lumos_web_agent_plan_iterative.jsonl"
+    }
+  ]
+}

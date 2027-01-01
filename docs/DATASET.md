@@ -13,7 +13,7 @@ on `main` (`fde0e94`).
 | `data/test/` | 300 | 100/class | Frozen (SHA-256 manifest, 301 files incl. metadata); **subset of `data/benchmarks/`** (300/300 session overlap), raw files retain legacy labels; effective provenance corrected by `data/test_provenance_overlay.json` (frozen files/hashes not rewritten) |
 | `data/real/dev/` | 46 | Traditional Automation only, 10 runners | Real browser captures, no anomalies found |
 | `data/real/test/` | 15 | Traditional Automation only, 10 runners | Frozen real captures |
-| `data/external/` | Balabit mouse CSVs, HF keystroke/Lumos | Human/agent reference data, opt-in training only (`--include-external`) |
+| `data/external/` | Balabit mouse CSVs, HF keystroke/Lumos (~40 MB) | Gitignored; checksum-pinned in `data/external_manifest.json`; fetch via `python scripts/download_external_data.py` (opt-in reference only, `--include-external`) |
 
 Training (`scripts/train_model.py`) uses procedural simulator sessions
 with seeds 1,000,000–9,999,999, disjoint from benchmark item seeds

@@ -196,7 +196,7 @@ def visitor_grouped_3way_split(
 
 
 def load_external_empirical_dataset(clf: BehavioralClassifier) -> List[Tuple[List[float], str, str]]:
-    """Loads real empirical datasets from data/external/ (Balabit, HF Keystrokes, HF Lumos)."""
+    """Loads verified local datasets from data/external/ (no implicit network download)."""
     ext_samples: List[Tuple[List[float], str, str]] = []
     try:
         from scripts.download_and_train import (
@@ -209,7 +209,7 @@ def load_external_empirical_dataset(clf: BehavioralClassifier) -> List[Tuple[Lis
             download_huggingface_keystrokes,
             download_huggingface_web_agent_traces,
         ):
-            for s in loader():
+            for s in loader(allow_download=False):
                 try:
                     lbl = s.get("ground_truth_label")
                     if lbl not in ("HUMAN", "TRADITIONAL_AUTOMATION", "AGENTIC_AI"):
