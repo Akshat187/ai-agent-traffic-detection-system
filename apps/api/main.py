@@ -918,6 +918,7 @@ app.include_router(gate.router)
 # review additions as security-sensitive changes.
 _SDK_SCRIPT_ALLOWED_ORIGINS = frozenset({
     "https://fogrescue-akshat.centralindia.cloudapp.azure.com",
+    "https://muhurat.amplify.app",
     "https://sentineltrace.4.188.117.135.sslip.io",
 })
 _SDK_SCRIPT_BASE_HEADERS = {
