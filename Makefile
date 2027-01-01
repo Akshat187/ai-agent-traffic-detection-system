@@ -55,7 +55,7 @@ prune:
 	$(PYTHON) scripts/prune_telemetry.py --ttl-days 14
 
 seed:
-	$(PYTHON) demo_seed.py
+	$(PYTHON) scripts/demo_seed.py
 
 train:
 	$(PYTHON) scripts/train_model.py --output models/behavioral_v1.2.joblib
@@ -67,4 +67,4 @@ evaluate:
 	$(PYTHON) -m $(PYTEST) tests/test_detection.py -v
 
 demo:
-	$(PYTHON) demo_seed.py
+	$(PYTHON) scripts/demo_seed.py

@@ -384,7 +384,8 @@ def main():
     print(f"\nSelected feature group: {best_group['feature_group']} ({len(chosen_features)} features)")
 
     comparison = run_model_comparison(dev_traces, real_dev_traces, chosen_features)
-    out = BASE_DIR / "data" / "model_comparison_report.json"
+    out = BASE_DIR / "data" / "reports" / "model_comparison_report.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", encoding="utf-8") as fp:
         json.dump({
             "feature_ablation": ablation,

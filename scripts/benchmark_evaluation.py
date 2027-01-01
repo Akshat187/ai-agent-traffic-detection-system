@@ -305,7 +305,7 @@ def generate_markdown_report(
     loso_ml_str = "Not measured yet"
     loso_eng_str = "Not measured yet"
     loso_label = "Latest subtype LOSO mean"
-    loso_path = BASE_DIR / "data" / "loso_report.json"
+    loso_path = BASE_DIR / "data" / "reports" / "loso_report.json"
     if loso_path.exists():
         try:
             with open(loso_path, "r", encoding="utf-8") as lf:
@@ -317,7 +317,7 @@ def generate_markdown_report(
 
     real_dev_str = "N/A"
     real_test_str = "N/A"
-    research_path = BASE_DIR / "data" / "research_evaluation_report.json"
+    research_path = BASE_DIR / "data" / "reports" / "research_evaluation_report.json"
     if research_path.exists():
         try:
             with open(research_path, "r", encoding="utf-8") as rf:
@@ -428,7 +428,7 @@ This report records SentinelTrace performance on the `{split}` split (`{provenan
 | Pre-fix 26-feature baseline (`RandomForest`) | 56.25% (initial real dev) / 37.50% (`ExtraTrees` 26f) | — | Zero real-data generalization due to raw kinematic/timing simulator artifacts |
 | +Vetted 50 features (`ExtraTrees`) | **{real_dev_str}** (`data/real/dev`) | **{real_dev_str}** | Train/eval visitor and exact feature-vector overlap audited by `scripts/check_leakage.py` (incl. `data/benchmarks/` vs training); real captures are Playwright/Selenium/UC (10 runners × 3 tasks) |
 | Frozen real bots (`data/real/test`) | **{real_test_str}** | **{real_test_str}** | SHA-256 frozen split across all 10 automation runners (`TRADITIONAL_AUTOMATION` only, small n) |
-| {loso_label} (`data/loso_report.json`) | **{loso_ml_str}** | **{loso_eng_str}** | Evaluated strictly holding out each behavioral subtype during training |
+| {loso_label} (`data/reports/loso_report.json`) | **{loso_ml_str}** | **{loso_eng_str}** | Evaluated strictly holding out each behavioral subtype during training |
 
 > **Honest Dataset Limitation**: Persistent `data/real/dev/` (`46` traces) and frozen `data/real/test/` (`15` traces) contain verified real browser automation (`TRADITIONAL_AUTOMATION`) captures across 10 frameworks. No verified real-human traces exist yet, so human false-positive rates are unmeasured; IRB/study-consented `/visitor/study` human volunteers (`VERIFIED`) and live third-party `AGENTIC_AI` browser captures (requiring external LLM API keys) remain open collection tracks. See `docs/DATASET.md`.
 

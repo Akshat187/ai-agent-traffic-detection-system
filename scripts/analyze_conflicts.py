@@ -80,7 +80,7 @@ def analyze_split(engine: DecisionEngine, traces: List[Dict[str, Any]], split_na
 
 def main():
     parser = argparse.ArgumentParser(description="Analyze ML vs Rule/Anomaly/Replay/Context conflicts on dev splits.")
-    parser.add_argument("--json-out", type=Path, default=BASE_DIR / "data" / "conflict_analysis_dev.json")
+    parser.add_argument("--json-out", type=Path, default=BASE_DIR / "data" / "reports" / "conflict_analysis_dev.json")
     args = parser.parse_args()
 
     assert_not_frozen_test(DEV_DIR, action="analyze conflicts on")

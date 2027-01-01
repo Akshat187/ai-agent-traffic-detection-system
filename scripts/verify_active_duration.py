@@ -17,7 +17,7 @@ Test 3: Two-payload differentiation
 import sys, os, json
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 os.chdir(str(BASE_DIR))
 

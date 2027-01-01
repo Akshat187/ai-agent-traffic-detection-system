@@ -72,7 +72,7 @@ jobs:
 
     - name: Seed Demo & Validate DB Pipeline
       run: |
-        python demo_seed.py
+        python scripts/demo_seed.py
 
   windows-subprocess:
     runs-on: windows-latest

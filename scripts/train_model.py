@@ -260,7 +260,7 @@ def train_and_persist(
     _save_artifact(artifact, output_path)
 
     # Persist honest training summary alongside artifact (zero dev/test leakage)
-    summary_path = BASE_DIR / "data" / "model_training_summary.json"
+    summary_path = BASE_DIR / "data" / "reports" / "model_training_summary.json"
     summary_payload = {
         "model_name": model_name,
         "model_version": MODEL_VERSION,
