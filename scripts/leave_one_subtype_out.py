@@ -211,7 +211,7 @@ def run_loso_for_subtype(
 
 def run_leave_one_subtype_out(
     subtypes: List[str] = None,
-    output_path: Path = BASE_DIR / "data" / "loso_report.json",
+    output_path: Path = BASE_DIR / "data" / "reports" / "loso_report.json",
     include_real_dev: bool = True,
     include_external: bool = False,
 ) -> Dict[str, Any]:
@@ -290,7 +290,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--output",
         type=Path,
-        default=BASE_DIR / "data" / "loso_report.json",
+        default=BASE_DIR / "data" / "reports" / "loso_report.json",
         help="Output JSON report path.",
     )
     parser.add_argument(

@@ -630,7 +630,7 @@ def generate_research_markdown(report: Dict[str, Any], md_path: Path) -> None:
 def run_full_research_evaluation(
     include_test: bool = True,
     loso_all_subtypes: bool = True,
-    output_path: Optional[Path] = BASE_DIR / "data" / "research_evaluation_report.json",
+    output_path: Optional[Path] = BASE_DIR / "data" / "reports" / "research_evaluation_report.json",
     markdown_path: Optional[Path] = BASE_DIR / "docs" / "RESEARCH_EVALUATION.md",
 ) -> Dict[str, Any]:
     """Executes all 4 research evaluation tracks without mutating frozen test splits."""
@@ -664,7 +664,7 @@ def run_full_research_evaluation(
     subtypes_target = sorted({extract_subtype(t) for t in dev_traces}) if loso_all_subtypes else None
     loso_report = run_leave_one_subtype_out(
         subtypes=subtypes_target,
-        output_path=BASE_DIR / "data" / "loso_report.json",
+        output_path=BASE_DIR / "data" / "reports" / "loso_report.json",
         include_real_dev=False,
         include_external=False,
     )
@@ -705,7 +705,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run full SentinelTrace research evaluation suite.")
     parser.add_argument("--dev-only", action="store_true", help="Skip frozen data/test and data/real/test.")
     parser.add_argument("--quick-loso", action="store_true", help="Run default 3 LOSO subtypes instead of all dev subtypes.")
-    parser.add_argument("--output", type=Path, default=BASE_DIR / "data" / "research_evaluation_report.json")
+    parser.add_argument("--output", type=Path, default=BASE_DIR / "data" / "reports" / "research_evaluation_report.json")
     parser.add_argument("--markdown", type=Path, default=BASE_DIR / "docs" / "RESEARCH_EVALUATION.md")
     args = parser.parse_args()
 

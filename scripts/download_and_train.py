@@ -392,7 +392,8 @@ def train_and_calibrate(X: List[List[float]], y: List[str]):
         for idx, item in enumerate(fi[:7], 1):
             print(f"  {idx}. {item['feature']:<35} Importance: {item['importance']:.4f}")
 
-    checkpoint_file = BASE_DIR / "data" / "model_training_summary.json"
+    checkpoint_file = BASE_DIR / "data" / "reports" / "model_training_summary.json"
+    checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
     with open(checkpoint_file, "w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2)
     print(f"\nTraining summary saved to: {checkpoint_file}")

@@ -91,7 +91,7 @@ Synthetic confusion matrix omitted (`Not measured yet` on verified real multi-cl
 | +Vetted 50 features (`ExtraTrees`) milestone | **93.48% (43/46)** (`data/real/dev`) | **93.48% (43/46)** | Historical milestone before later stealth-humaniser fixes. Train/eval visitor and exact feature-vector overlap audited by `scripts/check_leakage.py` (incl. `data/benchmarks/` vs training); real captures are Playwright/Selenium/UC (10 runners × 3 tasks) |
 | Later detection fixes (current README figure) | — | **97.83% (45/46)** (`data/real/dev`) | Current 5-layer result after diluted synthetic-input / ghost-cursor handling; still automation-only, not real-human accuracy. |
 | Frozen real bots (`data/real/test`) | **93.33% (14/15)** | **93.33% (14/15)** | SHA-256 frozen split across all 10 automation runners (`TRADITIONAL_AUTOMATION` only, small n) |
-| Latest 18-subtype LOSO mean (`data/loso_report.json`) | **Not measured yet** | **Not measured yet** | Synthetic simulator LOSO scores withheld; real multi-class evaluation pending |
+| Latest 18-subtype LOSO mean (`data/reports/loso_report.json`) | **Not measured yet** | **Not measured yet** | Synthetic simulator LOSO scores withheld; real multi-class evaluation pending |
 
 > **Honest Dataset Limitation**: Persistent `data/real/dev/` (`46` traces) and frozen `data/real/test/` (`15` traces) contain verified real browser automation (`TRADITIONAL_AUTOMATION`) captures across 10 frameworks. No verified real-human traces exist yet, so human false-positive rates are unmeasured; IRB/study-consented `/visitor/study` human volunteers (`VERIFIED`) and live third-party `AGENTIC_AI` browser captures (requiring external LLM API keys) remain open collection tracks. See `DATASET.md`.
 
