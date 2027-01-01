@@ -34,7 +34,8 @@ function load(local,session,pathname,opts){
   const fetchImpl=opts.fetch||(async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})}));
   sb.fetch=async(u,o)=>{bodies.push(o.body);payloads.push(JSON.parse(o.body));return fetchImpl(u,o,payloads.length);};
   const attrs={'data-site-id':'site_test','data-flush-timeout-ms':String(opts.timeoutMs||10000),
-               'data-predecessor-await-ms':String(opts.predAwaitMs||3000)};
+               'data-predecessor-await-ms':String(opts.predAwaitMs||3000),
+               'data-presence-flush-ms':String(opts.presenceMs||2000)};
   sb.document={documentElement:{dataset:{}},currentScript:{src:'https://sentinel.example.com/sentinel.js',
     getAttribute:n=>attrs[n]||null},
     body:{dataset:{},appendChild:()=>{}},readyState:'complete',visibilityState:'visible',
@@ -51,7 +52,7 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
   {
     const local=storage({ws_sentinel_consent_site_test:'granted'}), session=storage();
     const {sb,payloads}=load(local,session,'/a');
-    assert(sb.Sentinel.version==='1.4.4','SDK version '+sb.Sentinel.version);
+    assert(sb.Sentinel.version==='1.4.5','SDK version '+sb.Sentinel.version);
     const idA=sb.Sentinel.getSessionId();
     sb.Sentinel.logAction('a');
     sb.history.pushState({},'','/b'); const idB=sb.Sentinel.getSessionId();
@@ -205,6 +206,24 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
     release(); await sleep(50);
     assert(session.getItem('ws_prev_visit_id')===idB,'late ack regressed stored prev');
     assert(session.getItem('ws_pending_prev_visit_id')===null,'acked pending not cleared');
+  }
+  // --- K: final zero-interaction visit persists while tab stays open
+  // (Gate 2 r1s2 replacement 4/5: last /weather visit never sent
+  // because periodic flush required interaction and no exit followed)
+  {
+    const local=storage({ws_sentinel_consent_site_test:'granted'}), session=storage();
+    const {sb,payloads}=load(local,session,'/rights',{presenceMs:50});
+    const idR=sb.Sentinel.getSessionId();
+    sb.history.pushState({},'','/weather'); const idW=sb.Sentinel.getSessionId();
+    await sleep(300); // no interaction, no transition, no pagehide
+    const pw=payloads.find(p=>p.session_id===idW);
+    assert(pw,'final zero-interaction visit not persisted while open');
+    assert(pw.final===false&&pw.previous_visit_id===idR&&pw.chain_status==='complete',
+      'presence chunk chain/final wrong: '+JSON.stringify([pw.final,pw.previous_visit_id,pw.chain_status]));
+    assert(session.getItem('ws_prev_visit_id')===idW,'presence ack stored as prev');
+    const before=payloads.length;
+    await sleep(200);
+    assert(payloads.length===before,'empty presence chunks must stop after ack');
   }
   console.log('SDK_ACK_CHAIN_OK');
 })().catch(e=>{console.error(e);process.exit(1);});
