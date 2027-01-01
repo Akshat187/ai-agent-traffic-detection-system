@@ -1,5 +1,5 @@
 /**
- * Sentinel Behavioral Intelligence SDK — v1.4.4
+ * Sentinel Behavioral Intelligence SDK — v1.4.5
  * Unified, zero-dependency embeddable telemetry collector for AI agent and bot detection.
  *
  * Architecture:
@@ -28,7 +28,7 @@
 (function (window, document) {
   'use strict';
 
-  const SDK_VERSION = '1.4.4';
+  const SDK_VERSION = '1.4.5';
 
   // Guard 1: Only run in top-level context (never in iframes)
   if (window.top !== window.self) return;
@@ -119,6 +119,7 @@
   const JOURNEY_MAX_IDLE_MS = 30 * 60 * 1000; // 30 min tab idle ends journey
   const FLUSH_TIMEOUT_MS = parseInt((currentScript && currentScript.getAttribute('data-flush-timeout-ms')) || '10000', 10) || 10000;
   const PREDECESSOR_AWAIT_MS = parseInt((currentScript && currentScript.getAttribute('data-predecessor-await-ms')) || '3000', 10) || 3000;
+  const PRESENCE_FLUSH_MS = parseInt((currentScript && currentScript.getAttribute('data-presence-flush-ms')) || '2000', 10) || 2000;
 
   function generateId(prefix) {
     return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
@@ -717,6 +718,19 @@
     );
   }
 
+  // A visit that is still current (journey's last visit so far) must
+  // persist promptly, not only on transition/pagehide: a zero-
+  // interaction final visit otherwise never sends while the tab
+  // stays open (Gate 2 r1s2 replacement: 4/5 visits, final missing).
+  function schedulePresenceFlush(visit) {
+    if (!visit || visit.persisted || visit.isFinalized) return;
+    setTimeout(function () {
+      if (visit === currentVisit && !visit.persisted && !visit.isFinalized) {
+        flushTelemetry(visit, false);
+      }
+    }, PRESENCE_FLUSH_MS);
+  }
+
   function scheduleFinalRetry(visit) {
     if (!visit || !visit.isFinalized || visit.finalSettled) return;
     if (visit.retryAttempts >= 3) return;
@@ -799,13 +813,15 @@
     // Zero-interaction final visits DO send an empty final chunk:
     // presence in the journey is real evidence; suppressing it made
     // successors silently skip a visit. Consent still gates all sends.
-    if (!hasInteractionToSend(visit) && !isFinal && !visit.inFlight) return null;
+    // Non-final empty chunk is allowed once as presence for an
+    // unpersisted visit; after ack, empty non-final sends stop.
+    if (!hasInteractionToSend(visit) && !isFinal && !visit.inFlight && visit.persisted) return null;
     if (visit.isSending) return null;
 
     // Assemble new in-flight payload only if not currently waiting to retry an unacknowledged chunk.
     // Retry re-sends the exact same bodyStr with the same seq (idempotent).
     if (!visit.inFlight) {
-      if (!hasInteractionToSend(visit) && !isFinal) return null;
+      if (!hasInteractionToSend(visit) && !isFinal && visit.persisted) return null;
 
       const seq = visit.transmissionSeq;
       const deltaMouse = visit.pendingMouse.splice(0, visit.pendingMouse.length);
@@ -983,6 +999,7 @@
       currentVisit.pendingPreviousVisitId = oldVisit.sessionId;
       currentVisit.chainIncomplete = true; // until ack proves complete
     }
+    schedulePresenceFlush(currentVisit);
   }
 
   // SPA Route Change Interception (pushState / replaceState / popstate)
@@ -1038,7 +1055,7 @@
   // Periodic delta flush every 5 seconds if interaction has occurred or retry is pending
   setInterval(function () {
     if (document.visibilityState === 'visible' && currentVisit) {
-      if (hasInteractionToSend(currentVisit) || currentVisit.inFlight) {
+      if (hasInteractionToSend(currentVisit) || currentVisit.inFlight || !currentVisit.persisted) {
         flushTelemetry(currentVisit, false);
       }
     }
@@ -1128,6 +1145,7 @@
         try { localStorage.setItem(CONSENT_KEYS[i], 'granted'); } catch (_) {}
       }
       attachListeners();
+      schedulePresenceFlush(currentVisit);
     },
 
     declineConsent: function () {
@@ -1187,6 +1205,7 @@
     init: function () {
       if (consentGranted) {
         attachListeners();
+        schedulePresenceFlush(currentVisit);
       } else {
         renderConsentBanner();
       }
