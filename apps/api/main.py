@@ -1624,6 +1624,23 @@ def render_dashboard(
     )
 
 
+@app.get("/gate", response_class=HTMLResponse, tags=["Web"])
+def render_gate(
+    request: Request,
+    admin: AdminPrincipal = Depends(require_admin_page),
+):
+    """Minimal prevention-gate page: status, real dataset, honest accuracy."""
+    return templates.TemplateResponse(
+        request=request,
+        name="gate.html",
+        context={"request": request, "admin_username": admin.username},
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "X-Frame-Options": "SAMEORIGIN",
+        },
+    )
+
+
 @app.get("/visitor", response_class=HTMLResponse, tags=["Web"])
 def render_visitor_home(request: Request):
     """Renders the Meridian interaction suite landing page."""

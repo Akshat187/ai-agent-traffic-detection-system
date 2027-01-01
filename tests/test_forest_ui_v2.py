@@ -19,8 +19,8 @@ def test_forest_css_tokens():
 def test_landing_one_primary_cta_and_trust_line(client):
     res = client.get("/", follow_redirects=False)
     assert res.status_code == 200
-    assert "See the live demo" in res.text
-    assert "How detection works" in res.text
+    assert "shadow-mode gate before booking" in res.text
+    assert "blocks nobody" in res.text
     assert "✓ No typed characters" in res.text and "Human. Script. AI agent." in res.text
     assert "/static/forest.css?v=8" in res.text
 
