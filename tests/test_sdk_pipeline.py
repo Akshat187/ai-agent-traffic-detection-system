@@ -39,11 +39,13 @@ def test_sentinel_script_endpoint(client):
     cors_get = client.get("/sentinel.js", headers={"Origin": unlisted_origin})
     assert cors_get.status_code == 200
     assert cors_get.headers.get("access-control-allow-origin") is None
+    assert cors_get.headers.get("vary") == "Origin"
     spoof_get = client.get(
         "/sentinel.js",
         headers={"Origin": allowed_origin + ".attacker.example"},
     )
     assert spoof_get.headers.get("access-control-allow-origin") is None
+    assert spoof_get.headers.get("vary") == "Origin"
 
     head_resp = client.head("/sentinel.js", headers={"Origin": allowed_origin})
     assert head_resp.status_code == 200
@@ -68,6 +70,7 @@ def test_sentinel_script_endpoint(client):
     )
     assert denied_preflight.status_code == 403
     assert denied_preflight.headers.get("access-control-allow-origin") is None
+    assert denied_preflight.headers.get("vary") == "Origin"
 
 
 def test_site_registration_lifecycle(client, monkeypatch):
