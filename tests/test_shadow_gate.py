@@ -463,6 +463,7 @@ def test_reservation_outcomes_unchanged_under_block_timeout_and_failure(monkeypa
         site_id=site["site_id"],
         predicted_label="TRADITIONAL_AUTOMATION",
         risk_score=98.0,
+        probabilities={"HUMAN": 0.01, "TRADITIONAL_AUTOMATION": 0.98, "AGENTIC_AI": 0.01},
     )
 
     reservations: dict[str, dict] = {}
@@ -890,6 +891,22 @@ def test_invalid_server_probabilities_no_token_and_no_secret_fallback(client, mo
     assert body["failure_reason"] == "invalid_probabilities"
     assert body["decision_token"] is None
     assert body["enforced"] is False
+
+    # Missing probabilities (empty server vector): unavailable, no token (PR #66 parity).
+    sid_missing = _seed_session(
+        site_id=site["site_id"],
+        predicted_label="HUMAN",
+        risk_score=10.0,
+        probabilities={},
+    )
+    body_missing = _eval_with_token(client, site, sid_missing, monkeypatch)
+    assert body_missing["shadow_decision"] == SHADOW_DECISION_UNAVAILABLE
+    assert body_missing["decision_token"] is None
+    assert body_missing["probabilities"] == {}
+    assert body_missing["fallback_used"] is True
+    assert body_missing["failure_reason"] == "missing_probabilities"
+    assert body_missing["enforced"] is False
+    assert body_missing["outcome_unchanged"] is True
 
     # Server evaluator returning explicit empty probabilities must NOT fall through to l2_ml_probabilities
     db = db_module.SessionLocal()

@@ -749,7 +749,9 @@ def evaluate_and_record_shadow_gate(
                 else eval_res.get("l2_ml_probabilities")
             )
             probabilities, prob_error = validate_probabilities(raw_eval_probs)
-            if prob_error == "invalid_probabilities":
+            if prob_error:
+                # Missing or invalid probabilities: unavailable, never a
+                # signed decision token (no fabricated prediction).
                 fallback_used = True
                 failure_reason = prob_error
     elif not clean_sid:
@@ -776,9 +778,12 @@ def evaluate_and_record_shadow_gate(
                 server_confidence = float(sess.confidence or 0.0)
                 model_version = str(sess.model_version or MODEL_VERSION)[:64]
                 det: Optional[DetectionVerdict] = sess.verdict
-                if det is not None:
+                if det is None:
+                    fallback_used = True
+                    failure_reason = "missing_probabilities"
+                else:
                     probabilities, prob_error = validate_probabilities(det.l2_ml_probabilities)
-                    if prob_error == "invalid_probabilities":
+                    if prob_error:
                         fallback_used = True
                         failure_reason = prob_error
         except Exception as exc:
