@@ -247,12 +247,23 @@ def _sanitize_keyboard(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{k: v for k, v in e.items() if k in _KB_ALLOWED} for e in events or []]
 
 
+# Navigation evidence emitted once per page visit by SDK >= 1.4.6.
+# Stored in raw telemetry (so a zero-interaction visit has >=1 stored
+# event), but never interaction signal: excluded from classification
+# features and data-quality counts.
+PAGE_VIEW_ACTION = "page_view"
+
+
+def _interaction_task_actions(actions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [a for a in (actions or []) if a.get("action") != PAGE_VIEW_ACTION]
+
+
 def _data_quality(events: Dict[str, List], is_synthetic: bool) -> str:
     n_mouse = len(events.get("mouse_events", []))
     n_key = len(events.get("keyboard_events", []))
     n_scroll = len(events.get("scroll_events", []))
     n_click = len(events.get("click_events", []))
-    n_tasks = len(events.get("task_actions", []))
+    n_tasks = len(_interaction_task_actions(events.get("task_actions", [])))
     total = n_mouse + n_key + n_scroll + n_click + n_tasks
     has_signal = (
         (n_mouse >= 5)
@@ -611,7 +622,7 @@ def _classify_record(
         keyboard_events=eval_events["keyboard_events"][-1000:],
         scroll_events=eval_events["scroll_events"][-1000:],
         click_events=eval_events["click_events"][-500:],
-        task_actions=eval_events["task_actions"][-500:],
+        task_actions=_interaction_task_actions(eval_events["task_actions"])[-500:],
     )
     features = extract_all_features(session_dict)
     verdict = engine.evaluate_session(
@@ -622,6 +633,7 @@ def _classify_record(
         register_replay=bool(register_replay) or len(eval_mouse) >= 15,
         replay_scope=rec.site_id or "global",
         db=db,
+        replay_exclude_session_ids=[v.session_id for v in prior_visits],
     )
 
     telem = rec.telemetry

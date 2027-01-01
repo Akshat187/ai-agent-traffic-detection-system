@@ -1,5 +1,5 @@
 /**
- * Sentinel Behavioral Intelligence SDK — v1.4.5
+ * Sentinel Behavioral Intelligence SDK — v1.4.6
  * Unified, zero-dependency embeddable telemetry collector for AI agent and bot detection.
  *
  * Architecture:
@@ -28,7 +28,7 @@
 (function (window, document) {
   'use strict';
 
-  const SDK_VERSION = '1.4.5';
+  const SDK_VERSION = '1.4.6';
 
   // Guard 1: Only run in top-level context (never in iframes)
   if (window.top !== window.self) return;
@@ -216,6 +216,11 @@
   // recorded (persisted server-side) once a chunk is acknowledged.
   // A zero-interaction visit still sends its final chunk so the
   // journey has no silent gap; until ack it is pending, not chainable.
+  // Every visit carries one genuine page_view navigation event in its
+  // first chunk: a presence-only final visit (Gate 2 run008 /dashboard)
+  // otherwise persisted with 0 stored events and could not be exported
+  // as evidence. page_view is navigation evidence, not interaction;
+  // the server excludes it from classification features.
   function createPageVisit(prevVisitId, task) {
     const sid = generateId('st');
     // Do NOT write PREV_VISIT_KEY here: identity is only chainable
@@ -252,7 +257,11 @@
       pendingKeyboard: [],
       pendingScroll: [],
       pendingClicks: [],
-      pendingActions: [],
+      pendingActions: [{
+        action: 'page_view',
+        t: 0,
+        details: { page_path: location.pathname },
+      }],
 
       // Active keystrokes map (e.code -> { elapsed, pressTime })
       activeKeyCodes: new Map(),
@@ -810,11 +819,12 @@
   }
 
   async function doFlushTelemetry(visit, isFinal, options) {
-    // Zero-interaction final visits DO send an empty final chunk:
-    // presence in the journey is real evidence; suppressing it made
-    // successors silently skip a visit. Consent still gates all sends.
-    // Non-final empty chunk is allowed once as presence for an
-    // unpersisted visit; after ack, empty non-final sends stop.
+    // Zero-interaction final visits DO send their chunk (carrying the
+    // page_view navigation event): presence in the journey is real
+    // evidence; suppressing it made successors silently skip a visit.
+    // Consent still gates all sends. A non-final chunk with no
+    // interaction is allowed once as presence for an unpersisted
+    // visit; after ack, empty non-final sends stop.
     if (!hasInteractionToSend(visit) && !isFinal && !visit.inFlight && visit.persisted) return null;
     if (visit.isSending) return null;
 
@@ -1139,6 +1149,14 @@
         currentVisit.journeyId = getJourneyId();
         currentVisit.pagePath = location.pathname;
         currentVisit.pageUrl = (location.origin + location.pathname).slice(0, 512);
+      }
+      if (currentVisit && !currentVisit.persisted &&
+          !currentVisit.pendingActions.some(function (a) { return a.action === 'page_view'; })) {
+        currentVisit.pendingActions.unshift({
+          action: 'page_view',
+          t: 0,
+          details: { page_path: currentVisit.pagePath || location.pathname },
+        });
       }
       claimSdkOwnership();
       for (let i = 0; i < CONSENT_KEYS.length; i++) {

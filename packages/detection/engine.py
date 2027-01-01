@@ -541,6 +541,7 @@ class DecisionEngine:
         register_replay: bool = True,
         replay_scope: str = "global",
         db: Optional[Any] = None,
+        replay_exclude_session_ids=None,
     ) -> Dict[str, Any]:
         """
         Executes all 5 detection layers and synthesizes a unified actor verdict.
@@ -701,7 +702,8 @@ class DecisionEngine:
         t_l4 = time.perf_counter()
         mouse_events = session_data.get("mouse_events", [])
         replay_sim, matched_id, is_replay = self.replay.check_replay(
-            session_id, mouse_events, scope=replay_scope, db=db
+            session_id, mouse_events, scope=replay_scope, db=db,
+            exclude_session_ids=replay_exclude_session_ids,
         )
         if register_replay:
             self.replay.register_session(session_id, mouse_events, scope=replay_scope, db=db)

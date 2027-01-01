@@ -337,3 +337,61 @@ def test_engine_journey_floor_and_strong_organic_guard():
         organic["session_id"], "general", organic,
         extract_all_features(organic))
     assert verdict["final_verdict"] == "HUMAN"
+
+
+def test_zero_interaction_final_visit_page_view_no_self_replay(client, db_session):
+    """Gate 2 run008: final /dashboard visit had 0 stored events and was
+    classified TRADITIONAL_AUTOMATION by a 100% replay match to its own
+    predecessor, because classification is journey-cumulative and the
+    empty successor's trajectory is identical to the predecessor's.
+
+    SDK >= 1.4.6 sends one genuine page_view navigation event per visit,
+    so the presence chunk persists with >=1 stored event; page_view is
+    excluded from interaction features, and same-journey prior visits
+    are excluded from replay matching.
+    """
+    visitor, journey, first, second = _ids()
+    start = int(time.time() * 1000) - 120_000
+    p1 = _payload(first, visitor, journey, start)
+    # Unique trajectory: the replay store is session-scoped in tests, and
+    # the shared helper path would legitimately match earlier tests.
+    base_x = 300 + (int(uuid.uuid4().hex[:4], 16) % 500)
+    p1["mouse_events"] = [
+        {"x": base_x + i * 23, "y": 200 + (i % 5) * 37,
+         "t": 100 + i * 90, "type": "move"} for i in range(12)
+    ]
+    r1 = client.post("/api/v1/sessions", json=p1)
+    assert r1.status_code == 200, r1.text
+
+    p2 = _payload(second, visitor, journey, start + 45_000,
+                  previous_visit_id=first)
+    p2["final"] = False  # presence flush while tab stays open
+    p2["mouse_events"] = []
+    p2["scroll_events"] = []
+    p2["click_events"] = []
+    p2["task_actions"] = [{
+        "action": "page_view", "t": 0,
+        "details": {"page_path": "/dashboard"},
+    }]
+    p2["duration_ms"] = 2000
+    p2["end_time"] = start + 47_000
+    p2["active_duration_ms"] = 0
+    p2["client_context"]["page_path"] = "/dashboard"
+    p2["client_context"]["page_url"] = "http://localhost:8000/dashboard"
+    p2["client_context"]["sdk_version"] = "sentinel-1.4.6"
+    r2 = client.post("/api/v1/sessions", json=p2)
+    assert r2.status_code == 200, r2.text
+    body = r2.json()
+    assert body["journey_visit_count"] == 2
+    assert body["l4_is_replay"] is False, body
+    assert body["predicted_label"] != "TRADITIONAL_AUTOMATION", body
+
+    rec = db_session.query(SessionRecord).filter_by(session_id=second).one()
+    # Exactly one stored event: the page_view navigation evidence.
+    assert rec.telemetry.mouse_events == []
+    assert rec.telemetry.click_events == []
+    assert [a["action"] for a in rec.telemetry.task_actions] == ["page_view"]
+    # page_view is not interaction signal.
+    assert rec.features.all_features_json["task_action_count"] == 0
+    assert rec.verdict.l4_is_replay is False
+    assert rec.verdict.l4_matched_session_id is None

@@ -108,11 +108,19 @@ class ReplayDetector:
         current_mouse_events: List[Dict[str, Any]],
         scope: str = "global",
         db: Optional[Any] = None,
+        exclude_session_ids: Optional[Any] = None,
     ) -> Tuple[float, Optional[str], bool]:
         """
         Compares current mouse trajectory with cached recent sessions.
         Pre-filters candidates by bounding-box aspect ratio and event count before DTW.
         Returns (max_similarity, matched_session_id, is_replay).
+
+        exclude_session_ids: visits that must never count as a replay
+        match — the prior page visits of the same journey. Classification
+        is journey-cumulative, so a successor visit's trajectory contains
+        its predecessors' events by construction; matching one is a
+        self-match, not a replay attack (Gate 2 run008: empty final
+        /dashboard visit matched its /rights predecessor at 100%).
         """
         if not current_mouse_events or len(current_mouse_events) < 5:
             return 0.0, None, False
@@ -142,8 +150,10 @@ class ReplayDetector:
         matched_id = None
 
         # Cap sliding historical cache comparison window to most recent candidates
+        excluded = set(exclude_session_ids or ())
+        excluded.add(current_session_id)
         for item in reversed(candidates[-self.max_compare_window:]):
-            if item["session_id"] == current_session_id:
+            if item["session_id"] in excluded:
                 continue
 
             # Fast geometric pre-filter: skip DTW if bounding-box aspect or path length diverges sharply

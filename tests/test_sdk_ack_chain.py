@@ -52,7 +52,7 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
   {
     const local=storage({ws_sentinel_consent_site_test:'granted'}), session=storage();
     const {sb,payloads}=load(local,session,'/a');
-    assert(sb.Sentinel.version==='1.4.5','SDK version '+sb.Sentinel.version);
+    assert(sb.Sentinel.version==='1.4.6','SDK version '+sb.Sentinel.version);
     const idA=sb.Sentinel.getSessionId();
     sb.Sentinel.logAction('a');
     sb.history.pushState({},'','/b'); const idB=sb.Sentinel.getSessionId();
@@ -176,6 +176,7 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
     sb.history.pushState({},'','/a'); const idA=sb.Sentinel.getSessionId();
     sb.Sentinel.logAction('a'); await sb.Sentinel.flush(null,false);
     assert(payloads.length===2&&payloads[0].session_id===id0&&payloads[0].final===true&&payloads[0].mouse_events.length===0,'zero-interaction not persisted');
+    assert(payloads[0].task_actions.length===1&&payloads[0].task_actions[0].action==='page_view'&&payloads[0].task_actions[0].details.page_path==='/','zero-interaction visit must carry one page_view event: '+JSON.stringify(payloads[0].task_actions));
     assert(payloads[1].session_id===idA&&payloads[1].previous_visit_id===id0&&payloads[1].chain_status==='complete','zero-interaction successor chain');
     assert(session.getItem('ws_prev_visit_id')===idA,'zero chain stored prev');
   }
@@ -220,6 +221,10 @@ const ok=async()=>({ok:true,status:200,json:async()=>({action:'ALLOW'})});
     assert(pw,'final zero-interaction visit not persisted while open');
     assert(pw.final===false&&pw.previous_visit_id===idR&&pw.chain_status==='complete',
       'presence chunk chain/final wrong: '+JSON.stringify([pw.final,pw.previous_visit_id,pw.chain_status]));
+    assert(pw.mouse_events.length===0&&pw.click_events.length===0&&
+      pw.task_actions.length===1&&pw.task_actions[0].action==='page_view'&&
+      pw.task_actions[0].details.page_path==='/weather',
+      'final zero-interaction visit must persist with exactly one page_view stored event: '+JSON.stringify(pw.task_actions));
     assert(session.getItem('ws_prev_visit_id')===idW,'presence ack stored as prev');
     const before=payloads.length;
     await sleep(200);
