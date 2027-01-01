@@ -680,6 +680,7 @@ def test_live_pg_redis_deployment_drill():
     assert "DRILL PASSED" in result.stdout
 
 
+@pytest.mark.integration
 def test_live_postgres_shadow_gate_concurrent_redeem_exactly_one(monkeypatch):
     """CI wiring: this file is in the postgres-redis-integration job list.
 
