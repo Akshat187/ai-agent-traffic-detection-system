@@ -970,7 +970,11 @@ def options_sentinel_script(request: Request):
     """Handles CORS preflight only for explicitly allowed SDK consumers."""
     origin = (request.headers.get("origin") or "").strip().rstrip("/")
     if origin not in _SDK_SCRIPT_ALLOWED_ORIGINS:
-        return PlainTextResponse("Disallowed CORS origin", status_code=403)
+        return PlainTextResponse(
+            "Disallowed CORS origin",
+            status_code=403,
+            headers={"Vary": "Origin"},
+        )
     headers = _sdk_script_headers(origin)
     headers["Access-Control-Max-Age"] = "600"
     return PlainTextResponse("", status_code=204, headers=headers)
