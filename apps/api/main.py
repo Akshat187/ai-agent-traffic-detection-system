@@ -924,6 +924,10 @@ _SDK_SCRIPT_BASE_HEADERS = {
     "Cache-Control": "public, max-age=0, must-revalidate",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
+    # CORS headers vary by request Origin even when the Origin is denied
+    # or absent. Always vary so shared caches cannot reuse an allowed
+    # response (with ACAO) for a different origin, or vice versa.
+    "Vary": "Origin",
     "Cross-Origin-Resource-Policy": "cross-origin",
     "X-Content-Type-Options": "nosniff",
 }
@@ -934,7 +938,6 @@ def _sdk_script_headers(origin: str = ""):
     normalized = (origin or "").strip().rstrip("/")
     if normalized in _SDK_SCRIPT_ALLOWED_ORIGINS:
         headers["Access-Control-Allow-Origin"] = normalized
-        headers["Vary"] = "Origin"
     return headers
 
 
