@@ -913,22 +913,41 @@ app.include_router(gate.router)
 
 
 # Direct SDK Script Endpoint
-_SDK_SCRIPT_HEADERS = {
+# SRI with crossOrigin="anonymous" needs CORS, but the SDK is consumed only
+# by explicitly registered first-party origins. Keep this list exact and
+# review additions as security-sensitive changes.
+_SDK_SCRIPT_ALLOWED_ORIGINS = frozenset({
+    "https://fogrescue-akshat.centralindia.cloudapp.azure.com",
+    "https://muhurat.amplify.app",
+    "https://sentineltrace.4.188.117.135.sslip.io",
+})
+_SDK_SCRIPT_BASE_HEADERS = {
     "Cache-Control": "public, max-age=0, must-revalidate",
-    "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-    "Access-Control-Allow-Headers": "*",
+    "Access-Control-Allow-Headers": "Content-Type",
+    # CORS headers vary by request Origin even when the Origin is denied
+    # or absent. Always vary so shared caches cannot reuse an allowed
+    # response (with ACAO) for a different origin, or vice versa.
+    "Vary": "Origin",
     "Cross-Origin-Resource-Policy": "cross-origin",
     "X-Content-Type-Options": "nosniff",
 }
 
 
-def _sentinel_script_response():
+def _sdk_script_headers(origin: str = ""):
+    headers = dict(_SDK_SCRIPT_BASE_HEADERS)
+    normalized = (origin or "").strip().rstrip("/")
+    if normalized in _SDK_SCRIPT_ALLOWED_ORIGINS:
+        headers["Access-Control-Allow-Origin"] = normalized
+    return headers
+
+
+def _sentinel_script_response(origin: str = ""):
     js_path = STATIC_DIR / "sentinel.js"
     return FileResponse(
         js_path,
         media_type="application/javascript; charset=utf-8",
-        headers=_SDK_SCRIPT_HEADERS,
+        headers=_sdk_script_headers(origin),
     )
 
 
@@ -937,34 +956,39 @@ def _sentinel_script_response():
 # (get_sentinel_script_sentinel_js_get duplicate-operation warning),
 # and a GET-only route returns 405 for HEAD in this FastAPI version.
 @app.get("/sentinel.js", tags=["SDK"])
-def get_sentinel_script():
+def get_sentinel_script(request: Request):
     """Serves the standalone embeddable Sentinel SDK directly from root."""
-    return _sentinel_script_response()
+    return _sentinel_script_response(request.headers.get("origin", ""))
 
 
 @app.head("/sentinel.js", tags=["SDK"], include_in_schema=False)
-def head_sentinel_script():
-    return _sentinel_script_response()
+def head_sentinel_script(request: Request):
+    return _sentinel_script_response(request.headers.get("origin", ""))
 
 
 @app.options("/sentinel.js", tags=["SDK"], include_in_schema=False)
-def options_sentinel_script():
-    """Handles CORS preflight requests for the hosted /sentinel.js SDK."""
-    return PlainTextResponse("", status_code=204, headers=_SDK_SCRIPT_HEADERS)
+def options_sentinel_script(request: Request):
+    """Handles CORS preflight only for explicitly allowed SDK consumers."""
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if origin not in _SDK_SCRIPT_ALLOWED_ORIGINS:
+        return PlainTextResponse(
+            "Disallowed CORS origin",
+            status_code=403,
+            headers={"Vary": "Origin"},
+        )
+    headers = _sdk_script_headers(origin)
+    headers["Access-Control-Max-Age"] = "600"
+    return PlainTextResponse("", status_code=204, headers=headers)
 
 
 @app.get("/collector.js", tags=["SDK"], include_in_schema=False)
 @app.get("/static/collector.js", tags=["SDK"], include_in_schema=False)
-def get_collector_legacy():
+def get_collector_legacy(request: Request):
     """Legacy alias redirecting to /sentinel.js."""
     return RedirectResponse(
         url="/sentinel.js",
         status_code=301,
-        headers={
-            "Cache-Control": "public, max-age=0, must-revalidate",
-            "Access-Control-Allow-Origin": "*",
-            "Cross-Origin-Resource-Policy": "cross-origin",
-        },
+        headers=_sdk_script_headers(request.headers.get("origin", "")),
     )
 
 
