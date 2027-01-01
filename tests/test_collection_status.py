@@ -61,13 +61,22 @@ def test_detects_dev_test_session_and_visitor_overlap(tmp_path):
 
 
 def test_current_repo_real_cohort_is_automation_only_no_double_count():
-    # Honest current state: 0 real HUMAN / AGENTIC_AI, 61 unique bot traces (raw mirrors dev 46 + test 15).
+    # Honest current state: 0 real HUMAN / AGENTIC_AI, 61 unique bot traces (dev 46 + test 15).
+    # data/real/raw mirrors are mostly gitignored (raw=1 on clean CI checkouts, raw=61 locally),
+    # so assert checkout-independent dedup invariants instead of a hardcoded raw file count.
     status = count_real_traces()
     assert status["totals"] == {"HUMAN": 0, "AGENTIC_AI": 0, "TRADITIONAL_AUTOMATION": 61}
     assert status["counts"]["dev"] == {"TRADITIONAL_AUTOMATION": 46}
     assert status["counts"]["test"] == {"TRADITIONAL_AUTOMATION": 15}
-    assert status["counts"]["raw"] == {"TRADITIONAL_AUTOMATION": 61}
-    assert status["duplicate_files_across_splits"] == 61
+    raw_counts = status["counts"]["raw"]
+    assert set(raw_counts.keys()) <= {"TRADITIONAL_AUTOMATION"}
+    raw_bot = raw_counts.get("TRADITIONAL_AUTOMATION", 0)
+    assert 0 <= raw_bot <= 61
+    assert status["duplicate_files_across_splits"] == raw_bot
+    assert (
+        status["totals"]["TRADITIONAL_AUTOMATION"]
+        == status["counts"]["dev"]["TRADITIONAL_AUTOMATION"] + status["counts"]["test"]["TRADITIONAL_AUTOMATION"]
+    )
     assert status["dev_test_session_overlap"] == 0
     assert status["dev_test_visitor_overlap"] == 0
     assert status["qualifying_totals"] == {"HUMAN": 0, "AGENTIC_AI": 0, "TRADITIONAL_AUTOMATION": 0}
