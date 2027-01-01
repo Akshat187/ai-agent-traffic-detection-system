@@ -99,7 +99,13 @@ the volume is the known failure mode: `/data` is unwritable by
   the new version. Startup also runs additive, lock-guarded
   `create_all` + column/index backfill and stamps the Alembic revision —
   idempotent, but it is not a substitute for reviewing migrations.
-  Head on `main` is `0008_user_status_length`.
+  Head is `0009_shadow_gate_decisions` (shadow-gate audit table; see
+  `docs/SHADOW_GATE.md`). Before deploying it, set the dedicated
+  `SHADOW_GATE_TOKEN_SECRET` env var (>=32 bytes, generated per
+  environment, e.g. `python -c "import secrets;
+  print(secrets.token_urlsafe(48))"`; no fallback to other secrets —
+  unset means shadow decisions are recorded but no token is issued).
+  Downgrading past `0009` drops `shadow_gate_decisions` audit rows.
 - Rollback: redeploy the previous image tag. If the release ran a
   migration, check its downgrade first (`alembic downgrade <rev>` can be
   destructive — the backup from step 5 is the real rollback). Model

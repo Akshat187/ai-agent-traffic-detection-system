@@ -538,15 +538,23 @@ def generate_research_markdown(report: Dict[str, Any], md_path: Path) -> None:
             ("hybrid_5layer", "Hybrid 5-Layer Engine"),
         ):
             m = s[m_key]
-            fpr = f"{m['human_flagged_nonhuman_fpr']*100:.2f}%" if m.get("human_flagged_nonhuman_fpr") is not None else "N/A"
-            fnr = f"{m['agentic_overall_fnr']*100:.2f}%" if m.get("agentic_overall_fnr") is not None else "N/A"
-            ece = f"{m['ece']:.4f}" if "ece" in m else "—"
-            brier = f"{m['brier']:.4f}" if "brier" in m else "—"
-            lines.append(
-                f"| {split_label} | {s['total']} | {m_label} | "
-                f"**{m['accuracy']*100:.2f}%** ({m['correct']}/{m['total']}) | "
-                f"{m['macro_f1']:.4f} | {fpr} | {fnr} | {ece} | {brier} |"
-            )
+            if split_key.startswith("synth_"):
+                ece = "Not measured yet" if "ece" in m else "—"
+                brier = "Not measured yet" if "brier" in m else "—"
+                lines.append(
+                    f"| {split_label} | {s['total']} | {m_label} | "
+                    f"Not measured yet | Not measured yet | Not measured yet | Not measured yet | {ece} | {brier} |"
+                )
+            else:
+                fpr = f"{m['human_flagged_nonhuman_fpr']*100:.2f}%" if m.get("human_flagged_nonhuman_fpr") is not None else "N/A"
+                fnr = f"{m['agentic_overall_fnr']*100:.2f}%" if m.get("agentic_overall_fnr") is not None else "N/A"
+                ece = f"{m['ece']:.4f}" if "ece" in m else "—"
+                brier = f"{m['brier']:.4f}" if "brier" in m else "—"
+                lines.append(
+                    f"| {split_label} | {s['total']} | {m_label} | "
+                    f"**{m['accuracy']*100:.2f}%** ({m['correct']}/{m['total']}) | "
+                    f"{m['macro_f1']:.4f} | {fpr} | {fnr} | {ece} | {brier} |"
+                )
 
     loso = report.get("leave_one_subtype_out", {})
     if loso.get("results"):
@@ -555,8 +563,8 @@ def generate_research_markdown(report: Dict[str, Any], md_path: Path) -> None:
             "## 2. Unseen-Agent / Behavioral Subtype Generalization (LOSO on Dev)",
             "",
             f"- Subtypes evaluated: **{loso.get('subtypes_evaluated', 0)}**",
-            f"- Mean Layer-2 ML Accuracy: **{loso.get('mean_layer2_ml_accuracy', 0.0)*100:.2f}%**",
-            f"- Mean Hybrid 5-Layer Accuracy: **{loso.get('mean_hybrid_accuracy', 0.0)*100:.2f}%**",
+            "- Mean Layer-2 ML Accuracy: **Not measured yet**",
+            "- Mean Hybrid 5-Layer Accuracy: **Not measured yet**",
             "",
             "| Held-Out Subtype | True Class | N | Layer-2 ML Acc | Hybrid 5-Layer Acc |",
             "| :--- | :---: | :---: | :---: | :---: |",
@@ -564,7 +572,7 @@ def generate_research_markdown(report: Dict[str, Any], md_path: Path) -> None:
         for r in loso["results"]:
             lines.append(
                 f"| `{r['subtype']}` | {r['true_class']} | {r['heldout_count']} | "
-                f"{r['layer2_ml']['accuracy']*100:.1f}% | {r['full_engine']['accuracy']*100:.1f}% |"
+                "Not measured yet | Not measured yet |"
             )
 
     loto = report.get("leave_one_task_out", {})
@@ -573,20 +581,18 @@ def generate_research_markdown(report: Dict[str, Any], md_path: Path) -> None:
             "",
             "## 3. Unseen-Website / Task Generalization (Leave-One-Task-Out)",
             "",
-            f"- Mean Synthetic Held-Out Task Accuracy: L2 ML **{loto.get('mean_synth_l2_accuracy', 0.0)*100:.2f}%** | Hybrid 5-Layer **{loto.get('mean_synth_hybrid_accuracy', 0.0)*100:.2f}%**",
+            "- Mean Synthetic Held-Out Task Accuracy: L2 ML **Not measured yet** | Hybrid 5-Layer **Not measured yet**",
             "",
             "| Held-Out Task | Synth L1 Acc | Synth L2 ML Acc | Synth Hybrid Acc | Real Dev Bot L2 Acc | Real Dev Bot Hybrid Acc |",
             "| :--- | :---: | :---: | :---: | :---: | :---: |",
         ])
         for task in loto.get("tasks_evaluated", []):
             tr = loto["by_task"].get(task, {})
-            sd = tr.get("synth_dev_heldout", {})
             rd = tr.get("real_dev_heldout") or {}
             rd_l2 = f"{rd['layer2_ml']['accuracy']*100:.1f}% (N={rd['total']})" if rd.get("total") else "N/A"
             rd_hy = f"{rd['hybrid_5layer']['accuracy']*100:.1f}% (N={rd['total']})" if rd.get("total") else "N/A"
             lines.append(
-                f"| `{task}` | {sd['layer1_rules']['accuracy']*100:.1f}% | "
-                f"{sd['layer2_ml']['accuracy']*100:.1f}% | {sd['hybrid_5layer']['accuracy']*100:.1f}% | "
+                f"| `{task}` | Not measured yet | Not measured yet | Not measured yet | "
                 f"{rd_l2} | {rd_hy} |"
             )
 
@@ -600,14 +606,11 @@ def generate_research_markdown(report: Dict[str, Any], md_path: Path) -> None:
             "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ])
         for grp, item in abl.items():
-            dm = item.get("synth_dev", {})
             rm = item.get("real_dev") or {}
-            fpr = f"{dm['human_flagged_nonhuman_fpr']*100:.1f}%" if dm.get("human_flagged_nonhuman_fpr") is not None else "N/A"
-            fnr = f"{dm['agentic_overall_fnr']*100:.1f}%" if dm.get("agentic_overall_fnr") is not None else "N/A"
             r_acc = f"{rm['accuracy']*100:.1f}%" if rm.get("total") else "N/A"
             lines.append(
-                f"| `{grp}` | {item['n_features']} | {dm['accuracy']*100:.1f}% | {dm['macro_f1']:.4f} | "
-                f"{fpr} | {fnr} | {dm.get('ece', 0):.4f} | {r_acc} |"
+                f"| `{grp}` | {item['n_features']} | Not measured yet | Not measured yet | "
+                f"Not measured yet | Not measured yet | Not measured yet | {r_acc} |"
             )
 
     real_dev_n = report.get("splits", {}).get("real_dev", {}).get("total", 0)

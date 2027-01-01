@@ -678,3 +678,20 @@ def test_live_pg_redis_deployment_drill():
         capture_output=True, text=True, timeout=600)
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
     assert "DRILL PASSED" in result.stdout
+
+
+@pytest.mark.integration
+def test_live_postgres_shadow_gate_concurrent_redeem_exactly_one(monkeypatch):
+    """CI wiring: this file is in the postgres-redis-integration job list.
+
+    The proof itself lives in
+    ``tests/test_shadow_gate_postgres_concurrency.py`` (migration 0009 on
+    PostgreSQL + 8-thread concurrent redeem, exactly one success). It
+    skips without TEST_POSTGRES_URL and fails if REQUIRE_LIVE_INTEGRATION=1
+    is set without one, so the PostgreSQL CI job cannot silently skip it.
+    """
+    from tests.test_shadow_gate_postgres_concurrency import (
+        test_live_postgres_concurrent_redeem_exactly_one,
+    )
+
+    test_live_postgres_concurrent_redeem_exactly_one(monkeypatch)

@@ -105,13 +105,13 @@ class ShadowGateDecisionResponse(BaseModel):
     created_at: Optional[str] = None
 
 
-def verify_shadow_gate_site_access(
-    payload: ShadowGateEvaluateRequest,
+def _verify_shadow_gate_site_access(
     request: Request,
-    db: Session = Depends(get_db),
+    payload_site_id: Optional[str],
+    db: Session,
 ) -> SiteRecord:
     """
-    Fail-closed server-to-server authentication for shadow gate evaluation.
+    Fail-closed server-to-server authentication shared by shadow evaluate and redeem.
     Requires a valid Bearer site API key belonging to an active site.
     """
     auth_header = request.headers.get("authorization", "")
@@ -124,7 +124,7 @@ def verify_shadow_gate_site_access(
             detail="Bearer site API key is required for shadow gate evaluation.",
         )
 
-    site_id = payload.site_id or (request.headers.get("x-sentinel-site-id") or "").strip() or None
+    site_id = payload_site_id or (request.headers.get("x-sentinel-site-id") or "").strip() or None
     site: Optional[SiteRecord] = None
     if site_id:
         site = db.query(SiteRecord).filter(SiteRecord.site_id == site_id).first()
@@ -156,6 +156,14 @@ def verify_shadow_gate_site_access(
             detail=f"Site '{site.site_id}' is currently deactivated.",
         )
     return site
+
+
+def verify_shadow_gate_site_access(
+    payload: ShadowGateEvaluateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> SiteRecord:
+    return _verify_shadow_gate_site_access(request, payload.site_id, db)
 
 
 @router.post("/evaluate", response_model=ShadowGateDecisionResponse)
@@ -256,15 +264,25 @@ class ShadowGateRedeemRequest(BaseModel):
 
 
 @router.post("/redeem")
-def redeem_shadow_gate(payload: ShadowGateRedeemRequest, request: Request,
-                       db: Session = Depends(get_db)):
+def redeem_shadow_gate(
+    payload: ShadowGateRedeemRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
     """Tenant is derived from the site API key, never trusted from body alone.
     Shadow only: valid/invalid/replayed all leave caller outcome unchanged."""
-    site = verify_shadow_gate_site_access(payload, request, db)  # type: ignore[arg-type]
+    site = _verify_shadow_gate_site_access(request, payload.site_id, db)
     rate_key = f"{site.site_id}:{extract_client_ip(request)}"
     if not _shadow_gate_limiter.hit(rate_key):
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                            detail="Too many shadow gate requests; retry later.")
-    return redeem_shadow_token(db, site_id=site.site_id, token=payload.decision_token,
-                               session_id=payload.session_id, endpoint=payload.endpoint,
-                               protected_action=payload.protected_action)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many shadow gate requests; retry later.",
+        )
+    return redeem_shadow_token(
+        db,
+        site_id=site.site_id,
+        token=payload.decision_token,
+        session_id=payload.session_id,
+        endpoint=payload.endpoint,
+        protected_action=payload.protected_action,
+    )

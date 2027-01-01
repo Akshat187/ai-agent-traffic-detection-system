@@ -1,6 +1,7 @@
 """Shadow-only prevention gate package (Option A: observe and log only)."""
 
 from packages.gate.shadow import (
+    EXACT_PROBABILITY_CLASSES,
     SHADOW_DECISION_ALLOW,
     SHADOW_DECISION_BLOCK,
     SHADOW_DECISION_CHALLENGE,
@@ -13,6 +14,7 @@ from packages.gate.shadow import (
     hash_opaque_ref,
     list_shadow_decisions,
     normalize_endpoint,
+    normalize_protected_action,
     redeem_shadow_token,
     validate_probabilities,
     run_shadow_gate_nonblocking,
@@ -20,6 +22,7 @@ from packages.gate.shadow import (
 )
 
 __all__ = [
+    "EXACT_PROBABILITY_CLASSES",
     "SHADOW_DECISION_ALLOW",
     "SHADOW_DECISION_BLOCK",
     "SHADOW_DECISION_CHALLENGE",
@@ -32,6 +35,7 @@ __all__ = [
     "hash_opaque_ref",
     "list_shadow_decisions",
     "normalize_endpoint",
+    "normalize_protected_action",
     "redeem_shadow_token",
     "validate_probabilities",
     "run_shadow_gate_nonblocking",
