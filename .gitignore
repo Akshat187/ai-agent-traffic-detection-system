@@ -46,3 +46,6 @@ data/real/raw/
 # External reference corpora (~40 MB); fetch via scripts/download_external_data.py
 # Checksums are pinned in data/external_manifest.json
 data/external/
+
+# Raw dataset-v2 exports stay out of git; only redacted records + detached SHA-256 receipts belong in git
+data/dataset_v2/raw/
